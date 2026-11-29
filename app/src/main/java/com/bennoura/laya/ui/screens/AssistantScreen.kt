@@ -5,23 +5,42 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.ui.LayaViewModel
 
 @Composable
 fun AssistantScreen(vm: LayaViewModel) {
     val chat by vm.chat.collectAsState()
     val busy by vm.busy.collectAsState()
+    val execMode by vm.execMode.collectAsState()
+    val hw by vm.hwReport.collectAsState()
     var input by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("LayaOmni", style = MaterialTheme.typography.titleLarge)
-            IconButton(onClick = { vm.speakLastAnswer() }) { Icon(Icons.Default.VolumeUp, "Lire") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text("LayaOmni", style = MaterialTheme.typography.titleLarge)
+                Text("RAM libre: ${hw.availRamMb} Mo • ${hw.thermalStatusLabel}", style = MaterialTheme.typography.labelSmall)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(
+                    selected = execMode == ExecutionMode.CLOUD_AUTO,
+                    onClick = { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) },
+                    label = { Text("Cloud Auto") }
+                )
+                FilterChip(
+                    selected = execMode == ExecutionMode.LOCAL_ONLY,
+                    onClick = { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) },
+                    label = { Text("Local") }
+                )
+                IconButton(onClick = { vm.speakLastAnswer() }) { Icon(Icons.AutoMirrored.Filled.VolumeUp, "Lire") }
+            }
         }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

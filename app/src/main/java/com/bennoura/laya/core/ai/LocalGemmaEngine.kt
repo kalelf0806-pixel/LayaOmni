@@ -1,87 +1,122 @@
 package com.bennoura.laya.core.ai
 
 import android.content.Context
+import android.os.PowerManager
+import com.bennoura.laya.core.hardware.HardwareProfiler
+import com.bennoura.laya.core.security.LocalBackendChoice
+import com.bennoura.laya.core.security.LocalLlmConfig
 import com.bennoura.laya.core.security.SecretVault
-import com.google.ai.edge.litertlm.Backend
-import com.google.ai.edge.litertlm.Contents
-import com.google.ai.edge.litertlm.ConversationConfig
-import com.google.ai.edge.litertlm.Engine
-import com.google.ai.edge.litertlm.EngineConfig
-import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.*
 import kotlinx.coroutines.*
 import java.io.File
 import java.util.concurrent.Executors
 
-/**
- * Moteur LiteRT-LM officiel pour fichiers .litertlm (Gemma 4 GPU/CPU).
- * Un seul executor dédié possède l'Engine (règle stricte anti-crash JNI)
- * avec déchargement automatique après 3 min d'inactivité ou sur pression RAM.
- */
+data class LocalGenerationResult(val text: String, val backendUsed: String, val thermalWarning: Boolean)
+
 class LocalGemmaEngine(
     context: Context,
-    private val vault: SecretVault
+    private val vault: SecretVault,
+    private val profiler: HardwareProfiler
 ) {
     private val appContext = context.applicationContext
     private val singleDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + singleDispatcher)
 
     private var engine: Engine? = null
-    private var loadedPath: String? = null
+    private var loadedSignature: String? = null
+    private var activeBackendLabel: String = "CPU"
     private var unloadJob: Job? = null
 
-    suspend fun generate(systemInstruction: String, prompt: String): Result<String> = withContext(singleDispatcher) {
+    suspend fun generate(systemInstruction: String, prompt: String): Result<LocalGenerationResult> = withContext(singleDispatcher) {
         val modelPath = vault.getLocalModelPath()
         val file = File(modelPath)
         if (!file.exists() || !file.canRead()) {
             return@withContext Result.failure(IllegalStateException("Modèle local inaccessible : $modelPath"))
         }
+
+        val cfg = vault.getLocalLlmConfig()
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val isHot = pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+
         return@withContext runCatching {
-            val eng = ensureLoadedOnSingleThread(modelPath)
+            val (eng, backendLabel) = ensureLoadedOnSingleThread(modelPath, cfg)
             val convCfg = ConversationConfig(
                 systemInstruction = if (systemInstruction.isNotBlank()) Contents.of(systemInstruction) else null,
-                samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.2)
+                samplerConfig = SamplerConfig(
+                    topK = cfg.topK,
+                    topP = cfg.topP.toDouble(),
+                    temperature = cfg.temperature.toDouble()
+                )
             )
-            val text = eng.createConversation(convCfg).use { conv ->
-                conv.sendMessage(prompt.take(10_000)).toString().trim()
+            val reply = eng.createConversation(convCfg).use { conv ->
+                conv.sendMessage(prompt.take(cfg.maxPromptChars)).toString().trim()
             }
-            scheduleAutoUnload()
-            text.ifBlank { error("Réponse vide du modèle local.") }
+            if (isHot) unloadInternal() else scheduleAutoUnload(cfg.autoUnloadSec)
+            LocalGenerationResult(
+                text = reply.ifBlank { error("Réponse vide du modèle local.") },
+                backendUsed = backendLabel,
+                thermalWarning = isHot
+            )
         }
     }
 
-    private fun ensureLoadedOnSingleThread(modelPath: String): Engine {
-        if (engine != null && loadedPath == modelPath) return engine!!
+    private fun ensureLoadedOnSingleThread(modelPath: String, cfg: LocalLlmConfig): Pair<Engine, String> {
+        val sig = "$modelPath|${cfg.backend}|${cfg.maxNumTokens}"
+        if (engine != null && loadedSignature == sig) return engine!! to activeBackendLabel
         unloadInternal()
 
-        val cachePath = appContext.cacheDir.absolutePath
-        // Tente GPU OpenCL d'abord, puis bascule CPU XNNPACK si le pilote GPU échoue
-        for (backend in listOf(Backend.GPU(), Backend.CPU())) {
-            val candidate = Engine(EngineConfig(modelPath = modelPath, backend = backend, cacheDir = cachePath))
-            val ok = runCatching { candidate.initialize() }.isSuccess
-            if (ok) {
-                engine = candidate
-                loadedPath = modelPath
-                return candidate
+        val hw = profiler.inspect()
+        val isNpuModel = "npu" in File(modelPath).name.lowercase() || "qualcomm" in File(modelPath).name.lowercase()
+        val npuSafe = hw.hasCdspRpc && hw.hasQualcommDispatchLib && hw.installedNpuLibs.any { it.startsWith("libQnnHtp") } && isNpuModel
+
+        if (cfg.backend == LocalBackendChoice.NPU && !npuSafe) {
+            error("NPU indisponible sur ce fichier/matériel (requiert libLiteRtDispatch_Qualcomm.so + QNN + modèle *-npu.litertlm). Passe en AUTO ou GPU.")
+        }
+
+        val candidates: List<Pair<Backend, String>> = when (cfg.backend) {
+            LocalBackendChoice.NPU -> listOf(Backend.NPU(profiler.npuLibsDir.absolutePath) to "NPU")
+            LocalBackendChoice.GPU -> listOf(Backend.GPU() to "GPU", Backend.CPU() to "CPU")
+            LocalBackendChoice.CPU -> listOf(Backend.CPU() to "CPU")
+            LocalBackendChoice.AUTO -> buildList {
+                if (npuSafe) add(Backend.NPU(profiler.npuLibsDir.absolutePath) to "NPU")
+                if (hw.hasOpenCl) add(Backend.GPU() to "GPU")
+                add(Backend.CPU() to "CPU")
             }
         }
-        error("Impossible d'initialiser LiteRT-LM (GPU ni CPU) sur $modelPath")
+
+        val cachePath = appContext.cacheDir.absolutePath
+        for ((backend, label) in candidates) {
+            val candidate = Engine(
+                EngineConfig(
+                    modelPath = modelPath,
+                    backend = backend,
+                    maxNumTokens = cfg.maxNumTokens,
+                    cacheDir = cachePath
+                )
+            )
+            if (runCatching { candidate.initialize() }.isSuccess) {
+                engine = candidate
+                loadedSignature = sig
+                activeBackendLabel = label
+                return candidate to label
+            }
+        }
+        error("Échec initialisation LiteRT-LM sur $modelPath")
     }
 
-    private fun scheduleAutoUnload() {
+    private fun scheduleAutoUnload(sec: Int) {
         unloadJob?.cancel()
         unloadJob = scope.launch {
-            delay(180_000L)
+            delay(sec * 1000L)
             unloadInternal()
         }
     }
 
-    fun unload() {
-        scope.launch { unloadInternal() }
-    }
+    fun unload() { scope.launch { unloadInternal() } }
 
     private fun unloadInternal() {
         runCatching { engine?.close() }
         engine = null
-        loadedPath = null
+        loadedSignature = null
     }
 }

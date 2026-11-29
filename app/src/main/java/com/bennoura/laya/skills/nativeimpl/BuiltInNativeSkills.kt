@@ -113,7 +113,7 @@ class WebScrapeNativeSkill : NativeSkill {
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val doc = Jsoup.parse(resp.body?.string().orEmpty(), url)
                 doc.select("script, style, nav, footer, noscript, svg").remove()
-                SkillResult.Markdown("Web Scrape : ${doc.title().ifBlank { url }}", doc.body()?.text().orEmpty().take(6000))
+                SkillResult.Markdown("Web Scrape : ${doc.title().ifBlank { url }}", doc.body().text().orEmpty().take(6000))
             }
         }.getOrElse { SkillResult.Error("Erreur web_scrape : ${it.message}") }
     }

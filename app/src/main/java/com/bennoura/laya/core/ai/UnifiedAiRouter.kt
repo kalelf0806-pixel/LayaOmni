@@ -2,6 +2,7 @@ package com.bennoura.laya.core.ai
 
 import com.bennoura.laya.core.db.AiModelStateEntity
 import com.bennoura.laya.core.db.AiQuotaDao
+import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.core.security.SecretVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -19,9 +20,7 @@ import java.time.format.DateTimeFormatter
 
 enum class AiMode { FAST_ECONOMY, HIGH_QUALITY, OFFLINE_LOCAL }
 
-@Serializable
-data class QuotaCallEntry(val ts: Long, val tokens: Int)
-
+@Serializable data class QuotaCallEntry(val ts: Long, val tokens: Int)
 data class RouterResponse(val text: String, val modelUsed: String)
 
 class UnifiedAiRouter(
@@ -44,30 +43,27 @@ class UnifiedAiRouter(
         temperature: Double = 0.2,
         allowLocalFallback: Boolean = true
     ): Result<RouterResponse> = withContext(Dispatchers.IO) {
-        if (mode == AiMode.OFFLINE_LOCAL) {
-            return@withContext localGemma.generate(systemInstruction, prompt)
-                .map { RouterResponse(it, "gemma-4-local") }
+        val globalMode = vault.getExecutionMode()
+        if (mode == AiMode.OFFLINE_LOCAL || globalMode == ExecutionMode.LOCAL_ONLY) {
+            return@withContext localGemma.generate(systemInstruction, prompt).map {
+                val warn = if (it.thermalWarning) " [Surchauffe -> déchargé]" else ""
+                RouterResponse(it.text, "gemma-4 [${it.backendUsed}]$warn")
+            }
         }
 
         val apiKey = vault.getGeminiApiKey()?.trim().orEmpty()
         if (apiKey.isNotBlank()) {
             val ptDay = pacificDay()
             quotaDao.purgeStaleDays(ptDay)
-
-            val cascade = discovery.discoverGeminiModels(
-                apiKey = apiKey,
-                preferQuality = (mode == AiMode.HIGH_QUALITY)
-            )
+            val cascade = discovery.discoverGeminiModels(apiKey, preferQuality = (mode == AiMode.HIGH_QUALITY))
 
             for (spec in cascade) {
                 val st = quotaDao.getState(spec.id) ?: AiModelStateEntity(spec.id, ptDay)
                 val now = System.currentTimeMillis()
-                if (st.dailyBlocked || st.dailyCount >= spec.rpdLimit) continue
-                if (st.cooldownUntilMs > now) continue
+                if (st.dailyBlocked || st.dailyCount >= spec.rpdLimit || st.cooldownUntilMs > now) continue
 
                 val hist = runCatching { json.decodeFromString<List<QuotaCallEntry>>(st.minuteCallsJson) }
-                    .getOrDefault(emptyList())
-                    .filter { now - it.ts < 60_500L }
+                    .getOrDefault(emptyList()).filter { now - it.ts < 60_500L }
 
                 val estTokens = (prompt.length + systemInstruction.length) / 3 + 1024
                 if (hist.size >= spec.rpmLimit || hist.sumOf { it.tokens } + estTokens > spec.tpmLimit) continue
@@ -81,15 +77,9 @@ class UnifiedAiRouter(
 
                 val payload = buildJsonObject {
                     if (systemInstruction.isNotBlank()) {
-                        put("systemInstruction", buildJsonObject {
-                            put("parts", buildJsonArray { add(buildJsonObject { put("text", systemInstruction) }) })
-                        })
+                        put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", systemInstruction) }) }) })
                     }
-                    put("contents", buildJsonArray {
-                        add(buildJsonObject {
-                            put("parts", buildJsonArray { add(buildJsonObject { put("text", prompt) }) })
-                        })
-                    })
+                    put("contents", buildJsonArray { add(buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", prompt) }) }) }) })
                     put("generationConfig", buildJsonObject {
                         put("temperature", temperature)
                         put("maxOutputTokens", spec.outputLimit)
@@ -100,15 +90,12 @@ class UnifiedAiRouter(
                 val req = Request.Builder()
                     .url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
                     .addHeader("x-goog-api-key", apiKey)
-                    .post(payload.toRequestBody("application/json".toMediaType()))
-                    .build()
+                    .post(payload.toRequestBody("application/json".toMediaType())).build()
 
-                val outcome = runCatching {
-                    http.newCall(req).execute().use { resp -> resp.code to resp.body?.string().orEmpty() }
-                }
-
+                val outcome = runCatching { http.newCall(req).execute().use { it.code to it.body?.string().orEmpty() } }
                 if (outcome.isFailure) {
-                    quotaDao.upsert(st.copy(cooldownUntilMs = System.currentTimeMillis() + 60_000L))
+                    // Réseau coupé -> bascule immédiatement sur le local si autorisé
+                    if (allowLocalFallback) break
                     continue
                 }
 
@@ -120,53 +107,32 @@ class UnifiedAiRouter(
                             ?.get("content")?.jsonObject?.get("parts")?.jsonArray
                             ?.mapNotNull { part ->
                                 val obj = part.jsonObject
-                                if (obj["thought"]?.jsonPrimitive?.booleanOrNull == true) null
-                                else obj["text"]?.jsonPrimitive?.contentOrNull
+                                if (obj["thought"]?.jsonPrimitive?.booleanOrNull == true) null else obj["text"]?.jsonPrimitive?.contentOrNull
                             }?.joinToString("")?.trim().orEmpty()
-
-                        val cleanText = if (jsonOutput) {
-                            text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-                        } else text
-
-                        if (cleanText.isNotBlank()) {
-                            val totalTok = root?.get("usageMetadata")?.jsonObject
-                                ?.get("totalTokenCount")?.jsonPrimitive?.intOrNull ?: estTokens
-                            val updatedHist = hist + QuotaCallEntry(System.currentTimeMillis(), totalTok)
-                            quotaDao.upsert(
-                                st.copy(
-                                    pacificDay = ptDay,
-                                    dailyCount = st.dailyCount + 1,
-                                    cooldownUntilMs = 0L,
-                                    minuteCallsJson = json.encodeToString(updatedHist)
-                                )
-                            )
-                            return@withContext Result.success(RouterResponse(cleanText, spec.id))
-                        } else {
-                            quotaDao.upsert(st.copy(cooldownUntilMs = System.currentTimeMillis() + 25_000L))
-                        }
+                        val clean = if (jsonOutput) text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim() else text
+                        if (clean.isNotBlank()) {
+                            val totalTok = root?.get("usageMetadata")?.jsonObject?.get("totalTokenCount")?.jsonPrimitive?.intOrNull ?: estTokens
+                            quotaDao.upsert(st.copy(pacificDay = ptDay, dailyCount = st.dailyCount + 1, cooldownUntilMs = 0L, minuteCallsJson = json.encodeToString(hist + QuotaCallEntry(System.currentTimeMillis(), totalTok))))
+                            return@withContext Result.success(RouterResponse(clean, spec.id))
+                        } else quotaDao.upsert(st.copy(cooldownUntilMs = System.currentTimeMillis() + 25_000L))
                     }
-                    code in listOf(400, 403, 404) -> {
-                        quotaDao.upsert(st.copy(dailyBlocked = true))
-                    }
+                    code in listOf(400, 403, 404) -> quotaDao.upsert(st.copy(dailyBlocked = true))
                     code == 429 -> {
                         val low = rawBody.lowercase()
                         val isDay = "limit: 0" in low || "perday" in low || "generaterequestsperday" in low
-                        quotaDao.upsert(
-                            if (isDay) st.copy(dailyBlocked = true)
-                            else st.copy(cooldownUntilMs = System.currentTimeMillis() + 65_000L)
-                        )
+                        quotaDao.upsert(if (isDay) st.copy(dailyBlocked = true) else st.copy(cooldownUntilMs = System.currentTimeMillis() + 65_000L))
                     }
-                    else -> {
-                        quotaDao.upsert(st.copy(cooldownUntilMs = System.currentTimeMillis() + 90_000L))
-                    }
+                    else -> quotaDao.upsert(st.copy(cooldownUntilMs = System.currentTimeMillis() + 90_000L))
                 }
             }
         }
 
         if (allowLocalFallback) {
-            return@withContext localGemma.generate(systemInstruction, prompt)
-                .map { RouterResponse(it, "gemma-4-local") }
+            return@withContext localGemma.generate(systemInstruction, prompt).map {
+                val warn = if (it.thermalWarning) " [Surchauffe -> déchargé]" else ""
+                RouterResponse(it.text, "gemma-4 [${it.backendUsed}]$warn")
+            }
         }
-        Result.failure(IllegalStateException("Aucun modèle Gemini ou local disponible."))
+        Result.failure(IllegalStateException("Aucun modèle cloud ou local disponible."))
     }
 }

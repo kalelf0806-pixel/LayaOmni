@@ -20,7 +20,7 @@ class LayaApplication : Application() {
     }
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             container.localGemma.unload(); container.voiceEngine.stopAndRelease(); container.storageGuard.cleanOrphanedTempFiles()
         }
     }

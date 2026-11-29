@@ -3,6 +3,7 @@ package com.bennoura.laya.core.di
 import android.content.Context
 import com.bennoura.laya.core.ai.*
 import com.bennoura.laya.core.db.*
+import com.bennoura.laya.core.hardware.HardwareProfiler
 import com.bennoura.laya.core.pdf.NativePdfRenderer
 import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.*
@@ -28,7 +29,8 @@ class AppContainer(context: Context) {
     val db = LayaDatabase.build(appContext)
     val offlineReader = OfflineVaultReader()
     val discovery = DynamicModelDiscovery(httpClient)
-    val localGemma = LocalGemmaEngine(appContext, vault)
+    val hardwareProfiler = HardwareProfiler(appContext, httpClient)
+    val localGemma = LocalGemmaEngine(appContext, vault, hardwareProfiler)
     val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma)
     val pdfRenderer = NativePdfRenderer(appContext)
     val legacyImporter = LegacyImporter(appContext, pdfRenderer, db.careerProfileDao(), db.jobDao())
