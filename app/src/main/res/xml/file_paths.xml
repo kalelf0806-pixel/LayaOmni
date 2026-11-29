@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="applications" path="applications/" />
+    <files-path name="science_exports" path="science_exports/" />
+    <cache-path name="share_tmp" path="share/" />
+</paths>

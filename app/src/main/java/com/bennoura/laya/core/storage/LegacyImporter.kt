@@ -1,0 +1,95 @@
+package com.bennoura.laya.core.storage
+
+import android.content.Context
+import android.net.Uri
+import android.util.Xml
+import com.bennoura.laya.core.db.*
+import com.bennoura.laya.core.pdf.NativePdfRenderer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.xmlpull.v1.XmlPullParser
+import java.io.BufferedInputStream
+import java.security.MessageDigest
+import java.util.zip.ZipInputStream
+
+class LegacyImporter(
+    private val context: Context,
+    private val pdfRenderer: NativePdfRenderer,
+    private val careerDao: CareerProfileDao,
+    private val jobDao: JobDao
+) {
+    suspend fun importCareerCorpusFromUri(uri: Uri): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cr = context.contentResolver
+            val name = cr.query(uri, null, null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (c.moveToFirst() && idx >= 0) c.getString(idx) else ""
+            }.orEmpty().lowercase()
+
+            val extracted = cr.openInputStream(uri)?.use { stream ->
+                when {
+                    name.endsWith(".pdf") -> pdfRenderer.extractTextFromPdfStream(stream)
+                    name.endsWith(".docx") -> extractDocxText(BufferedInputStream(stream))
+                    else -> stream.bufferedReader(Charsets.UTF_8).readText()
+                }
+            }?.trim().orEmpty()
+
+            if (extracted.length < 50) error("Fichier vide ou illisible.")
+            val cur = careerDao.getProfile() ?: error("Profil carrière non initialisé.")
+            careerDao.saveProfile(cur.copy(corpusText = extracted.take(45_000), updatedAt = System.currentTimeMillis()))
+            extracted.length
+        }
+    }
+
+    suspend fun importCandidaturesCsvFromUri(uri: Uri): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val lines = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.readLines().orEmpty()
+            val imported = mutableListOf<JobEntity>()
+            for (raw in lines) {
+                val clean = raw.removePrefix("\uFEFF").trim()
+                if (clean.isBlank() || clean.startsWith("UID;")) continue
+                val cols = clean.split(';')
+                if (cols.size < 7) continue
+                val uid = cols[0].trim().ifBlank { sha16(cols.getOrElse(5) { clean }) }
+                val score = cols[2].trim().toIntOrNull() ?: 8
+                val title = cols[3].trim()
+                val statusStr = cols[6].trim().uppercase()
+                val status = when {
+                    "ENTRETIEN" in statusStr -> JobStatus.INTERVIEW
+                    "ACCUSE" in statusStr -> JobStatus.ACK_RECEIVED
+                    "REFUS" in statusStr -> JobStatus.REJECTED
+                    "IGNORE" in statusStr -> JobStatus.IGNORED
+                    else -> JobStatus.APPLIED
+                }
+                if (title.isNotBlank()) {
+                    imported += JobEntity(uid, "csv_import", title, cols[4].trim(), "Paris", cols[5].trim(), "", "", score, status, appliedAt = System.currentTimeMillis())
+                }
+            }
+            if (imported.isNotEmpty()) jobDao.insertNewJobs(imported)
+            imported.size
+        }
+    }
+
+    private fun extractDocxText(input: BufferedInputStream): String {
+        val sb = StringBuilder()
+        ZipInputStream(input).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (entry.name == "word/document.xml") {
+                    val parser = Xml.newPullParser().apply { setInput(zis, "UTF-8") }
+                    var ev = parser.eventType
+                    while (ev != XmlPullParser.END_DOCUMENT) {
+                        if (ev == XmlPullParser.START_TAG && parser.name == "t") sb.append(parser.nextText())
+                        else if (ev == XmlPullParser.END_TAG && parser.name == "p") sb.append('\n')
+                        ev = parser.next()
+                    }
+                    break
+                }
+                entry = zis.nextEntry
+            }
+        }
+        return sb.toString().replace(Regex("\n{3,}"), "\n\n").trim()
+    }
+
+    private fun sha16(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
+}

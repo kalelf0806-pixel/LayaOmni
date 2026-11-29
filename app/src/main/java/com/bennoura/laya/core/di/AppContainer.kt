@@ -1,0 +1,62 @@
+package com.bennoura.laya.core.di
+
+import android.content.Context
+import com.bennoura.laya.core.ai.*
+import com.bennoura.laya.core.db.*
+import com.bennoura.laya.core.pdf.NativePdfRenderer
+import com.bennoura.laya.core.security.SecretVault
+import com.bennoura.laya.core.storage.*
+import com.bennoura.laya.core.voice.VoiceBriefingEngine
+import com.bennoura.laya.skills.career.*
+import com.bennoura.laya.skills.core.*
+import com.bennoura.laya.skills.nativeimpl.*
+import com.bennoura.laya.skills.outlook.OutlookImapEngine
+import com.bennoura.laya.skills.science.SciencePipelineEngine
+import kotlinx.coroutines.*
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val httpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).connectionPool(ConnectionPool(4, 2, TimeUnit.MINUTES)).build()
+    val vault = SecretVault(appContext)
+    val storageGuard = StorageGuard(appContext)
+    val voiceEngine = VoiceBriefingEngine(appContext)
+    val db = LayaDatabase.build(appContext)
+    val offlineReader = OfflineVaultReader()
+    val discovery = DynamicModelDiscovery(httpClient)
+    val localGemma = LocalGemmaEngine(appContext, vault)
+    val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma)
+    val pdfRenderer = NativePdfRenderer(appContext)
+    val legacyImporter = LegacyImporter(appContext, pdfRenderer, db.careerProfileDao(), db.jobDao())
+    val jobRadarEngine = JobRadarEngine(httpClient, db.jobDao(), vault)
+    val appGenerator = CareerApplicationGenerator(aiRouter, db.careerProfileDao(), db.jobDao(), pdfRenderer, storageGuard)
+    val outlookImap = OutlookImapEngine(httpClient, vault, aiRouter, db.jobDao(), db.mailEventDao())
+    val scienceEngine = SciencePipelineEngine(httpClient, vault, aiRouter, db.scienceReportDao(), pdfRenderer, storageGuard)
+    val dynamicFactory = DynamicSkillFactory(aiRouter, db.skillDao())
+
+    private val nativeSkills = listOf(
+        JobRadarNativeSkill(), ImapSyncNativeSkill(outlookImap), VoiceBriefingNativeSkill(db.jobDao(), db.mailEventDao(), voiceEngine),
+        ScienceResearchNativeSkill(scienceEngine), MedicalFtsNativeSkill(vault, offlineReader), ObsidianVaultNativeSkill(vault, offlineReader),
+        WebScrapeNativeSkill(), PingDiagNativeSkill(), WeatherNativeSkill(),
+        StorageCleanerNativeSkill(localGemma, voiceEngine), DeviceHealthNativeSkill(appContext), GeminiQuotaDiagNativeSkill(vault, discovery)
+    )
+
+    val skillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills)
+    val skillContext = SkillContext(aiRouter, httpClient, storageGuard, jobRadarEngine, appGenerator)
+
+    init {
+        appScope.launch {
+            storageGuard.cleanOrphanedTempFiles()
+            SkillCatalogSeeder.seedIfEmpty(db.skillDao())
+            if (db.careerProfileDao().getProfile() == null) {
+                db.careerProfileDao().saveProfile(
+                    CareerProfileEntity(1, "Ali Bennoura", "+33 7 67 59 82 45 | ali.bennoura@hotmail.fr", "191 Rue Saint-Charles, 75015 Paris, France", "Disponibilité immédiate | RQTH", "Importe ton Corpus_Carriere_Consolide depuis l'onglet Système (1 clic).")
+                )
+            }
+        }
+    }
+}
