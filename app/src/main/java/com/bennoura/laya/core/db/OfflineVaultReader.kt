@@ -1,6 +1,6 @@
 package com.bennoura.laya.core.db
 
-import android.database.sqlite.SQLiteDatabase
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -9,68 +9,61 @@ class OfflineVaultReader {
     suspend fun searchDatabase(dbPath: String, userQuery: String, limit: Int = 4): Result<String> = withContext(Dispatchers.IO) {
         val file = File(dbPath)
         if (!file.exists() || !file.canRead()) {
-            return@withContext Result.failure(IllegalStateException("Base SQLite inaccessible : $dbPath (autorise l'accès stockage dans Système)."))
+            return@withContext Result.failure(IllegalStateException("Base SQLite inaccessible : $dbPath"))
         }
         val tokens = userQuery.lowercase().replace(Regex("[^a-z0-9à-ÿ]+"), " ")
             .trim().split(Regex("\\s+")).filter { it.length >= 3 }.take(6)
         if (tokens.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Requête trop courte."))
 
         runCatching {
-            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-                val tableName = findFtsTable(db) ?: error("Aucune table FTS trouvée dans ${file.name}")
-                val cols = getTableColumns(db, tableName)
+            val driver = BundledSQLiteDriver()
+            val connection = driver.open(file.absolutePath)
+            
+            try {
+                val tableName = findFtsTable(connection) ?: error("Aucune table FTS5 trouvée")
+                val cols = getTableColumns(connection, tableName)
                 val ftsAnd = tokens.joinToString(" AND ") { "$it*" }
                 val ftsOr = tokens.joinToString(" OR ") { "$it*" }
-                val results = mutableListOf<String>()
+                var resultsString = ""
 
                 for (qExpr in listOf(ftsAnd, ftsOr)) {
-                    if (results.isNotEmpty()) break
-                    runCatching {
-                        db.rawQuery("SELECT * FROM \"$tableName\" WHERE \"$tableName\" MATCH ? LIMIT ?", arrayOf(qExpr, limit.toString())).use { cur ->
-                            while (cur.moveToNext()) {
-                                val sb = StringBuilder()
-                                for (i in 0 until cur.columnCount) {
-                                    val cName = cur.getColumnName(i)
-                                    val cVal = cur.getString(i)?.trim().orEmpty()
-                                    if (cVal.isNotBlank() && cVal.lowercase() !in setOf("none", "nan", "null")) {
-                                        sb.append("- **").append(cName).append("** : ").append(cVal.take(1800)).append('\n')
-                                    }
-                                }
-                                if (sb.isNotEmpty()) results += sb.toString().trim()
+                    if (resultsString.isNotBlank()) break
+                    val stmt = connection.prepare("SELECT * FROM \"$tableName\" WHERE \"$tableName\" MATCH ? LIMIT ?")
+                    stmt.bindText(1, qExpr)
+                    stmt.bindLong(2, limit.toLong())
+                    val results = mutableListOf<String>()
+                    while (stmt.step()) {
+                        val sb = StringBuilder()
+                        for (i in 0 until stmt.columnCount) {
+                            val cVal = stmt.getText(i)?.trim().orEmpty()
+                            if (cVal.isNotBlank() && cVal.lowercase() !in setOf("none", "nan", "null")) {
+                                sb.append("- **").append(stmt.getColumnName(i)).append("** : ").append(cVal.take(1800)).append('\n')
                             }
                         }
+                        if (sb.isNotEmpty()) results += sb.toString().trim()
                     }
+                    stmt.close()
+                    if (results.isNotEmpty()) resultsString = results.joinToString("\n\n---\n\n")
                 }
-                if (results.isEmpty() && cols.isNotEmpty()) {
-                    db.rawQuery("SELECT * FROM \"$tableName\" WHERE \"${cols.first()}\" LIKE ? LIMIT ?", arrayOf("%${tokens.first()}%", limit.toString())).use { cur ->
-                        while (cur.moveToNext()) {
-                            val sb = StringBuilder()
-                            for (i in 0 until cur.columnCount) {
-                                val v = cur.getString(i)?.trim().orEmpty()
-                                if (v.isNotBlank()) sb.append("- **${cur.getColumnName(i)}** : ${v.take(1200)}\n")
-                            }
-                            if (sb.isNotEmpty()) results += sb.toString().trim()
-                        }
-                    }
-                }
-                results.joinToString("\n\n---\n\n").ifBlank { "Aucun résultat dans ${file.name}." }
+                resultsString.ifBlank { "Aucun résultat trouvé." }
+            } finally {
+                connection.close()
             }
         }
     }
 
-    private fun findFtsTable(db: SQLiteDatabase): String? {
-        db.rawQuery("SELECT name, sql FROM sqlite_master WHERE type='table'", null).use { c ->
-            val tables = mutableListOf<Pair<String, String>>()
-            while (c.moveToNext()) tables += (c.getString(0).orEmpty() to c.getString(1).orEmpty())
-            return tables.firstOrNull { "fts" in it.first.lowercase() || "fts" in it.second.lowercase() }?.first
-                ?: tables.firstOrNull { !it.first.startsWith("sqlite_") }?.first
-        }
+    private fun findFtsTable(db: androidx.sqlite.SQLiteConnection): String? {
+        val stmt = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND (sql LIKE '%FTS5%' OR sql LIKE '%FTS4%')")
+        val name = if (stmt.step()) stmt.getText(0) else null
+        stmt.close()
+        return name
     }
 
-    private fun getTableColumns(db: SQLiteDatabase, table: String): List<String> = buildList {
-        db.rawQuery("PRAGMA table_info(\"$table\")", null).use { c ->
-            val idx = c.getColumnIndex("name")
-            while (c.moveToNext()) if (idx >= 0) add(c.getString(idx))
+    private fun getTableColumns(db: androidx.sqlite.SQLiteConnection, table: String): List<String> = buildList {
+        val stmt = db.prepare("PRAGMA table_info(\"$table\")")
+        while (stmt.step()) {
+            add(stmt.getText(1))
         }
+        stmt.close()
     }
 }
