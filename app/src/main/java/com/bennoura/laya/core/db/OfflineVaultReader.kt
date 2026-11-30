@@ -53,7 +53,7 @@ class OfflineVaultReader {
     }
 
     private fun findFtsTable(db: androidx.sqlite.SQLiteConnection): String? {
-        val stmt = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND (sql LIKE '%FTS5%' OR sql LIKE '%FTS4%')")
+        val stmt = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND (sql LIKE '%FTS5%' OR sql LIKE '%FTS5%')")
         val name = if (stmt.step()) stmt.getText(0) else null
         stmt.close()
         return name
