@@ -9,9 +9,13 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 
 @Database(
     entities = [
-        JobEntity::class, CareerProfileEntity::class, MailEventEntity::class,
-        ScienceReportEntity::class, SavedChatEntity::class, AiModelStateEntity::class,
-        SkillEntity::class, SkillFtsEntity::class
+        JobEntity::class,
+        CareerProfileEntity::class,
+        MailEventEntity::class,
+        ScienceReportEntity::class,
+        SavedChatEntity::class,
+        AiModelStateEntity::class,
+        SkillEntity::class
     ],
     version = 2,
     exportSchema = true
