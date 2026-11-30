@@ -5,8 +5,11 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface JobDao {
-    @Query("SELECT * FROM jobs WHERE status != 'IGNORED' ORDER BY score DESC, discoveredAt DESC LIMIT 120")
+    @Query("SELECT * FROM jobs WHERE status IN ('NEW', 'PDF_READY') ORDER BY score DESC, discoveredAt DESC LIMIT 120")
     fun observeActiveJobs(): Flow<List<JobEntity>>
+
+    @Query("SELECT * FROM jobs WHERE status IN ('APPLIED', 'ACK_RECEIVED', 'INTERVIEW', 'REJECTED') ORDER BY appliedAt DESC LIMIT 100")
+    fun observeHistoryJobs(): Flow<List<JobEntity>>
 
     @Query("SELECT * FROM jobs")
     suspend fun getAllJobsSnapshot(): List<JobEntity>
@@ -73,12 +76,24 @@ interface ScienceReportDao {
 }
 
 @Dao
+interface SavedChatDao {
+    @Query("SELECT * FROM saved_chats ORDER BY savedAt DESC LIMIT 40")
+    fun observeAll(): Flow<List<SavedChatEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(chat: SavedChatEntity)
+
+    @Query("DELETE FROM saved_chats WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
 interface AiQuotaDao {
     @Query("SELECT * FROM ai_quota_state")
     suspend fun getAllStates(): List<AiModelStateEntity>
 
-    @Query("SELECT * FROM ai_quota_state WHERE modelId = :modelId")
-    suspend fun getState(modelId: String): AiModelStateEntity?
+    @Query("SELECT * FROM ai_quota_state WHERE modelKey = :modelKey")
+    suspend fun getState(modelKey: String): AiModelStateEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(state: AiModelStateEntity)
@@ -92,13 +107,7 @@ interface SkillDao {
     @Query("SELECT * FROM skills ORDER BY isNative DESC, isDynamic DESC, usageCount DESC, domain ASC, name ASC")
     fun observeAllSkills(): Flow<List<SkillEntity>>
 
-    @Query("""
-        SELECT s.* FROM skills s
-        JOIN skills_fts fts ON s.rowid = fts.rowid
-        WHERE skills_fts MATCH :ftsQuery
-        ORDER BY s.isNative DESC, s.usageCount DESC
-        LIMIT :limit
-    """)
+    @Query("SELECT s.* FROM skills s JOIN skills_fts fts ON s.rowid = fts.rowid WHERE skills_fts MATCH :ftsQuery ORDER BY s.isNative DESC, s.usageCount DESC LIMIT :limit")
     suspend fun searchFts(ftsQuery: String, limit: Int = 20): List<SkillEntity>
 
     @Query("SELECT * FROM skills WHERE id = :id LIMIT 1")

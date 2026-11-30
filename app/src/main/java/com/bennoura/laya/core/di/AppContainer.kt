@@ -7,6 +7,7 @@ import com.bennoura.laya.core.hardware.HardwareProfiler
 import com.bennoura.laya.core.pdf.NativePdfRenderer
 import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.*
+import com.bennoura.laya.core.voice.SpeechListenHelper
 import com.bennoura.laya.core.voice.VoiceBriefingEngine
 import com.bennoura.laya.skills.career.*
 import com.bennoura.laya.skills.core.*
@@ -23,9 +24,10 @@ class AppContainer(context: Context) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val httpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).connectionPool(ConnectionPool(4, 2, TimeUnit.MINUTES)).build()
-    val vault = SecretVault(appContext)
     val storageGuard = StorageGuard(appContext)
+    val vault = SecretVault(appContext, storageGuard)
     val voiceEngine = VoiceBriefingEngine(appContext)
+    val speechHelper = SpeechListenHelper(appContext)
     val db = LayaDatabase.build(appContext)
     val offlineReader = OfflineVaultReader()
     val discovery = DynamicModelDiscovery(httpClient)
@@ -36,8 +38,8 @@ class AppContainer(context: Context) {
     val legacyImporter = LegacyImporter(appContext, pdfRenderer, db.careerProfileDao(), db.jobDao())
     val jobRadarEngine = JobRadarEngine(httpClient, db.jobDao(), vault)
     val appGenerator = CareerApplicationGenerator(aiRouter, db.careerProfileDao(), db.jobDao(), pdfRenderer, storageGuard)
-    val outlookImap = OutlookImapEngine(httpClient, vault, aiRouter, db.jobDao(), db.mailEventDao())
-    val scienceEngine = SciencePipelineEngine(httpClient, vault, aiRouter, db.scienceReportDao(), pdfRenderer, storageGuard)
+    val outlookImap = OutlookImapEngine(httpClient, vault, aiRouter, db.jobDao(), db.mailEventDao(), appGenerator)
+    val scienceEngine = SciencePipelineEngine(httpClient, aiRouter, db.scienceReportDao(), pdfRenderer, storageGuard)
     val dynamicFactory = DynamicSkillFactory(aiRouter, db.skillDao())
 
     private val nativeSkills = listOf(

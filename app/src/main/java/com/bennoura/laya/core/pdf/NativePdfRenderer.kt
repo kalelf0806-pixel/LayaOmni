@@ -1,96 +1,203 @@
 package com.bennoura.laya.core.pdf
 
 import android.content.Context
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
-import android.os.Handler
-import android.os.Looper
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.style.StyleSpan
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+
+sealed interface PdfBlock {
+    data class Header(val leftTitle: String, val leftSub: String, val rightBadge: String, val rightSub: String) : PdfBlock
+    data class Section(val title: String) : PdfBlock
+    data class HighlightBox(val text: String) : PdfBlock
+    data class Paragraph(val text: String, val boldPrefix: String = "") : PdfBlock
+    data class Bullet(val lead: String, val detail: String) : PdfBlock
+    data class ExpHeader(val role: String, val company: String, val period: String) : PdfBlock
+}
 
 class NativePdfRenderer(context: Context) {
-    private val appContext = context.applicationContext
+    private val pageW = 595
+    private val pageH = 842
+    private val marginX = 34f
+    private val contentW = (pageW - marginX * 2).toInt()
+    private val navy = Color.rgb(20, 52, 104)
+    private val slate = Color.rgb(75, 85, 99)
+    private val dark = Color.rgb(25, 32, 44)
+    private val softBg = Color.rgb(241, 245, 251)
 
-    suspend fun renderHtmlToA4Pdf(html: String, outputFile: File): File = withContext(Dispatchers.Main) {
+    suspend fun renderBlocksToPdf(blocks: List<PdfBlock>, outputFile: File): File = withContext(Dispatchers.IO) {
         outputFile.parentFile?.mkdirs()
-        WebView.enableSlowWholeDocumentDraw()
-        val webView = WebView(appContext).apply {
-            settings.javaScriptEnabled = false
-            settings.cacheMode = WebSettings.LOAD_NO_CACHE
-            settings.loadsImagesAutomatically = false
+        val doc = PdfDocument()
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+        var y = 34f
+
+        fun nextPageIfNeeded(neededH: Float) {
+            if (y + neededH > pageH - 34f) {
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                y = 34f
+            }
         }
+
+        val linePaint = Paint().apply { color = navy; strokeWidth = 1.1f }
+        val boxPaint = Paint().apply { color = softBg; style = Paint.Style.FILL }
 
         try {
-            val widthPx = 794
-            val pageHeightPx = 1123
-            webView.measure(
-                android.view.View.MeasureSpec.makeMeasureSpec(widthPx, android.view.View.MeasureSpec.EXACTLY),
-                android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
-            )
+            for (blk in blocks) {
+                when (blk) {
+                    is PdfBlock.Header -> {
+                        val titleP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = navy; textSize = 18f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+                        val subP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = slate; textSize = 8.8f }
+                        val badgeP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = navy; textSize = 8.8f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
 
-            suspendCancellableCoroutine { cont ->
-                webView.webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView, url: String) {
-                        Handler(Looper.getMainLooper()).postDelayed({
-                            runCatching {
-                                view.measure(
-                                    android.view.View.MeasureSpec.makeMeasureSpec(widthPx, android.view.View.MeasureSpec.EXACTLY),
-                                    android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
-                                )
-                                val contentH = view.measuredHeight.coerceAtLeast(pageHeightPx)
-                                view.layout(0, 0, widthPx, contentH)
+                        val leftW = (contentW * 0.64f).toInt()
+                        val rightW = contentW - leftW - 8
+                        val lTitle = staticLayout(blk.leftTitle, titleP, leftW)
+                        val lSub = staticLayout(blk.leftSub, subP, leftW)
+                        val rBadge = staticLayout(blk.rightBadge, badgeP, rightW, Layout.Alignment.ALIGN_OPPOSITE)
+                        val rSub = staticLayout(blk.rightSub, subP, rightW, Layout.Alignment.ALIGN_OPPOSITE)
 
-                                val pdf = PdfDocument()
-                                val scale = 595f / widthPx.toFloat()
-                                val totalPages = ((contentH - 1) / pageHeightPx) + 1
-                                try {
-                                    for (pageIdx in 0 until totalPages) {
-                                        val info = PdfDocument.PageInfo.Builder(595, 842, pageIdx + 1).create()
-                                        val page = pdf.startPage(info)
-                                        page.canvas.save()
-                                        page.canvas.scale(scale, scale)
-                                        page.canvas.translate(0f, -(pageIdx * pageHeightPx).toFloat())
-                                        view.draw(page.canvas)
-                                        page.canvas.restore()
-                                        pdf.finishPage(page)
-                                    }
-                                    FileOutputStream(outputFile).use { out -> pdf.writeTo(out) }
-                                } finally {
-                                    pdf.close()
-                                }
-                                outputFile
-                            }.onSuccess {
-                                if (cont.isActive) cont.resume(it)
-                            }.onFailure {
-                                if (cont.isActive) cont.resumeWithException(it)
+                        val blockH = maxOf(lTitle.height + lSub.height + 4f, rBadge.height + rSub.height + 4f)
+                        nextPageIfNeeded(blockH + 10f)
+
+                        drawLayout(page.canvas, lTitle, marginX, y)
+                        drawLayout(page.canvas, lSub, marginX, y + lTitle.height + 2f)
+                        drawLayout(page.canvas, rBadge, marginX + leftW + 8f, y)
+                        drawLayout(page.canvas, rSub, marginX + leftW + 8f, y + rBadge.height + 2f)
+                        y += blockH + 6f
+                        page.canvas.drawLine(marginX, y, pageW - marginX, y, linePaint)
+                        y += 8f
+                    }
+                    is PdfBlock.Section -> {
+                        val secP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = navy; textSize = 9.8f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+                        val l = staticLayout(blk.title, secP, contentW)
+                        nextPageIfNeeded(l.height + 14f)
+                        y += 5f
+                        drawLayout(page.canvas, l, marginX, y)
+                        y += l.height + 2f
+                        page.canvas.drawLine(marginX, y, pageW - marginX, y, linePaint)
+                        y += 5f
+                    }
+                    is PdfBlock.HighlightBox -> {
+                        val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = navy; textSize = 10f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+                        val l = staticLayout(blk.text, p, contentW - 14)
+                        nextPageIfNeeded(l.height + 14f)
+                        page.canvas.drawRect(marginX, y, pageW - marginX, y + l.height + 10f, boxPaint)
+                        drawLayout(page.canvas, l, marginX + 7f, y + 5f)
+                        y += l.height + 16f
+                    }
+                    is PdfBlock.ExpHeader -> {
+                        val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = dark; textSize = 9.3f }
+                        val pRight = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = slate; textSize = 8.6f }
+                        val leftStr = SpannableStringBuilder().apply {
+                            append(blk.role)
+                            setSpan(StyleSpan(Typeface.BOLD), 0, blk.role.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            if (blk.company.isNotBlank()) append("  |  ${blk.company}")
+                        }
+                        val lLeft = staticLayout(leftStr, p, (contentW * 0.72f).toInt())
+                        val lRight = staticLayout(blk.period, pRight, (contentW * 0.27f).toInt(), Layout.Alignment.ALIGN_OPPOSITE)
+                        val h = maxOf(lLeft.height, lRight.height)
+                        nextPageIfNeeded(h + 8f)
+                        drawLayout(page.canvas, lLeft, marginX, y)
+                        drawLayout(page.canvas, lRight, marginX + contentW * 0.73f, y)
+                        y += h + 3f
+                    }
+                    is PdfBlock.Bullet -> {
+                        val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = dark; textSize = 9.2f }
+                        val span = SpannableStringBuilder("• ").apply {
+                            if (blk.lead.isNotBlank()) {
+                                val start = length
+                                append("${blk.lead} : ")
+                                setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             }
-                        }, 140L)
+                            append(blk.detail)
+                        }
+                        val l = staticLayout(span, p, contentW - 10)
+                        nextPageIfNeeded(l.height + 3f)
+                        drawLayout(page.canvas, l, marginX + 6f, y)
+                        y += l.height + 2.5f
+                    }
+                    is PdfBlock.Paragraph -> {
+                        val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = dark; textSize = 9.5f }
+                        val span = SpannableStringBuilder().apply {
+                            if (blk.boldPrefix.isNotBlank()) {
+                                append(blk.boldPrefix)
+                                setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            }
+                            append(markdownBoldToSpan(blk.text))
+                        }
+                        val l = staticLayout(span, p, contentW)
+                        nextPageIfNeeded(l.height + 6f)
+                        drawLayout(page.canvas, l, marginX, y)
+                        y += l.height + 6f
                     }
                 }
-                webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
             }
+            doc.finishPage(page)
+            FileOutputStream(outputFile).use { doc.writeTo(it) }
         } finally {
-            webView.stopLoading()
-            webView.loadUrl("about:blank")
-            webView.clearHistory()
-            webView.removeAllViews()
-            webView.destroy()
+            doc.close()
         }
+        outputFile
+    }
+
+    suspend fun renderMarkdownToPdf(title: String, markdown: String, outputFile: File): File {
+        val blocks = mutableListOf<PdfBlock>(
+            PdfBlock.Header(title, "Document généré par LayaOmni", "EXPORT PDF", java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.FRENCH).format(java.util.Date()))
+        )
+        for (raw in markdown.lines()) {
+            val ln = raw.trim()
+            when {
+                ln.isEmpty() -> continue
+                ln.startsWith("# ") -> blocks += PdfBlock.Section(ln.removePrefix("# ").trim())
+                ln.startsWith("## ") -> blocks += PdfBlock.Section(ln.removePrefix("## ").trim())
+                ln.startsWith("### ") -> blocks += PdfBlock.Paragraph(ln.removePrefix("### ").trim(), boldPrefix = "")
+                ln.startsWith("- ") || ln.startsWith("* ") -> blocks += PdfBlock.Bullet("", ln.drop(2).trim())
+                else -> blocks += PdfBlock.Paragraph(ln)
+            }
+        }
+        return renderBlocksToPdf(blocks, outputFile)
     }
 
     suspend fun extractTextFromPdfStream(stream: InputStream): String = withContext(Dispatchers.IO) {
-        PDDocument.load(stream).use { doc ->
-            PDFTextStripper().getText(doc)
-        }.replace(Regex("\n{3,}"), "\n\n").trim()
+        PDDocument.load(stream).use { doc -> PDFTextStripper().getText(doc) }
+            .replace(Regex("\n{3,}"), "\n\n").trim()
+    }
+
+    private fun markdownBoldToSpan(s: String): CharSequence {
+        val sb = SpannableStringBuilder()
+        var idx = 0
+        for (m in Regex("""\*\*(.+?)\*\*""").findAll(s)) {
+            sb.append(s.substring(idx, m.range.first))
+            val start = sb.length
+            sb.append(m.groupValues[1])
+            sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            idx = m.range.last + 1
+        }
+        if (idx < s.length) sb.append(s.substring(idx))
+        return sb
+    }
+
+    private fun staticLayout(text: CharSequence, paint: TextPaint, width: Int, align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL): StaticLayout =
+        StaticLayout.Builder.obtain(text, 0, text.length, paint, width.coerceAtLeast(40))
+            .setAlignment(align).setLineSpacing(1.5f, 1.12f).build()
+
+    private fun drawLayout(canvas: android.graphics.Canvas, layout: StaticLayout, x: Float, y: Float) {
+        canvas.save(); canvas.translate(x, y); layout.draw(canvas); canvas.restore()
     }
 }

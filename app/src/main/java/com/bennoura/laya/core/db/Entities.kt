@@ -2,9 +2,7 @@ package com.bennoura.laya.core.db
 
 import androidx.room.*
 
-enum class JobStatus {
-    NEW, PDF_READY, APPLIED, ACK_RECEIVED, INTERVIEW, REJECTED, IGNORED
-}
+enum class JobStatus { NEW, PDF_READY, APPLIED, ACK_RECEIVED, INTERVIEW, REJECTED, IGNORED }
 
 @Entity(tableName = "jobs", indices = [Index("status"), Index("score")])
 data class JobEntity(
@@ -66,9 +64,18 @@ data class ScienceReportEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "saved_chats", indices = [Index("savedAt")])
+data class SavedChatEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val markdownBody: String,
+    val filePath: String,
+    val savedAt: Long = System.currentTimeMillis()
+)
+
 @Entity(tableName = "ai_quota_state")
 data class AiModelStateEntity(
-    @PrimaryKey val modelId: String,
+    @PrimaryKey val modelKey: String, // keyHash|modelId pour gerer plusieurs cles API
     val pacificDay: String,
     val dailyCount: Int = 0,
     val dailyBlocked: Boolean = false,
@@ -93,9 +100,4 @@ data class SkillEntity(
 
 @Fts4(contentEntity = SkillEntity::class)
 @Entity(tableName = "skills_fts")
-data class SkillFtsEntity(
-    val name: String,
-    val domain: String,
-    val description: String,
-    val keywords: String
-)
+data class SkillFtsEntity(val name: String, val domain: String, val description: String, val keywords: String)

@@ -14,107 +14,110 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.bennoura.laya.core.security.AppThemeMode
 import com.bennoura.laya.core.security.LocalBackendChoice
-import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.ui.LayaViewModel
 import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(vm: LayaViewModel) {
+    val v = remember { vm.getVaultSnapshot() }
     val profile by vm.careerProfile.collectAsState()
-    val discovered by vm.discoveredModels.collectAsState()
+    val discoveredInfo by vm.discoveredInfo.collectAsState()
     val locals by vm.localModels.collectAsState()
     val hw by vm.hwReport.collectAsState()
     val savedCfg by vm.llmConfig.collectAsState()
+    val themeMode by vm.themeMode.collectAsState()
     val ctx = LocalContext.current
 
-    var geminiKey by remember { mutableStateOf("") }
-    var openAlexKey by remember { mutableStateOf("") }
-    var ftId by remember { mutableStateOf("") }
-    var ftSec by remember { mutableStateOf("") }
-    var outlookEmail by remember { mutableStateOf("ali.bennoura@hotmail.fr") }
-    var githubPat by remember { mutableStateOf("") }
-    var gemmaPath by remember { mutableStateOf(SecretVault.DEFAULT_GEMMA_PATH) }
-    var medDb by remember { mutableStateOf(SecretVault.DEFAULT_MEDICAL_DB) }
-    var obsDb by remember { mutableStateOf(SecretVault.DEFAULT_OBSIDIAN_DB) }
+    var geminiKeys by remember { mutableStateOf(v.getGeminiKeysRaw()) }
+    var ftId by remember { mutableStateOf(v.getFtClientId()) }
+    var ftSec by remember { mutableStateOf(v.getFtClientSecret()) }
+    var outlookEmail by remember { mutableStateOf(v.getOutlookEmail()) }
+    var githubPat by remember { mutableStateOf(v.getGithubPat()) }
+    var gemmaPath by remember { mutableStateOf(v.getLocalModelPath()) }
+    var medDb by remember { mutableStateOf(v.getMedicalDbPath()) }
+    var obsDb by remember { mutableStateOf(v.getObsidianDbPath()) }
     var corpus by remember(profile) { mutableStateOf(profile?.corpusText.orEmpty()) }
     var editCfg by remember(savedCfg) { mutableStateOf(savedCfg) }
+
+    val tokenSteps = listOf(512, 1024, 2048, 4096)
+    val promptSteps = listOf(2048, 4096, 8192, 16384)
+    val tokIdx = tokenSteps.indexOfFirst { it >= editCfg.maxNumTokens }.let { if (it < 0) 1 else it }
+    val prmIdx = promptSteps.indexOfFirst { it >= editCfg.maxPromptChars }.let { if (it < 0) 1 else it }
 
     val corpusPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importCareerCorpus) }
     val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importCandidaturesCsv) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Découverte Matérielle & Accélération (NPU/GPU/CPU)", style = MaterialTheme.typography.titleMedium)
+        Text("Apparence (Thème)", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AppThemeMode.entries.forEach { m ->
+                FilterChip(themeMode == m, { vm.setThemeMode(m) }, label = { Text(when (m) { AppThemeMode.SYSTEM -> "Système"; AppThemeMode.LIGHT -> "Clair"; AppThemeMode.DARK -> "Sombre" }) })
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            Button(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))) } }) {
+                Text("Autoriser accès Download/LayaOmni/ & Gemma 4 Go")
+            }
+        }
+
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Hyperparamètres & Matériel", style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = { vm.scanHardwareAndRecommend(applySuggested = true) }) { Text("Config Recommandée") }
+        }
+
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("${hw.modelName} | SoC: ${hw.socModel} (${hw.boardPlatform}) | ${hw.cpuCores} cœurs", style = MaterialTheme.typography.labelLarge)
-                Text("RAM libre: ${hw.availRamMb} / ${hw.totalRamMb} Mo | Thermique: ${hw.thermalStatusLabel}", style = MaterialTheme.typography.bodySmall)
-                Text("OpenCL GPU: ${if (hw.hasOpenCl) "OK" else "Absent"} | CDSP NPU: ${if (hw.hasCdspRpc) "OK" else "Absent"} | Dispatch QNN: ${if (hw.hasQualcommDispatchLib) "OK" else "Manquant"}", style = MaterialTheme.typography.bodySmall)
-                Text("Libs QNN installées (${hw.installedNpuLibs.size}) | Dossier recommandé: ${hw.suggestedNpuFolder ?: "Aucun"}", style = MaterialTheme.typography.bodySmall)
+                Text("RAM libre: ${hw.availRamMb}/${hw.totalRamMb} Mo | ${hw.thermalStatusLabel}", style = MaterialTheme.typography.bodySmall)
+                Text("OpenCL GPU: ${if (hw.hasOpenCl) "OK" else "Non"} | CDSP NPU: ${if (hw.hasCdspRpc) "OK" else "Non"} | Libs QNN: ${hw.installedNpuLibs.size}", style = MaterialTheme.typography.bodySmall)
                 Text(hw.adviceSummary, style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(onClick = { vm.scanHardwareAndRecommend(applySuggested = true) }) { Text("Appliquer Recommandés") }
-                    OutlinedButton(onClick = { vm.scanHardwareAndRecommend(applySuggested = false) }) { Text("Rescanner") }
-                }
                 if (hw.suggestedNpuFolder != null) {
-                    OutlinedTextField(githubPat, { githubPat = it }, Modifier.fillMaxWidth(), label = { Text("PAT GitHub (si noria-npu-bins est privé)") }, singleLine = true)
-                    OutlinedButton(onClick = { vm.downloadNpuLibsForCurrentSoc(githubPat) }) {
-                        Text("Télécharger QNN (${hw.suggestedNpuFolder}) depuis GitHub")
-                    }
+                    OutlinedTextField(githubPat, { githubPat = it }, Modifier.fillMaxWidth(), label = { Text("PAT GitHub (noria-npu-bins)") }, singleLine = true)
+                    OutlinedButton(onClick = { vm.downloadNpuLibsForCurrentSoc(githubPat) }) { Text("Télécharger QNN (${hw.suggestedNpuFolder})") }
                 }
             }
         }
 
-        Text("Hyperparamètres Modèle Local (Anti-Chauffe & Anti-Crash)", style = MaterialTheme.typography.titleMedium)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(LocalBackendChoice.entries) { b ->
-                FilterChip(
-                    selected = editCfg.backend == b,
-                    onClick = { editCfg = editCfg.copy(backend = b) },
-                    label = { Text(b.name) }
-                )
-            }
+            items(LocalBackendChoice.entries) { b -> FilterChip(editCfg.backend == b, { editCfg = editCfg.copy(backend = b) }, label = { Text(b.name) }) }
         }
-        Text("Contexte max (tokens) : ${editCfg.maxNumTokens}", style = MaterialTheme.typography.labelMedium)
-        Slider(value = editCfg.maxNumTokens.toFloat(), onValueChange = { editCfg = editCfg.copy(maxNumTokens = (it.roundToInt() / 128) * 128) }, valueRange = 512f..4096f)
-        Text("Entrée max (caractères) : ${editCfg.maxPromptChars}", style = MaterialTheme.typography.labelMedium)
-        Slider(value = editCfg.maxPromptChars.toFloat(), onValueChange = { editCfg = editCfg.copy(maxPromptChars = (it.roundToInt() / 500) * 500) }, valueRange = 1500f..12000f)
-        Text("Température : ${"%.2f".format(editCfg.temperature)} | TopK : ${editCfg.topK} | TopP : ${"%.2f".format(editCfg.topP)}", style = MaterialTheme.typography.labelMedium)
+        Text("Contexte max (Base 2) : ${editCfg.maxNumTokens} tokens", style = MaterialTheme.typography.labelMedium)
+        Slider(value = tokIdx.toFloat(), onValueChange = { editCfg = editCfg.copy(maxNumTokens = tokenSteps[it.roundToInt().coerceIn(0, 3)]) }, valueRange = 0f..3f, steps = 2)
+        Text("Entrée max (Base 2) : ${editCfg.maxPromptChars} car.", style = MaterialTheme.typography.labelMedium)
+        Slider(value = prmIdx.toFloat(), onValueChange = { editCfg = editCfg.copy(maxPromptChars = promptSteps[it.roundToInt().coerceIn(0, 3)]) }, valueRange = 0f..3f, steps = 2)
+        Text("Température : ${"%.2f".format(editCfg.temperature)} | Déchargement : ${editCfg.autoUnloadSec}s", style = MaterialTheme.typography.labelMedium)
         Slider(value = editCfg.temperature, onValueChange = { editCfg = editCfg.copy(temperature = it) }, valueRange = 0.0f..1.2f)
-        Text("Auto-déchargement RAM/Refroidissement : ${editCfg.autoUnloadSec}s", style = MaterialTheme.typography.labelMedium)
         Slider(value = editCfg.autoUnloadSec.toFloat(), onValueChange = { editCfg = editCfg.copy(autoUnloadSec = (it.roundToInt() / 15) * 15) }, valueRange = 15f..300f)
         Button(onClick = { vm.updateLocalLlmConfig(editCfg) }) { Text("Enregistrer Hyperparamètres") }
 
         HorizontalDivider()
-        Text("Clés API & Modèles", style = MaterialTheme.typography.titleMedium)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            Button(onClick = {
-                runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }
-            }) { Text("Autoriser accès fichiers (Gemma 4 Go + DB sans copie)") }
-        }
-        OutlinedTextField(geminiKey, { geminiKey = it }, Modifier.fillMaxWidth(), label = { Text("Clé API Gemini") }, singleLine = true)
-        OutlinedTextField(openAlexKey, { openAlexKey = it }, Modifier.fillMaxWidth(), label = { Text("Clé OpenAlex (optionnel)") }, singleLine = true)
-        OutlinedTextField(ftId, { ftId = it }, Modifier.fillMaxWidth(), label = { Text("France Travail Client ID (optionnel)") }, singleLine = true)
-        OutlinedTextField(ftSec, { ftSec = it }, Modifier.fillMaxWidth(), label = { Text("France Travail Secret (optionnel)") }, singleLine = true)
+        Text("Clés API & Chemins (Sauvegardés dans config_laya.txt)", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(geminiKeys, { geminiKeys = it }, Modifier.fillMaxWidth(), label = { Text("Clés API Gemini (1 par ligne ou séparées par virgule)") }, minLines = 2, maxLines = 4)
+        OutlinedTextField(ftId, { ftId = it }, Modifier.fillMaxWidth(), label = { Text("France Travail Client ID") }, singleLine = true)
+        OutlinedTextField(ftSec, { ftSec = it }, Modifier.fillMaxWidth(), label = { Text("France Travail Secret") }, singleLine = true)
         OutlinedTextField(outlookEmail, { outlookEmail = it }, Modifier.fillMaxWidth(), label = { Text("Email Outlook") }, singleLine = true)
         OutlinedTextField(gemmaPath, { gemmaPath = it }, Modifier.fillMaxWidth(), label = { Text("Chemin Gemma 4 (.litertlm)") })
         OutlinedTextField(medDb, { medDb = it }, Modifier.fillMaxWidth(), label = { Text("Chemin medical_fts.db") })
         OutlinedTextField(obsDb, { obsDb = it }, Modifier.fillMaxWidth(), label = { Text("Chemin .brain_memory.db") })
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { vm.saveConfig(geminiKey, openAlexKey, ftId, ftSec, outlookEmail, gemmaPath, medDb, obsDb) }) { Text("Sauver") }
-            OutlinedButton(onClick = { vm.refreshZeroTokenModels() }) { Text("Test 0-Token") }
+            Button(onClick = { vm.saveConfig(geminiKeys, ftId, ftSec, outlookEmail, gemmaPath, medDb, obsDb) }) { Text("Tout Sauver (.txt)") }
+            OutlinedButton(onClick = { vm.refreshZeroTokenMultiKeyTest() }) { Text("Test Clés (0-Token)") }
             OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text("Purger RAM") }
         }
 
-        if (discovered.isNotEmpty() || locals.isNotEmpty()) {
+        if (discoveredInfo.isNotBlank() || locals.isNotEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(10.dp)) {
-                    Text("Modèles Gemini découverts (${discovered.size}) :", style = MaterialTheme.typography.labelLarge)
-                    discovered.take(8).forEach { Text("• ${it.id} (score ${"%.1f".format(it.dynamicScore)})", style = MaterialTheme.typography.bodySmall) }
+                    if (discoveredInfo.isNotBlank()) Text(discoveredInfo, style = MaterialTheme.typography.bodySmall)
                     locals.forEach { f ->
                         TextButton(onClick = { gemmaPath = f.absolutePath; vm.selectLocalModel(f.absolutePath) }) {
                             Text("Utiliser ${f.name} (${f.length() / 1048576} Mo)")
@@ -130,7 +133,7 @@ fun SettingsScreen(vm: LayaViewModel) {
             Button(onClick = { corpusPicker.launch(arrayOf("*/*")) }) { Text("Importer CV/Corpus") }
             OutlinedButton(onClick = { csvPicker.launch(arrayOf("*/*")) }) { Text("Importer CSV suivi") }
         }
-        OutlinedTextField(corpus, { corpus = it }, Modifier.fillMaxWidth().height(180.dp), label = { Text("Corpus Carrière actif") })
+        OutlinedTextField(corpus, { corpus = it }, Modifier.fillMaxWidth().height(170.dp), label = { Text("Corpus Carrière actif") })
         Button(onClick = { vm.saveCareerCorpus(corpus) }) { Text("Sauvegarder Corpus") }
     }
 }

@@ -1,37 +1,43 @@
 package com.bennoura.laya.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
+import android.content.*
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewModelScope
-import com.bennoura.laya.core.ai.DiscoveredModel
+import androidx.lifecycle.*
+import com.bennoura.laya.core.ai.*
 import com.bennoura.laya.core.db.*
 import com.bennoura.laya.core.di.AppContainer
 import com.bennoura.laya.core.hardware.HardwareReport
-import com.bennoura.laya.core.security.ExecutionMode
-import com.bennoura.laya.core.security.LocalLlmConfig
+import com.bennoura.laya.core.security.*
+import com.bennoura.laya.core.storage.FolderStats
 import com.bennoura.laya.skills.core.SkillResult
 import com.bennoura.laya.skills.outlook.DeviceAuthChallenge
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.launch
 import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 
 data class ChatEntry(val isUser: Boolean, val title: String, val body: String, val meta: String = "")
+data class PendingAttachment(val displayName: String, val file: File?, val mimeType: String, val extractedText: String? = null)
 
-class LayaViewModel(private val c: AppContainer) : ViewModel() {
+class LayaViewModel(private val c: AppContainer, private val appContext: Context) : ViewModel() {
     val jobs: StateFlow<List<JobEntity>> = c.db.jobDao().observeActiveJobs().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val historyJobs: StateFlow<List<JobEntity>> = c.db.jobDao().observeHistoryJobs().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val mailDrafts: StateFlow<List<MailEventEntity>> = c.db.mailEventDao().observePendingDrafts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val scienceReports: StateFlow<List<ScienceReportEntity>> = c.db.scienceReportDao().observeReports().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val savedChats: StateFlow<List<SavedChatEntity>> = c.db.savedChatDao().observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val allSkills: StateFlow<List<SkillEntity>> = c.db.skillDao().observeAllSkills().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val careerProfile: StateFlow<CareerProfileEntity?> = c.db.careerProfileDao().observeProfile().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _execMode = MutableStateFlow(c.vault.getExecutionMode())
     val execMode: StateFlow<ExecutionMode> = _execMode.asStateFlow()
+
+    private val _themeMode = MutableStateFlow(c.vault.getThemeMode())
+    val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
 
     private val _llmConfig = MutableStateFlow(c.vault.getLocalLlmConfig())
     val llmConfig: StateFlow<LocalLlmConfig> = _llmConfig.asStateFlow()
@@ -39,11 +45,26 @@ class LayaViewModel(private val c: AppContainer) : ViewModel() {
     private val _hwReport = MutableStateFlow(c.hardwareProfiler.inspect())
     val hwReport: StateFlow<HardwareReport> = _hwReport.asStateFlow()
 
+    private val _folderStats = MutableStateFlow(c.storageGuard.inspectSubfolders())
+    val folderStats: StateFlow<List<FolderStats>> = _folderStats.asStateFlow()
+
+    private val _outlookConnected = MutableStateFlow(c.outlookImap.isConnected())
+    val outlookConnected: StateFlow<Boolean> = _outlookConnected.asStateFlow()
+
     private val _chat = MutableStateFlow<List<ChatEntry>>(emptyList())
     val chat: StateFlow<List<ChatEntry>> = _chat.asStateFlow()
 
+    private val _pendingAttachment = MutableStateFlow<PendingAttachment?>(null)
+    val pendingAttachment: StateFlow<PendingAttachment?> = _pendingAttachment.asStateFlow()
+
+    private val _toolResult = MutableStateFlow<ChatEntry?>(null)
+    val toolResult: StateFlow<ChatEntry?> = _toolResult.asStateFlow()
+
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _speakLoop = MutableStateFlow(false)
+    val speakLoop: StateFlow<Boolean> = _speakLoop.asStateFlow()
 
     private val _progressText = MutableStateFlow<String?>(null)
     val progressText: StateFlow<String?> = _progressText.asStateFlow()
@@ -54,77 +75,181 @@ class LayaViewModel(private val c: AppContainer) : ViewModel() {
     private val _deviceChallenge = MutableStateFlow<DeviceAuthChallenge?>(null)
     val deviceChallenge: StateFlow<DeviceAuthChallenge?> = _deviceChallenge.asStateFlow()
 
-    private val _discoveredModels = MutableStateFlow<List<DiscoveredModel>>(emptyList())
-    val discoveredModels: StateFlow<List<DiscoveredModel>> = _discoveredModels.asStateFlow()
+    private val _discoveredInfo = MutableStateFlow("")
+    val discoveredInfo: StateFlow<String> = _discoveredInfo.asStateFlow()
 
     private val _localModels = MutableStateFlow<List<File>>(emptyList())
     val localModels: StateFlow<List<File>> = _localModels.asStateFlow()
 
-    fun toggleExecutionMode(mode: ExecutionMode) {
-        c.vault.setExecutionMode(mode)
-        _execMode.value = mode
-        _statusMessage.value = if (mode == ExecutionMode.LOCAL_ONLY) "Mode 100% Local activé (résilient hors-ligne)." else "Mode Cloud Auto activé (avec bascule locale si coupure)."
+    private var activeTaskJob: Job? = null
+
+    fun getVaultSnapshot() = c.vault
+
+    fun emergencyStopAll() {
+        activeTaskJob?.cancel(); activeTaskJob = null
+        c.httpClient.dispatcher.cancelAll()
+        _speakLoop.value = false
+        c.speechHelper.stop(); c.voiceEngine.stopOnly()
+        c.localGemma.unload(); c.storageGuard.cleanOrphanedTempFiles()
+        _busy.value = false; _progressText.value = null
+        _statusMessage.value = "ARRÊT D'URGENCE : tâches, réseau, voix et modèle stoppés."
     }
+
+    fun newConversation() {
+        _chat.value = emptyList(); clearPendingAttachment(); c.localGemma.resetConversation()
+        _statusMessage.value = "Nouvelle discussion démarrée."
+    }
+
+    fun saveConversationToDb() {
+        val msgs = _chat.value
+        if (msgs.isEmpty()) { _statusMessage.value = "Rien à sauvegarder."; return }
+        viewModelScope.launch(Dispatchers.IO) {
+            val title = msgs.firstOrNull { it.isUser }?.body?.take(50)?.ifBlank { "Discussion" } ?: "Discussion"
+            val md = msgs.joinToString("\n\n") { "### ${it.title}\n${it.body}" }
+            val id = UUID.randomUUID().toString().take(12)
+            val file = File(c.storageGuard.chatDir, "chat_${id}.md").apply { writeText("# $title\n\n$md\n", Charsets.UTF_8) }
+            c.db.savedChatDao().upsert(SavedChatEntity(id, title, md, file.absolutePath))
+            _folderStats.value = c.storageGuard.inspectSubfolders()
+            _statusMessage.value = "Discussion sauvée dans BDD & Download/LayaOmni/Chat/ !"
+        }
+    }
+
+    fun attachUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cr = appContext.contentResolver
+            val mime = cr.getType(uri) ?: "application/octet-stream"
+            val name = cr.query(uri, null, null, null, null)?.use { cur ->
+                val idx = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (cur.moveToFirst() && idx >= 0) cur.getString(idx) else "fichier"
+            } ?: "fichier"
+
+            runCatching {
+                when {
+                    mime == "application/pdf" || name.endsWith(".pdf", true) -> {
+                        val txt = cr.openInputStream(uri)?.use { c.pdfRenderer.extractTextFromPdfStream(it) }.orEmpty()
+                        _pendingAttachment.value = PendingAttachment(name, null, "text/plain", txt.take(16_000))
+                    }
+                    mime.startsWith("text/") || name.endsWith(".txt", true) || name.endsWith(".md", true) || name.endsWith(".json", true) || name.endsWith(".py", true) || name.endsWith(".kt", true) -> {
+                        val txt = cr.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+                        _pendingAttachment.value = PendingAttachment(name, null, "text/plain", txt.take(16_000))
+                    }
+                    mime.startsWith("video/") -> {
+                        val tmpVid = File(c.storageGuard.tempDir, "vid_${System.currentTimeMillis()}.mp4")
+                        cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmpVid).use { inp.copyTo(it) } }
+                        if (c.vault.getExecutionMode() == ExecutionMode.LOCAL_ONLY || tmpVid.length() > 13_000_000L) {
+                            val mmr = MediaMetadataRetriever()
+                            val bmp = try { mmr.setDataSource(tmpVid.absolutePath); mmr.getFrameAtTime(1_000_000L) } finally { runCatching { mmr.release() }; tmpVid.delete() }
+                            val frame = File(c.storageGuard.tempDir, "frame_${System.currentTimeMillis()}.jpg")
+                            bmp?.let { FileOutputStream(frame).use { out -> it.compress(Bitmap.CompressFormat.JPEG, 85, out) }; it.recycle() }
+                            _pendingAttachment.value = PendingAttachment("$name (image clé)", frame, "image/jpeg")
+                        } else _pendingAttachment.value = PendingAttachment(name, tmpVid, mime)
+                    }
+                    else -> {
+                        val tmp = File(c.storageGuard.tempDir, "att_${System.currentTimeMillis()}.${name.substringAfterLast('.', "bin")}")
+                        cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmp).use { inp.copyTo(it) } }
+                        _pendingAttachment.value = PendingAttachment(name, tmp, mime)
+                    }
+                }
+            }.onFailure { _statusMessage.value = "Erreur pièce jointe : ${it.message}" }
+        }
+    }
+
+    fun clearPendingAttachment() { _pendingAttachment.value?.file?.delete(); _pendingAttachment.value = null }
+
+    fun sendChatMessage(query: String, autoSpeakReply: Boolean = false) {
+        val att = _pendingAttachment.value
+        if ((query.isBlank() && att == null) || _busy.value) return
+        activeTaskJob?.cancel()
+        activeTaskJob = viewModelScope.launch {
+            _busy.value = true
+            val labelText = buildString { if (att != null) append("[Pièce jointe: ${att.displayName}]\n"); append(query) }.trim()
+            val history = _chat.value.map { ChatMessageTurn(if (it.isUser) "user" else "model", it.body) }
+            _chat.update { (it + ChatEntry(true, "Toi", labelText)).takeLast(40) }
+
+            val effectivePrompt = buildString {
+                if (!att?.extractedText.isNullOrBlank()) append("Contenu du fichier '${att!!.displayName}' :\n${att.extractedText}\n\n")
+                append(query.ifBlank { "Analyse cette pièce jointe de manière précise et structurée." })
+            }
+            val media = att?.file?.let { listOf(MultimodalMedia(it, att.mimeType)) } ?: emptyList()
+            val res = c.aiRouter.generate(
+                prompt = effectivePrompt,
+                systemInstruction = "Tu es LayaOmni, assistant expert polyvalent. Conserve le fil de la discussion et réponds clairement.",
+                mode = AiMode.FAST_ECONOMY, allowLocalFallback = true,
+                history = history, media = media, keepLocalConversation = true
+            )
+            att?.file?.delete(); _pendingAttachment.value = null
+
+            res.onSuccess { r ->
+                _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed)).takeLast(40) }
+                if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900)) { if (_speakLoop.value) listenOnceForSpeakLoop() }
+            }.onFailure { e ->
+                _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) }
+                _speakLoop.value = false
+            }
+            _hwReport.value = c.hardwareProfiler.inspect(); _busy.value = false
+        }
+    }
+
+    fun toggleSpeakToSpeak() {
+        if (_speakLoop.value) {
+            _speakLoop.value = false; c.speechHelper.stop(); c.voiceEngine.stopOnly()
+            _statusMessage.value = "Mode Speak-to-Speak arrêté."
+        } else {
+            _speakLoop.value = true; listenOnceForSpeakLoop()
+        }
+    }
+
+    private fun listenOnceForSpeakLoop() {
+        c.speechHelper.startListening(
+            onResult = { spoken -> if (_speakLoop.value) sendChatMessage(spoken, autoSpeakReply = true) },
+            onError = { err -> _speakLoop.value = false; _statusMessage.value = err }
+        )
+    }
+
+    fun runToolInDirectory(skillId: String, arg: String) {
+        if (_busy.value) return
+        activeTaskJob?.cancel()
+        activeTaskJob = viewModelScope.launch {
+            _busy.value = true
+            val res = c.skillRegistry.executeSkillById(skillId, arg, c.skillContext)
+            _toolResult.value = when (res) {
+                is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty())
+                is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}")
+                is SkillResult.Error -> ChatEntry(false, "Erreur", res.message)
+            }
+            _folderStats.value = c.storageGuard.inspectSubfolders(); _busy.value = false
+        }
+    }
+
+    fun toggleExecutionMode(mode: ExecutionMode) { c.vault.setExecutionMode(mode); _execMode.value = mode }
+    fun setThemeMode(t: AppThemeMode) { c.vault.setThemeMode(t); _themeMode.value = t }
 
     fun updateLocalLlmConfig(cfg: LocalLlmConfig) {
-        c.vault.saveLocalLlmConfig(cfg)
-        _llmConfig.value = cfg
-        _statusMessage.value = "Hyperparamètres sauvegardés (${cfg.backend}, ${cfg.maxNumTokens} tokens)."
+        c.vault.saveLocalLlmConfig(cfg); _llmConfig.value = cfg
+        _statusMessage.value = "Hyperparamètres sauvegardés (config_laya.txt)."
     }
 
-    fun scanHardwareAndRecommend(applySuggested: Boolean = false) {
-        val rep = c.hardwareProfiler.inspect()
-        _hwReport.value = rep
-        if (applySuggested) {
-            updateLocalLlmConfig(rep.recommendedConfig)
-        } else {
-            _statusMessage.value = "Hardware scanné : ${rep.socModel} | RAM libre ${rep.availRamMb} Mo."
-        }
+    fun scanHardwareAndRecommend(applySuggested: Boolean) {
+        val rep = c.hardwareProfiler.inspect(); _hwReport.value = rep
+        if (applySuggested) updateLocalLlmConfig(rep.recommendedConfig)
+        else _statusMessage.value = "Hardware : ${rep.socModel} | RAM libre ${rep.availRamMb} Mo."
     }
 
     fun downloadNpuLibsForCurrentSoc(githubPat: String) {
-        val folder = _hwReport.value.suggestedNpuFolder
-        if (folder == null) {
-            _statusMessage.value = "Aucun profil NPU QNN connu pour ce SoC (${_hwReport.value.socModel})."
-            return
-        }
-        viewModelScope.launch {
+        val folder = _hwReport.value.suggestedNpuFolder ?: return
+        activeTaskJob = viewModelScope.launch {
             _busy.value = true
             if (githubPat.isNotBlank()) c.vault.setGithubPat(githubPat)
             c.hardwareProfiler.downloadNpuLibsFromRepo(folder, githubPat.ifBlank { c.vault.getGithubPat() })
-                .onSuccess { msg -> _hwReport.value = c.hardwareProfiler.inspect(); _statusMessage.value = msg }
-                .onFailure { e -> _statusMessage.value = "Erreur download NPU : ${e.message}" }
+                .onSuccess { _hwReport.value = c.hardwareProfiler.inspect(); _statusMessage.value = it }
+                .onFailure { _statusMessage.value = "Erreur NPU : ${it.message}" }
             _busy.value = false
         }
     }
-
-    fun sendQuery(query: String) {
-        if (query.isBlank() || _busy.value) return
-        viewModelScope.launch {
-            _busy.value = true
-            _chat.update { (it + ChatEntry(true, "Toi", query)).takeLast(40) }
-            appendResult(c.skillRegistry.routeAndExecute(query, c.skillContext))
-            _hwReport.value = c.hardwareProfiler.inspect()
-            _busy.value = false
-        }
-    }
-
-    fun runSkill(skillId: String, arg: String) {
-        if (_busy.value) return
-        viewModelScope.launch {
-            _busy.value = true
-            _chat.update { (it + ChatEntry(true, "Skill [$skillId]", arg.ifBlank { "(défaut)" })).takeLast(40) }
-            appendResult(c.skillRegistry.executeSkillById(skillId, arg, c.skillContext))
-            _hwReport.value = c.hardwareProfiler.inspect()
-            _busy.value = false
-        }
-    }
-
-    fun speakLastAnswer() { _chat.value.lastOrNull { !it.isUser }?.let { c.voiceEngine.speakFrench(it.body.take(1200)) } }
 
     fun createDynamicSkill(description: String) {
         if (description.isBlank() || _busy.value) return
-        viewModelScope.launch {
+        activeTaskJob = viewModelScope.launch {
             _busy.value = true
             c.dynamicFactory.createSkillFromIntent(description)
                 .onSuccess { _statusMessage.value = "Skill créé : ${it.name}" }
@@ -137,7 +262,7 @@ class LayaViewModel(private val c: AppContainer) : ViewModel() {
 
     fun scanJobs(extraQuery: String = "") {
         if (_busy.value) return
-        viewModelScope.launch {
+        activeTaskJob = viewModelScope.launch {
             _busy.value = true
             runCatching { c.jobRadarEngine.scanAndStore(extraQuery) }
                 .onSuccess { _statusMessage.value = "Radar terminé : $it nouvelle(s) offre(s)." }
@@ -148,94 +273,77 @@ class LayaViewModel(private val c: AppContainer) : ViewModel() {
 
     fun generateApplicationPdfs(jobUid: String) {
         if (_busy.value) return
-        viewModelScope.launch {
+        activeTaskJob = viewModelScope.launch {
             _busy.value = true
             c.appGenerator.generateForJob(jobUid)
-                .onSuccess { _statusMessage.value = "CV et Lettre PDF générés !" }
+                .onSuccess { _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "CV et Lettre PDF prêts dans Download/LayaOmni/Emploi/ !" }
                 .onFailure { _statusMessage.value = "Erreur PDF : ${it.message}" }
             _busy.value = false
         }
     }
 
     fun finalizeJobAndCleanFiles(jobUid: String, applied: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.db.jobDao().getById(jobUid)?.let { c.appGenerator.recordStatusInCsv(it, if (applied) "POSTULE" else "IGNORE") }
             c.storageGuard.deleteApplicationArtifacts(jobUid)
             c.db.jobDao().markFinalizedAndClearPaths(jobUid, if (applied) JobStatus.APPLIED else JobStatus.IGNORED, if (applied) System.currentTimeMillis() else null)
-            _statusMessage.value = if (applied) "Candidature archivée & PDF nettoyés." else "Offre ignorée & fichiers supprimés."
+            _folderStats.value = c.storageGuard.inspectSubfolders()
+            _statusMessage.value = if (applied) "Postulé enregistré dans CSV & fichiers supprimés." else "Offre ignorée & fichiers supprimés."
         }
     }
 
     fun startOutlookAuth() {
-        viewModelScope.launch {
-            _busy.value = true
-            c.outlookImap.startDeviceAuth().onSuccess { _deviceChallenge.value = it }.onFailure { _statusMessage.value = it.message }
-            _busy.value = false
+        activeTaskJob = viewModelScope.launch {
+            _busy.value = true; c.outlookImap.startDeviceAuth().onSuccess { _deviceChallenge.value = it }.onFailure { _statusMessage.value = it.message }; _busy.value = false
         }
     }
 
     fun completeOutlookAuth() {
         val code = _deviceChallenge.value?.deviceCode ?: return
-        viewModelScope.launch {
+        activeTaskJob = viewModelScope.launch {
             _busy.value = true
-            c.outlookImap.completeDeviceAuth(code).onSuccess { _deviceChallenge.value = null; _statusMessage.value = it }.onFailure { _statusMessage.value = it.message }
+            c.outlookImap.completeDeviceAuth(code).onSuccess {
+                _deviceChallenge.value = null; _outlookConnected.value = c.outlookImap.isConnected(); _statusMessage.value = it
+            }.onFailure { _statusMessage.value = it.message }
             _busy.value = false
         }
     }
 
     fun syncOutlookImap() {
         if (_busy.value) return
-        viewModelScope.launch {
-            _busy.value = true
-            c.outlookImap.syncInboxAndDrafts().onSuccess { _statusMessage.value = it }.onFailure { _statusMessage.value = it.message }
-            _busy.value = false
+        activeTaskJob = viewModelScope.launch {
+            _busy.value = true; c.outlookImap.syncInboxAndDrafts().onSuccess { _statusMessage.value = it }.onFailure { _statusMessage.value = it.message }; _busy.value = false
         }
     }
 
     fun archiveMailDraft(id: String) { viewModelScope.launch { c.db.mailEventDao().archive(id) } }
-
-    fun speakBriefing() {
-        viewModelScope.launch {
-            val res = c.skillRegistry.executeSkillById("voice_briefing", "", c.skillContext)
-            if (res is SkillResult.Error) _statusMessage.value = res.message
-        }
-    }
+    fun speakBriefing() { viewModelScope.launch { c.skillRegistry.executeSkillById("voice_briefing", "", c.skillContext) } }
+    fun speakLastAnswer() { _chat.value.lastOrNull { !it.isUser }?.let { c.voiceEngine.speakFrench(it.body.take(1000)) } }
 
     fun runScienceResearch(query: String, deliverableType: String) {
         if (query.isBlank() || _busy.value) return
-        viewModelScope.launch {
+        activeTaskJob = viewModelScope.launch {
             _busy.value = true
             c.scienceEngine.runResearch(query, deliverableType) { _progressText.value = it }
-                .onSuccess { _statusMessage.value = "Livrable prêt (${it.docCount} docs) !" }
+                .onSuccess { _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "Livrable prêt (${it.docCount} docs) dans Science/ !" }
                 .onFailure { _statusMessage.value = "Erreur Science : ${it.message}" }
             _progressText.value = null; _busy.value = false
         }
     }
 
     fun deleteScienceReport(report: ScienceReportEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             File(report.markdownPath).delete(); report.pdfPath?.let { File(it).delete() }
-            c.db.scienceReportDao().deleteById(report.id)
+            c.db.scienceReportDao().deleteById(report.id); _folderStats.value = c.storageGuard.inspectSubfolders()
         }
     }
 
     fun importCareerCorpus(uri: Uri) {
-        viewModelScope.launch {
-            _busy.value = true
-            c.legacyImporter.importCareerCorpusFromUri(uri)
-                .onSuccess { _statusMessage.value = "Corpus carrière importé ($it car.)." }
-                .onFailure { _statusMessage.value = "Erreur import : ${it.message}" }
-            _busy.value = false
-        }
+        viewModelScope.launch { _busy.value = true; c.legacyImporter.importCareerCorpusFromUri(uri).onSuccess { _statusMessage.value = "Corpus importé ($it car.)." }.onFailure { _statusMessage.value = it.message }; _busy.value = false }
     }
 
     fun importCandidaturesCsv(uri: Uri) {
-        viewModelScope.launch {
-            _busy.value = true
-            c.legacyImporter.importCandidaturesCsvFromUri(uri)
-                .onSuccess { _statusMessage.value = "$it candidature(s) importée(s)." }
-                .onFailure { _statusMessage.value = "Erreur CSV : ${it.message}" }
-            _busy.value = false
-        }
+        viewModelScope.launch { _busy.value = true; c.legacyImporter.importCandidaturesCsvFromUri(uri).onSuccess { _statusMessage.value = "$it candidature(s) importée(s)." }.onFailure { _statusMessage.value = it.message }; _busy.value = false }
     }
 
     fun saveCareerCorpus(text: String) {
@@ -246,38 +354,40 @@ class LayaViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    fun saveConfig(geminiKey: String, openAlexKey: String, ftId: String, ftSec: String, outlookEmail: String, gemmaPath: String, medDb: String, obsDb: String) {
-        if (geminiKey.isNotBlank()) c.vault.setGeminiApiKey(geminiKey)
-        if (openAlexKey.isNotBlank()) c.vault.setOpenAlexKey(openAlexKey)
-        if (ftId.isNotBlank()) c.vault.putSecret("ft_client_id", ftId)
-        if (ftSec.isNotBlank()) c.vault.putSecret("ft_client_secret", ftSec)
+    fun saveConfig(geminiKeysRaw: String, ftId: String, ftSec: String, outlookEmail: String, gemmaPath: String, medDb: String, obsDb: String) {
+        c.vault.setGeminiKeysRaw(geminiKeysRaw); c.vault.setFtClientId(ftId); c.vault.setFtClientSecret(ftSec)
         if (outlookEmail.isNotBlank()) c.vault.setOutlookEmail(outlookEmail)
         if (gemmaPath.isNotBlank()) c.vault.setLocalModelPath(gemmaPath)
         if (medDb.isNotBlank()) c.vault.setMedicalDbPath(medDb)
         if (obsDb.isNotBlank()) c.vault.setObsidianDbPath(obsDb)
-        _statusMessage.value = "Configuration chiffrée enregistrée."
+        c.vault.syncToConfigTxt()
+        _statusMessage.value = "Tout sauvegardé dans Keystore + Download/LayaOmni/config_laya.txt !"
     }
 
-    fun refreshZeroTokenModels() {
+    fun refreshZeroTokenMultiKeyTest() {
         viewModelScope.launch {
-            val key = c.vault.getGeminiApiKey().orEmpty()
+            val keys = c.vault.getGeminiApiKeys()
             _busy.value = true
-            if (key.isNotBlank()) _discoveredModels.value = c.discovery.discoverGeminiModels(key, preferQuality = false, forceRefresh = true)
+            val sb = StringBuilder()
+            keys.forEachIndexed { idx, k ->
+                val list = c.discovery.discoverGeminiModels(k, preferQuality = false, forceRefresh = true)
+                sb.append("Clé #${idx + 1}: ${list.size} modèles (0 token)")
+                if (list.isNotEmpty()) sb.append(" [${list.take(3).joinToString { it.id }}]")
+                sb.append("\n")
+            }
+            if (c.discovery.liveAudioModels.isNotEmpty()) sb.append("API Live (Illimité): ${c.discovery.liveAudioModels.joinToString()}")
             _localModels.value = c.discovery.discoverLocalModels(File("/storage/emulated/0/Download"))
+            _discoveredInfo.value = sb.toString().trim().ifBlank { "Aucune clé API Gemini renseignée." }
             _busy.value = false
-            _statusMessage.value = "${_discoveredModels.value.size} Gemini (0 token) | ${_localModels.value.size} modèle(s) local(aux)."
         }
     }
 
-    fun selectLocalModel(path: String) {
-        c.vault.setLocalModelPath(path)
-        _statusMessage.value = "Modèle local : ${File(path).name}"
-    }
+    fun selectLocalModel(path: String) { c.vault.setLocalModelPath(path); _statusMessage.value = "Modèle local : ${File(path).name}" }
 
     fun purgeRamAndTemp() {
         c.localGemma.unload(); c.voiceEngine.stopAndRelease(); c.storageGuard.cleanOrphanedTempFiles(); System.gc()
-        _hwReport.value = c.hardwareProfiler.inspect()
-        _statusMessage.value = "Gemma 4 / TTS déchargés et caches nettoyés."
+        _hwReport.value = c.hardwareProfiler.inspect(); _folderStats.value = c.storageGuard.inspectSubfolders()
+        _statusMessage.value = "RAM libérée et dossier Temp/ vidé."
     }
 
     fun clearStatus() { _statusMessage.value = null }
@@ -296,19 +406,10 @@ class LayaViewModel(private val c: AppContainer) : ViewModel() {
         _statusMessage.value = "$label copié !"
     }
 
-    private fun appendResult(res: SkillResult) {
-        val entry = when (res) {
-            is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty())
-            is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}")
-            is SkillResult.Error -> ChatEntry(false, "Erreur", res.message)
-        }
-        _chat.update { (it + entry).takeLast(40) }
-    }
-
     companion object {
-        fun factory(container: AppContainer) = object : ViewModelProvider.Factory {
+        fun factory(container: AppContainer, context: Context) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = LayaViewModel(container) as T
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = LayaViewModel(container, context.applicationContext) as T
         }
     }
 }

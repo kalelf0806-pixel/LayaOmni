@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.bennoura.laya.ui.LayaViewModel
 
 @Composable
-fun ScienceScreen(vm: LayaViewModel, onGoChat: () -> Unit) {
+fun ScienceScreen(vm: LayaViewModel) {
     val reports by vm.scienceReports.collectAsState()
     val busy by vm.busy.collectAsState()
     val prog by vm.progressText.collectAsState()
@@ -22,30 +22,23 @@ fun ScienceScreen(vm: LayaViewModel, onGoChat: () -> Unit) {
 
     var query by remember { mutableStateOf("") }
     var docType by remember { mutableStateOf("Synthese_Scientifique") }
-    var localDbQuery by remember { mutableStateOf("") }
     val types = listOf("Synthese_Scientifique", "Brevet_PCT", "Norme_ISO", "ASD_STE100")
 
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Text("Labo Science & Bases Hors-Ligne (Isolé du CV)", style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxSize().padding(10.dp)) {
+        Text("Labo Science (5 bases sans OpenAlex • Isolé du CV)", style = MaterialTheme.typography.titleMedium)
+        Text("Exports : Download/LayaOmni/Science/ (temp auto-supprimés)", style = MaterialTheme.typography.labelSmall)
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Sujet scientifique (ex: lattice + automate)") }, singleLine = true)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
             items(types) { t -> FilterChip(selected = docType == t, onClick = { docType = t }, label = { Text(t.replace("_", " ")) }) }
         }
         Button(onClick = { vm.runScienceResearch(query, docType) }, enabled = !busy && query.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-            Text("Moissonner 6 bases & Générer PDF")
+            Text("Moissonner 5 bases & Générer PDF")
         }
         prog?.let { Text(it, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp)) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
 
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        OutlinedTextField(localDbQuery, { localDbQuery = it }, Modifier.fillMaxWidth(), label = { Text("Recherche FTS Hors-Ligne (Médical / Obsidian)") }, singleLine = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-            OutlinedButton(onClick = { vm.runSkill("medical_fts_lookup", localDbQuery); onGoChat() }, enabled = !busy && localDbQuery.isNotBlank()) { Text("Médical DB") }
-            OutlinedButton(onClick = { vm.runSkill("obsidian_vault_search", localDbQuery); onGoChat() }, enabled = !busy && localDbQuery.isNotBlank()) { Text("Obsidian DB") }
-        }
-
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(reports, key = { it.id }) { rep ->
                 Card(Modifier.fillMaxWidth()) {

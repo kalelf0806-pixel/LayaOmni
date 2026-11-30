@@ -1,75 +1,111 @@
 package com.bennoura.laya.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.ui.LayaViewModel
 
 @Composable
 fun AssistantScreen(vm: LayaViewModel) {
     val chat by vm.chat.collectAsState()
+    val savedChats by vm.savedChats.collectAsState()
     val busy by vm.busy.collectAsState()
     val execMode by vm.execMode.collectAsState()
     val hw by vm.hwReport.collectAsState()
+    val att by vm.pendingAttachment.collectAsState()
+    val speakLoop by vm.speakLoop.collectAsState()
+    val ctx = LocalContext.current
     var input by remember { mutableStateOf("") }
+    var showSaved by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
+    val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::attachUri) }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.toggleSpeakToSpeak() }
+
+    Column(Modifier.fillMaxSize().padding(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column {
-                Text("LayaOmni", style = MaterialTheme.typography.titleLarge)
-                Text("RAM libre: ${hw.availRamMb} Mo • ${hw.thermalStatusLabel}", style = MaterialTheme.typography.labelSmall)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilterChip(
-                    selected = execMode == ExecutionMode.CLOUD_AUTO,
-                    onClick = { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) },
-                    label = { Text("Cloud Auto") }
-                )
-                FilterChip(
-                    selected = execMode == ExecutionMode.LOCAL_ONLY,
-                    onClick = { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) },
-                    label = { Text("Local") }
-                )
-                IconButton(onClick = { vm.speakLastAnswer() }) { Icon(Icons.AutoMirrored.Filled.VolumeUp, "Lire") }
+            Text("RAM: ${hw.availRamMb}Mo • ${hw.thermalStatusLabel}", style = MaterialTheme.typography.labelSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(execMode == ExecutionMode.CLOUD_AUTO, { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) }, label = { Text("Cloud") })
+                FilterChip(execMode == ExecutionMode.LOCAL_ONLY, { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) }, label = { Text("Local") })
             }
         }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            item { AssistChip(onClick = { vm.runSkill("device_health", "") }, label = { Text("Santé RAM") }) }
-            item { AssistChip(onClick = { vm.runSkill("storage_cleaner", "") }, label = { Text("Nettoyer") }) }
-            item { AssistChip(onClick = { vm.runSkill("gemini_quota_diag", "") }, label = { Text("Quotas 0-Token") }) }
-            item { AssistChip(onClick = { vm.speakBriefing() }, label = { Text("Briefing Vocal") }) }
+            item { AssistChip(onClick = { vm.newConversation() }, label = { Text("+ Nouvelle") }) }
+            item { AssistChip(onClick = { vm.saveConversationToDb() }, label = { Text("Sauver BDD") }) }
+            item { AssistChip(onClick = { showSaved = true }, label = { Text("Archives (${savedChats.size})") }) }
+            item { AssistChip(onClick = { vm.speakLastAnswer() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(16.dp)) }, label = { Text("Lire") }) }
+            item {
+                FilterChip(
+                    selected = speakLoop,
+                    onClick = {
+                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.toggleSpeakToSpeak()
+                        else micPerm.launch(Manifest.permission.RECORD_AUDIO)
+                    },
+                    leadingIcon = { Icon(Icons.Default.Mic, null, Modifier.size(16.dp)) },
+                    label = { Text(if (speakLoop) "Vocal ON" else "Speak-to-Speak") }
+                )
+            }
         }
 
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
 
-        LazyColumn(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(chat) { item ->
-                Card(colors = CardDefaults.cardColors(
-                    containerColor = if (item.isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-                )) {
-                    Column(Modifier.padding(12.dp)) {
+                Card(colors = CardDefaults.cardColors(containerColor = if (item.isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.padding(10.dp)) {
                         Text(item.title, style = MaterialTheme.typography.labelLarge)
                         if (item.meta.isNotBlank()) Text("Moteur : ${item.meta}", style = MaterialTheme.typography.labelSmall)
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(3.dp))
                         Text(item.body, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("Demande ou commande...") }, maxLines = 3)
-            Button(onClick = { val q = input; input = ""; vm.sendQuery(q) }, enabled = !busy && input.isNotBlank()) { Text("Go") }
+        att?.let { p -> AssistChip(onClick = { vm.clearPendingAttachment() }, label = { Text("📎 ${p.displayName} (×)") }) }
+
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) { Icon(Icons.Default.AttachFile, "Image/Audio/Vidéo/Fichier") }
+            OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("Message multimodal...") }, maxLines = 3)
+            Button(onClick = { val q = input; input = ""; vm.sendChatMessage(q) }, enabled = !busy && (input.isNotBlank() || att != null)) { Text("Go") }
         }
+    }
+
+    if (showSaved) {
+        AlertDialog(
+            onDismissRequest = { showSaved = false },
+            title = { Text("Discussions sauvegardées") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(savedChats, key = { it.id }) { sc ->
+                        Card(onClick = { showSaved = false; vm.openFile(ctx, sc.filePath, "text/markdown") }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(8.dp)) {
+                                Text(sc.title, style = MaterialTheme.typography.titleSmall)
+                                Text(sc.markdownBody.take(120), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSaved = false }) { Text("Fermer") } }
+        )
     }
 }

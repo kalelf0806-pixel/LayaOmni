@@ -8,15 +8,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
-        JobEntity::class,
-        CareerProfileEntity::class,
-        MailEventEntity::class,
-        ScienceReportEntity::class,
-        AiModelStateEntity::class,
-        SkillEntity::class,
-        SkillFtsEntity::class
+        JobEntity::class, CareerProfileEntity::class, MailEventEntity::class,
+        ScienceReportEntity::class, SavedChatEntity::class, AiModelStateEntity::class,
+        SkillEntity::class, SkillFtsEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class LayaDatabase : RoomDatabase() {
@@ -24,12 +20,14 @@ abstract class LayaDatabase : RoomDatabase() {
     abstract fun careerProfileDao(): CareerProfileDao
     abstract fun mailEventDao(): MailEventDao
     abstract fun scienceReportDao(): ScienceReportDao
+    abstract fun savedChatDao(): SavedChatDao
     abstract fun aiQuotaDao(): AiQuotaDao
     abstract fun skillDao(): SkillDao
 
     companion object {
         fun build(context: Context): LayaDatabase =
             Room.databaseBuilder(context.applicationContext, LayaDatabase::class.java, "laya_unified.db")
+                .fallbackToDestructiveMigration()
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         db.execSQL("PRAGMA cache_size = -4000;")

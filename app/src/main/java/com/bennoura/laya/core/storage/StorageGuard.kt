@@ -1,41 +1,61 @@
 package com.bennoura.laya.core.storage
 
 import android.content.Context
+import android.os.Build
+import android.os.Environment
 import java.io.File
 import java.util.UUID
 
+data class FolderStats(val name: String, val path: String, val fileCount: Int, val sizeBytes: Long)
+
 class StorageGuard(context: Context) {
     private val appContext = context.applicationContext
-    val workRoot: File = File(appContext.cacheDir, "work").apply { mkdirs() }
-    val applicationsDir: File = File(appContext.filesDir, "applications").apply { mkdirs() }
-    val scienceExportsDir: File = File(appContext.filesDir, "science_exports").apply { mkdirs() }
+
+    fun rootDir(): File {
+        val canWritePublic = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+        val base = if (canWritePublic) {
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "LayaOmni")
+        } else {
+            File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "LayaOmni")
+        }
+        return base.apply {
+            mkdirs()
+            listOf("Chat", "Emploi/candidatures", "Science", "Skills", "Temp").forEach { File(this, it).mkdirs() }
+        }
+    }
+
+    val configTxtFile: File get() = File(rootDir(), "config_laya.txt")
+    val chatDir: File get() = File(rootDir(), "Chat").apply { mkdirs() }
+    val emploiDir: File get() = File(rootDir(), "Emploi").apply { mkdirs() }
+    val candidaturesDir: File get() = File(emploiDir, "candidatures").apply { mkdirs() }
+    val suiviCsvFile: File get() = File(emploiDir, "suivi_candidatures.csv")
+    val scienceDir: File get() = File(rootDir(), "Science").apply { mkdirs() }
+    val skillsDir: File get() = File(rootDir(), "Skills").apply { mkdirs() }
+    val tempDir: File get() = File(rootDir(), "Temp").apply { mkdirs() }
 
     suspend inline fun <T> withEphemeralDir(block: (File) -> T): T {
-        val dir = File(workRoot, UUID.randomUUID().toString()).apply { mkdirs() }
-        return try {
-            block(dir)
-        } finally {
-            dir.deleteRecursively()
-        }
+        val dir = File(tempDir, UUID.randomUUID().toString()).apply { mkdirs() }
+        return try { block(dir) } finally { dir.deleteRecursively() }
     }
 
     fun cleanOrphanedTempFiles() {
-        workRoot.listFiles()?.forEach { it.deleteRecursively() }
-        val cutoff = System.currentTimeMillis() - 86_400_000L
-        File(appContext.cacheDir, "share").listFiles()?.forEach {
-            if (it.lastModified() < cutoff) it.deleteRecursively()
-        }
+        tempDir.listFiles()?.forEach { it.deleteRecursively() }
+        appContext.cacheDir.listFiles()?.filter { it.name == "work" || it.name == "share" }?.forEach { it.deleteRecursively() }
     }
 
     fun deleteApplicationArtifacts(uid: String) {
-        File(applicationsDir, uid).deleteRecursively()
+        File(candidaturesDir, uid).deleteRecursively()
+        File(appContext.filesDir, "applications/$uid").deleteRecursively()
     }
 
-    fun totalUsedBytes(): Long =
-        folderSize(applicationsDir) + folderSize(scienceExportsDir) + folderSize(appContext.cacheDir)
-
-    private fun folderSize(dir: File): Long {
-        if (!dir.exists()) return 0L
-        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    fun inspectSubfolders(): List<FolderStats> {
+        val root = rootDir()
+        return listOf("Chat", "Emploi", "Science", "Skills", "Temp").map { sub ->
+            val f = File(root, sub)
+            val files = f.walkTopDown().filter { it.isFile }.toList()
+            FolderStats(sub, f.absolutePath, files.size, files.sumOf { it.length() })
+        }
     }
+
+    fun totalUsedBytes(): Long = rootDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
 }

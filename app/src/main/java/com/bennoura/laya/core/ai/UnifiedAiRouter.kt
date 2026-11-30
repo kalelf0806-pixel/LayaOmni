@@ -1,5 +1,6 @@
 package com.bennoura.laya.core.ai
 
+import android.util.Base64
 import com.bennoura.laya.core.db.AiModelStateEntity
 import com.bennoura.laya.core.db.AiQuotaDao
 import com.bennoura.laya.core.security.ExecutionMode
@@ -14,11 +15,16 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.security.MessageDigest
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 enum class AiMode { FAST_ECONOMY, HIGH_QUALITY, OFFLINE_LOCAL }
+
+data class ChatMessageTurn(val role: String, val text: String) // role = "user" | "model"
+data class MultimodalMedia(val file: File, val mimeType: String)
 
 @Serializable data class QuotaCallEntry(val ts: Long, val tokens: Int)
 data class RouterResponse(val text: String, val modelUsed: String)
@@ -41,31 +47,42 @@ class UnifiedAiRouter(
         mode: AiMode = AiMode.FAST_ECONOMY,
         jsonOutput: Boolean = false,
         temperature: Double = 0.2,
-        allowLocalFallback: Boolean = true
+        allowLocalFallback: Boolean = true,
+        history: List<ChatMessageTurn> = emptyList(),
+        media: List<MultimodalMedia> = emptyList(),
+        keepLocalConversation: Boolean = false
     ): Result<RouterResponse> = withContext(Dispatchers.IO) {
         val globalMode = vault.getExecutionMode()
-        if (mode == AiMode.OFFLINE_LOCAL || globalMode == ExecutionMode.LOCAL_ONLY) {
-            return@withContext localGemma.generate(systemInstruction, prompt).map {
-                val warn = if (it.thermalWarning) " [Surchauffe -> déchargé]" else ""
-                RouterResponse(it.text, "gemma-4 [${it.backendUsed}]$warn")
+        if (allowLocalFallback && (mode == AiMode.OFFLINE_LOCAL || globalMode == ExecutionMode.LOCAL_ONLY)) {
+            return@withContext runLocal(systemInstruction, prompt, keepLocalConversation, media)
+        }
+
+        val apiKeys = vault.getGeminiApiKeys()
+        if (apiKeys.isEmpty()) {
+            return@withContext if (allowLocalFallback) {
+                runLocal(systemInstruction, prompt, keepLocalConversation, media)
+            } else {
+                Result.failure(IllegalStateException("Aucune clé API Gemini configurée dans Système (mode cloud obligatoire pour cette tâche)."))
             }
         }
 
-        val apiKey = vault.getGeminiApiKey()?.trim().orEmpty()
-        if (apiKey.isNotBlank()) {
-            val ptDay = pacificDay()
-            quotaDao.purgeStaleDays(ptDay)
-            val cascade = discovery.discoverGeminiModels(apiKey, preferQuality = (mode == AiMode.HIGH_QUALITY))
+        val ptDay = pacificDay()
+        quotaDao.purgeStaleDays(ptDay)
+
+        for ((keyIdx, apiKey) in apiKeys.withIndex()) {
+            val keyHash = sha8(apiKey)
+            val cascade = discovery.discoverGeminiModels(apiKey, preferQuality = (mode == AiMode.HIGH_QUALITY), forceRefresh = false)
 
             for (spec in cascade) {
-                val st = quotaDao.getState(spec.id) ?: AiModelStateEntity(spec.id, ptDay)
+                val stateKey = "$keyHash|${spec.id}"
+                val st = quotaDao.getState(stateKey) ?: AiModelStateEntity(stateKey, ptDay)
                 val now = System.currentTimeMillis()
                 if (st.dailyBlocked || st.dailyCount >= spec.rpdLimit || st.cooldownUntilMs > now) continue
 
                 val hist = runCatching { json.decodeFromString<List<QuotaCallEntry>>(st.minuteCallsJson) }
                     .getOrDefault(emptyList()).filter { now - it.ts < 60_500L }
 
-                val estTokens = (prompt.length + systemInstruction.length) / 3 + 1024
+                val estTokens = (prompt.length + systemInstruction.length + history.sumOf { it.text.length }) / 3 + 1024
                 if (hist.size >= spec.rpmLimit || hist.sumOf { it.tokens } + estTokens > spec.tpmLimit) continue
 
                 val lastCall = hist.lastOrNull()
@@ -75,18 +92,7 @@ class UnifiedAiRouter(
                     if (waitMs > 0L) delay(waitMs)
                 }
 
-                val payload = buildJsonObject {
-                    if (systemInstruction.isNotBlank()) {
-                        put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", systemInstruction) }) }) })
-                    }
-                    put("contents", buildJsonArray { add(buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", prompt) }) }) }) })
-                    put("generationConfig", buildJsonObject {
-                        put("temperature", temperature)
-                        put("maxOutputTokens", spec.outputLimit)
-                        if (jsonOutput) put("responseMimeType", "application/json")
-                    })
-                }.toString()
-
+                val payload = buildGeminiPayload(systemInstruction, history, prompt, media, temperature, spec.outputLimit, jsonOutput)
                 val req = Request.Builder()
                     .url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
                     .addHeader("x-goog-api-key", apiKey)
@@ -94,9 +100,11 @@ class UnifiedAiRouter(
 
                 val outcome = runCatching { http.newCall(req).execute().use { it.code to it.body?.string().orEmpty() } }
                 if (outcome.isFailure) {
-                    // Réseau coupé -> bascule immédiatement sur le local si autorisé
-                    if (allowLocalFallback) break
-                    continue
+                    return@withContext if (allowLocalFallback) {
+                        runLocal(systemInstruction, prompt, keepLocalConversation, media)
+                    } else {
+                        Result.failure(IllegalStateException("Réseau indisponible : ${outcome.exceptionOrNull()?.message}"))
+                    }
                 }
 
                 val (code, rawBody) = outcome.getOrThrow()
@@ -113,7 +121,8 @@ class UnifiedAiRouter(
                         if (clean.isNotBlank()) {
                             val totalTok = root?.get("usageMetadata")?.jsonObject?.get("totalTokenCount")?.jsonPrimitive?.intOrNull ?: estTokens
                             quotaDao.upsert(st.copy(pacificDay = ptDay, dailyCount = st.dailyCount + 1, cooldownUntilMs = 0L, minuteCallsJson = json.encodeToString(hist + QuotaCallEntry(System.currentTimeMillis(), totalTok))))
-                            return@withContext Result.success(RouterResponse(clean, spec.id))
+                            val keyTag = if (apiKeys.size > 1) " [Clé #${keyIdx + 1}]" else ""
+                            return@withContext Result.success(RouterResponse(clean, "${spec.id}$keyTag"))
                         } else quotaDao.upsert(st.copy(cooldownUntilMs = System.currentTimeMillis() + 25_000L))
                     }
                     code in listOf(400, 403, 404) -> quotaDao.upsert(st.copy(dailyBlocked = true))
@@ -128,11 +137,63 @@ class UnifiedAiRouter(
         }
 
         if (allowLocalFallback) {
-            return@withContext localGemma.generate(systemInstruction, prompt).map {
-                val warn = if (it.thermalWarning) " [Surchauffe -> déchargé]" else ""
-                RouterResponse(it.text, "gemma-4 [${it.backendUsed}]$warn")
+            return@withContext runLocal(systemInstruction, prompt, keepLocalConversation, media)
+        }
+        Result.failure(IllegalStateException("Toutes les clés API Gemini (${apiKeys.size}) ont atteint leur limite."))
+    }
+
+    private suspend fun runLocal(sys: String, prompt: String, keepConv: Boolean, media: List<MultimodalMedia>): Result<RouterResponse> {
+        val localAtts = media.mapNotNull { m ->
+            when {
+                m.mimeType.startsWith("image/") -> LocalAttachment(m.file.absolutePath, AttachmentKind.IMAGE)
+                m.mimeType.startsWith("audio/") -> LocalAttachment(m.file.absolutePath, AttachmentKind.AUDIO)
+                else -> null
             }
         }
-        Result.failure(IllegalStateException("Aucun modèle cloud ou local disponible."))
+        return localGemma.generate(sys, prompt, keepConversation = keepConv, attachments = localAtts).map {
+            val warn = if (it.thermalWarning) " [Surchauffe -> déchargé]" else ""
+            RouterResponse(it.text, "gemma-4 [${it.backendUsed}]$warn")
+        }
     }
+
+    private fun buildGeminiPayload(
+        sys: String, history: List<ChatMessageTurn>, prompt: String,
+        media: List<MultimodalMedia>, temp: Double, maxOut: Int, jsonOut: Boolean
+    ): String = buildJsonObject {
+        if (sys.isNotBlank()) {
+            put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", sys) }) }) })
+        }
+        put("contents", buildJsonArray {
+            history.takeLast(14).forEach { turn ->
+                add(buildJsonObject {
+                    put("role", turn.role)
+                    put("parts", buildJsonArray { add(buildJsonObject { put("text", turn.text) }) })
+                })
+            }
+            add(buildJsonObject {
+                put("role", "user")
+                put("parts", buildJsonArray {
+                    media.forEach { m ->
+                        if (m.file.exists() && m.file.length() <= 14_000_000L) {
+                            val b64 = Base64.encodeToString(m.file.readBytes(), Base64.NO_WRAP)
+                            add(buildJsonObject {
+                                put("inlineData", buildJsonObject {
+                                    put("mimeType", m.mimeType)
+                                    put("data", b64)
+                                })
+                            })
+                        }
+                    }
+                    add(buildJsonObject { put("text", prompt) })
+                })
+            })
+        })
+        put("generationConfig", buildJsonObject {
+            put("temperature", temp)
+            put("maxOutputTokens", maxOut)
+            if (jsonOut) put("responseMimeType", "application/json")
+        })
+    }.toString()
+
+    private fun sha8(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
 }

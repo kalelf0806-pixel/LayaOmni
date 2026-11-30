@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.bennoura.laya.core.storage.StorageGuard
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -12,40 +13,38 @@ import javax.crypto.spec.GCMParameterSpec
 
 enum class ExecutionMode { CLOUD_AUTO, LOCAL_ONLY }
 enum class LocalBackendChoice { AUTO, NPU, GPU, CPU }
+enum class AppThemeMode { SYSTEM, LIGHT, DARK }
 
 data class LocalLlmConfig(
     val backend: LocalBackendChoice = LocalBackendChoice.GPU,
-    val maxNumTokens: Int = 1280,
-    val maxPromptChars: Int = 4500,
+    val maxNumTokens: Int = 1024,      // Base 2 : 512, 1024, 2048, 4096
+    val maxPromptChars: Int = 4096,    // Base 2 : 2048, 4096, 8192, 16384
     val temperature: Float = 0.2f,
     val topK: Int = 40,
     val topP: Float = 0.95f,
     val autoUnloadSec: Int = 60
 )
 
-class SecretVault(context: Context) {
+class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     private val prefs = context.applicationContext.getSharedPreferences("laya_vault_enc", Context.MODE_PRIVATE)
     private val alias = "LayaMasterKey_AES256"
+
+    init { loadFromConfigTxtIfPresent() }
 
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(alias, null) as? SecretKey)?.let { return it }
         val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        kg.init(
-            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build()
-        )
+        kg.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
         return kg.generateKey()
     }
 
     fun putSecret(key: String, value: String) {
         if (value.isBlank()) { prefs.edit().remove(key).apply(); return }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, getOrCreateKey()) }
-        val encrypted = cipher.doFinal(value.trim().toByteArray(Charsets.UTF_8))
-        val payload = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP)
+        val payload = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
+            Base64.encodeToString(cipher.doFinal(value.trim().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
         prefs.edit().putString(key, payload).apply()
     }
 
@@ -61,16 +60,44 @@ class SecretVault(context: Context) {
         }.getOrNull()
     }
 
-    fun getExecutionMode(): ExecutionMode =
-        runCatching { ExecutionMode.valueOf(prefs.getString("exec_mode", ExecutionMode.CLOUD_AUTO.name)!!) }
-            .getOrDefault(ExecutionMode.CLOUD_AUTO)
-    fun setExecutionMode(m: ExecutionMode) = prefs.edit().putString("exec_mode", m.name).apply()
+    /** Multi-cles API Gemini separees par virgule ou retour ligne */
+    fun getGeminiApiKeys(): List<String> = getGeminiKeysRaw()
+        .split(Regex("[,;\\r\\n\\s]+"))
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinct()
+
+    fun getGeminiKeysRaw(): String = getSecret("gemini_api_keys") ?: getSecret("gemini_api_key").orEmpty()
+    fun setGeminiKeysRaw(v: String) { putSecret("gemini_api_keys", v); syncToConfigTxt() }
+
+    fun getFtClientId(): String = getSecret("ft_client_id").orEmpty()
+    fun setFtClientId(v: String) { putSecret("ft_client_id", v); syncToConfigTxt() }
+    fun getFtClientSecret(): String = getSecret("ft_client_secret").orEmpty()
+    fun setFtClientSecret(v: String) { putSecret("ft_client_secret", v); syncToConfigTxt() }
+    fun getOutlookEmail(): String = getSecret("outlook_email") ?: "ali.bennoura@hotmail.fr"
+    fun setOutlookEmail(v: String) { putSecret("outlook_email", v); syncToConfigTxt() }
+    fun getOutlookRefreshToken(): String? = getSecret("outlook_refresh_token")
+    fun setOutlookRefreshToken(v: String) { putSecret("outlook_refresh_token", v); syncToConfigTxt() }
+    fun getGithubPat(): String = getSecret("github_pat").orEmpty()
+    fun setGithubPat(v: String) { putSecret("github_pat", v); syncToConfigTxt() }
+
+    fun getExecutionMode(): ExecutionMode = runCatching { ExecutionMode.valueOf(prefs.getString("exec_mode", ExecutionMode.CLOUD_AUTO.name)!!) }.getOrDefault(ExecutionMode.CLOUD_AUTO)
+    fun setExecutionMode(m: ExecutionMode) { prefs.edit().putString("exec_mode", m.name).apply(); syncToConfigTxt() }
+
+    fun getThemeMode(): AppThemeMode = runCatching { AppThemeMode.valueOf(prefs.getString("theme_mode", AppThemeMode.SYSTEM.name)!!) }.getOrDefault(AppThemeMode.SYSTEM)
+    fun setThemeMode(t: AppThemeMode) { prefs.edit().putString("theme_mode", t.name).apply(); syncToConfigTxt() }
+
+    fun getLocalModelPath(): String = prefs.getString("gemma_model_path", DEFAULT_GEMMA_PATH) ?: DEFAULT_GEMMA_PATH
+    fun setLocalModelPath(path: String) { prefs.edit().putString("gemma_model_path", path.trim()).apply(); syncToConfigTxt() }
+    fun getMedicalDbPath(): String = prefs.getString("medical_db_path", DEFAULT_MEDICAL_DB) ?: DEFAULT_MEDICAL_DB
+    fun setMedicalDbPath(path: String) { prefs.edit().putString("medical_db_path", path.trim()).apply(); syncToConfigTxt() }
+    fun getObsidianDbPath(): String = prefs.getString("obsidian_db_path", DEFAULT_OBSIDIAN_DB) ?: DEFAULT_OBSIDIAN_DB
+    fun setObsidianDbPath(path: String) { prefs.edit().putString("obsidian_db_path", path.trim()).apply(); syncToConfigTxt() }
 
     fun getLocalLlmConfig(): LocalLlmConfig = LocalLlmConfig(
-        backend = runCatching { LocalBackendChoice.valueOf(prefs.getString("llm_backend", LocalBackendChoice.GPU.name)!!) }
-            .getOrDefault(LocalBackendChoice.GPU),
-        maxNumTokens = prefs.getInt("llm_max_tokens", 1280).coerceIn(512, 4096),
-        maxPromptChars = prefs.getInt("llm_max_prompt", 4500).coerceIn(1500, 12000),
+        backend = runCatching { LocalBackendChoice.valueOf(prefs.getString("llm_backend", LocalBackendChoice.GPU.name)!!) }.getOrDefault(LocalBackendChoice.GPU),
+        maxNumTokens = prefs.getInt("llm_max_tokens", 1024).coerceIn(512, 4096),
+        maxPromptChars = prefs.getInt("llm_max_prompt", 4096).coerceIn(2048, 16384),
         temperature = prefs.getFloat("llm_temp", 0.2f).coerceIn(0.0f, 1.2f),
         topK = prefs.getInt("llm_topk", 40).coerceIn(1, 80),
         topP = prefs.getFloat("llm_topp", 0.95f).coerceIn(0.5f, 1.0f),
@@ -79,35 +106,73 @@ class SecretVault(context: Context) {
 
     fun saveLocalLlmConfig(c: LocalLlmConfig) {
         prefs.edit()
-            .putString("llm_backend", c.backend.name)
-            .putInt("llm_max_tokens", c.maxNumTokens)
-            .putInt("llm_max_prompt", c.maxPromptChars)
-            .putFloat("llm_temp", c.temperature)
-            .putInt("llm_topk", c.topK)
-            .putFloat("llm_topp", c.topP)
-            .putInt("llm_unload_sec", c.autoUnloadSec)
+            .putString("llm_backend", c.backend.name).putInt("llm_max_tokens", c.maxNumTokens)
+            .putInt("llm_max_prompt", c.maxPromptChars).putFloat("llm_temp", c.temperature)
+            .putInt("llm_topk", c.topK).putFloat("llm_topp", c.topP).putInt("llm_unload_sec", c.autoUnloadSec)
             .apply()
+        syncToConfigTxt()
     }
 
-    fun getGeminiApiKey(): String? = getSecret("gemini_api_key")
-    fun setGeminiApiKey(v: String) = putSecret("gemini_api_key", v)
-    fun getOpenAlexKey(): String? = getSecret("openalex_api_key")
-    fun setOpenAlexKey(v: String) = putSecret("openalex_api_key", v)
-    fun getFtClientId(): String? = getSecret("ft_client_id")
-    fun getFtClientSecret(): String? = getSecret("ft_client_secret")
-    fun getOutlookEmail(): String = getSecret("outlook_email") ?: "ali.bennoura@hotmail.fr"
-    fun setOutlookEmail(v: String) = putSecret("outlook_email", v)
-    fun getOutlookRefreshToken(): String? = getSecret("outlook_refresh_token")
-    fun setOutlookRefreshToken(v: String) = putSecret("outlook_refresh_token", v)
-    fun getGithubPat(): String? = getSecret("github_pat")
-    fun setGithubPat(v: String) = putSecret("github_pat", v)
+    /** Ecrit un fichier texte lisible/portable dans Download/LayaOmni/config_laya.txt */
+    fun syncToConfigTxt() {
+        runCatching {
+            val c = getLocalLlmConfig()
+            val lines = listOf(
+                "# Configuration persistante LayaOmni",
+                "EXEC_MODE=${getExecutionMode().name}",
+                "THEME_MODE=${getThemeMode().name}",
+                "GEMINI_KEYS=${getGeminiKeysRaw().replace("\n", ",")}",
+                "FT_CLIENT_ID=${getFtClientId()}",
+                "FT_CLIENT_SECRET=${getFtClientSecret()}",
+                "OUTLOOK_EMAIL=${getOutlookEmail()}",
+                "OUTLOOK_REFRESH_TOKEN=${getOutlookRefreshToken().orEmpty()}",
+                "GITHUB_PAT=${getGithubPat()}",
+                "GEMMA_MODEL_PATH=${getLocalModelPath()}",
+                "MEDICAL_DB_PATH=${getMedicalDbPath()}",
+                "OBSIDIAN_DB_PATH=${getObsidianDbPath()}",
+                "LLM_BACKEND=${c.backend.name}",
+                "LLM_MAX_TOKENS=${c.maxNumTokens}",
+                "LLM_MAX_PROMPT=${c.maxPromptChars}",
+                "LLM_TEMP=${c.temperature}",
+                "LLM_TOPK=${c.topK}",
+                "LLM_TOPP=${c.topP}",
+                "LLM_UNLOAD_SEC=${c.autoUnloadSec}"
+            )
+            storageGuard.configTxtFile.writeText(lines.joinToString("\n") + "\n", Charsets.UTF_8)
+        }
+    }
 
-    fun getLocalModelPath(): String = prefs.getString("gemma_model_path", DEFAULT_GEMMA_PATH) ?: DEFAULT_GEMMA_PATH
-    fun setLocalModelPath(path: String) = prefs.edit().putString("gemma_model_path", path.trim()).apply()
-    fun getMedicalDbPath(): String = prefs.getString("medical_db_path", DEFAULT_MEDICAL_DB) ?: DEFAULT_MEDICAL_DB
-    fun setMedicalDbPath(path: String) = prefs.edit().putString("medical_db_path", path.trim()).apply()
-    fun getObsidianDbPath(): String = prefs.getString("obsidian_db_path", DEFAULT_OBSIDIAN_DB) ?: DEFAULT_OBSIDIAN_DB
-    fun setObsidianDbPath(path: String) = prefs.edit().putString("obsidian_db_path", path.trim()).apply()
+    fun loadFromConfigTxtIfPresent() {
+        runCatching {
+            val f = storageGuard.configTxtFile
+            if (!f.exists() || !f.canRead()) return
+            val map = f.readLines(Charsets.UTF_8)
+                .filter { "=" in it && !it.trimStart().startsWith("#") }
+                .associate { val idx = it.indexOf('='); it.substring(0, idx).trim() to it.substring(idx + 1).trim() }
+
+            map["GEMINI_KEYS"]?.takeIf { it.isNotBlank() }?.let { putSecret("gemini_api_keys", it) }
+            map["FT_CLIENT_ID"]?.takeIf { it.isNotBlank() }?.let { putSecret("ft_client_id", it) }
+            map["FT_CLIENT_SECRET"]?.takeIf { it.isNotBlank() }?.let { putSecret("ft_client_secret", it) }
+            map["OUTLOOK_EMAIL"]?.takeIf { it.isNotBlank() }?.let { putSecret("outlook_email", it) }
+            map["OUTLOOK_REFRESH_TOKEN"]?.takeIf { it.isNotBlank() }?.let { putSecret("outlook_refresh_token", it) }
+            map["GITHUB_PAT"]?.takeIf { it.isNotBlank() }?.let { putSecret("github_pat", it) }
+
+            val ed = prefs.edit()
+            map["EXEC_MODE"]?.let { ed.putString("exec_mode", it) }
+            map["THEME_MODE"]?.let { ed.putString("theme_mode", it) }
+            map["GEMMA_MODEL_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("gemma_model_path", it) }
+            map["MEDICAL_DB_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("medical_db_path", it) }
+            map["OBSIDIAN_DB_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("obsidian_db_path", it) }
+            map["LLM_BACKEND"]?.let { ed.putString("llm_backend", it) }
+            map["LLM_MAX_TOKENS"]?.toIntOrNull()?.let { ed.putInt("llm_max_tokens", it) }
+            map["LLM_MAX_PROMPT"]?.toIntOrNull()?.let { ed.putInt("llm_max_prompt", it) }
+            map["LLM_TEMP"]?.toFloatOrNull()?.let { ed.putFloat("llm_temp", it) }
+            map["LLM_TOPK"]?.toIntOrNull()?.let { ed.putInt("llm_topk", it) }
+            map["LLM_TOPP"]?.toFloatOrNull()?.let { ed.putFloat("llm_topp", it) }
+            map["LLM_UNLOAD_SEC"]?.toIntOrNull()?.let { ed.putInt("llm_unload_sec", it) }
+            ed.apply()
+        }
+    }
 
     companion object {
         const val DEFAULT_GEMMA_PATH = "/storage/emulated/0/Download/IA_Pirate/models/Google/Gemma-4/litertlm/gemma-4-E4B-it-gpu.litertlm"

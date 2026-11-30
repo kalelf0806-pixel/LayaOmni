@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <files-path name="applications" path="applications/" />
-    <files-path name="science_exports" path="science_exports/" />
-    <cache-path name="share_tmp" path="share/" />
+    <external-path name="download_laya" path="Download/LayaOmni/" />
+    <external-files-path name="ext_laya" path="." />
+    <files-path name="internal_files" path="." />
+    <cache-path name="cache_files" path="." />
 </paths>
