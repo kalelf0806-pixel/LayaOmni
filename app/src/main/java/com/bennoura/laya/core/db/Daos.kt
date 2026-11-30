@@ -5,6 +5,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface JobDao {
+    @Query("DELETE FROM jobs")
+    suspend fun clearAll()
+
     @Query("SELECT * FROM jobs WHERE status IN ('NEW', 'PDF_READY') ORDER BY score DESC, discoveredAt DESC LIMIT 120")
     fun observeActiveJobs(): Flow<List<JobEntity>>
 

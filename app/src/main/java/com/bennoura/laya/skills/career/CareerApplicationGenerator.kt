@@ -47,7 +47,7 @@ CORPUS CARRIÈRE : ${profile.corpusText}
 OFFRE : Titre=${job.title} | Entreprise=${job.company} | Lieu=${job.location}
 ${job.summary}"""
 
-        val mode = if (job.score >= 12) AiMode.HIGH_QUALITY else AiMode.FAST_ECONOMY
+        val mode = AiMode.FAST_ECONOMY
         val aiRes = aiRouter.generate(prompt, mode = mode, jsonOutput = true, temperature = 0.25, allowLocalFallback = false)
             .getOrElse { return Result.failure(it) }
 

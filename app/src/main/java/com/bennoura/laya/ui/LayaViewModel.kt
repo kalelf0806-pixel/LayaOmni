@@ -321,6 +321,14 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         }
     }
 
+    fun clearJobsDatabase() {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.db.jobDao().clearAll()
+            _folderStats.value = c.storageGuard.inspectSubfolders()
+            _statusMessage.value = "Base Emploi réinitialisée (vierge)."
+        }
+    }
+
     fun finalizeJobAndCleanFiles(jobUid: String, applied: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             c.db.jobDao().getById(jobUid)?.let { c.appGenerator.recordStatusInCsv(it, if (applied) "POSTULE" else "IGNORE") }

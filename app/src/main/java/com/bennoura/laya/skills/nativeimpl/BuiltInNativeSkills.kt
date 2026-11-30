@@ -70,7 +70,8 @@ class MedicalFtsNativeSkill(private val vault: SecretVault, private val reader: 
     override val id = "medical_fts_lookup"
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult {
         if (input.isBlank()) return SkillResult.Error("Indique une pathologie ou des symptômes.")
-        val raw = reader.searchDatabase(vault.getMedicalDbPath(), input, 4).getOrElse { return SkillResult.Error(it.message ?: "Erreur base médicale") }
+        val medPath = listOf(vault.getMedicalDbPath(), "/storage/emulated/0/Download/BDDs/medical_fts.db", "/storage/emulated/0/Download/medical_fts.db").firstOrNull { java.io.File(it).exists() } ?: vault.getMedicalDbPath()
+        val raw = reader.searchDatabase(medPath, input, 4).getOrElse { return SkillResult.Error(it.message ?: "Erreur base médicale") }
         return ctx.aiRouter.generate("Outil documentaire médical hors-ligne uniquement. Synthétise ces fiches pour '$input' et rappelle de consulter un médecin :\n\n$raw", mode = AiMode.OFFLINE_LOCAL)
             .fold({ SkillResult.Markdown("Base Médicale (Hors-ligne)", it.text, it.modelUsed) }, { SkillResult.Markdown("Fiches brutes (medical_fts.db)", raw) })
     }

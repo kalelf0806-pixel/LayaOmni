@@ -88,7 +88,7 @@ class HardwareProfiler(context: Context, private val http: OkHttpClient) {
         val isHotSoc = "SM8350" in socUpper || "LAHAINA" in socUpper || "SM8450" in socUpper
         val safeTokens = when {
             availMb < 3500 -> 768
-            availMb < 5200 || isHotSoc -> 1280
+            availMb < 5200 || isHotSoc -> 2048
             availMb < 8000 -> 2048
             else -> 4096
         }

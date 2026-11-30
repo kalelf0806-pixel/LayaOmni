@@ -64,7 +64,10 @@ fun CareerScreen(vm: LayaViewModel) {
                 }
             }
             1 -> {
-                Text("CSV synchronisé : Download/LayaOmni/Emploi/suivi_candidatures.csv", style = MaterialTheme.typography.labelSmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("CSV : Download/LayaOmni/Emploi/suivi_candidatures.csv", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+                    TextButton(onClick = { vm.clearJobsDatabase() }) { Text("Base vierge") }
+                }
                 Spacer(Modifier.height(6.dp))
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(history, key = { it.uid }) { j ->

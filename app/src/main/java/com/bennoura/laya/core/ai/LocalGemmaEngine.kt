@@ -54,37 +54,58 @@ class LocalGemmaEngine(
         val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
         val isHot = pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
 
-        return@withContext runCatching {
-            val (eng, backendLabel) = ensureLoaded(modelPath, cfg)
-            val conv = if (keepConversation && activeConversation != null && activeConvSignature == loadedSignature) {
-                activeConversation!!
-            } else {
-                runCatching { activeConversation?.close() }
-                val convCfg = ConversationConfig(
-                    systemInstruction = if (systemInstruction.isNotBlank()) Contents.of(systemInstruction) else null,
-                    samplerConfig = SamplerConfig(topK = cfg.topK, topP = cfg.topP.toDouble(), temperature = cfg.temperature.toDouble())
-                )
-                eng.createConversation(convCfg).also {
-                    if (keepConversation) { activeConversation = it; activeConvSignature = loadedSignature }
-                }
-            }
+        // Plafond caracteres sur pour ne jamais depasser maxNumTokens (entree + KV + sortie)
+        val safeChars = minOf(cfg.maxPromptChars, ((cfg.maxNumTokens - 300).coerceAtLeast(256)) * 2)
 
-            val parts = buildList {
-                attachments.forEach { att ->
-                    when (att.kind) {
-                        AttachmentKind.IMAGE -> add(Content.ImageFile(att.path))
-                        AttachmentKind.AUDIO -> add(Content.AudioFile(att.path))
+        for (attempt in 1..2) {
+            val res = runCatching {
+                val (eng, backendLabel) = ensureLoaded(modelPath, cfg)
+                val conv = if (keepConversation && attempt == 1 && activeConversation != null && activeConvSignature == loadedSignature) {
+                    activeConversation!!
+                } else {
+                    runCatching { activeConversation?.close() }
+                    activeConversation = null
+                    val convCfg = ConversationConfig(
+                        systemInstruction = if (systemInstruction.isNotBlank()) Contents.of(systemInstruction.take(400)) else null,
+                        samplerConfig = SamplerConfig(topK = cfg.topK, topP = cfg.topP.toDouble(), temperature = cfg.temperature.toDouble())
+                    )
+                    eng.createConversation(convCfg).also {
+                        if (keepConversation) { activeConversation = it; activeConvSignature = loadedSignature }
                     }
                 }
-                add(Content.Text(prompt.take(cfg.maxPromptChars)))
+
+                val limit = if (attempt == 1) safeChars else (safeChars / 2).coerceAtLeast(600)
+                val parts = buildList {
+                    attachments.forEach { att ->
+                        when (att.kind) {
+                            AttachmentKind.IMAGE -> add(Content.ImageFile(att.path))
+                            AttachmentKind.AUDIO -> add(Content.AudioFile(att.path))
+                        }
+                    }
+                    add(Content.Text(prompt.take(limit)))
+                }
+
+                val reply = if (keepConversation) conv.sendMessage(Contents.of(parts)).toString().trim()
+                else conv.use { it.sendMessage(Contents.of(parts)).toString().trim() }
+
+                if (isHot) unloadInternal() else scheduleAutoUnload(cfg.autoUnloadSec)
+                LocalGenerationResult(reply.ifBlank { error("Réponse vide du modèle local.") }, backendLabel, isHot)
             }
 
-            val reply = if (keepConversation) conv.sendMessage(Contents.of(parts)).toString().trim()
-            else conv.use { it.sendMessage(Contents.of(parts)).toString().trim() }
+            if (res.isSuccess) return@withContext res
 
-            if (isHot) unloadInternal() else scheduleAutoUnload(cfg.autoUnloadSec)
-            LocalGenerationResult(reply.ifBlank { error("Réponse vide du modèle local.") }, backendLabel, isHot)
-        }.onFailure { logger.error("LocalGemma", "Échec inférence locale", it) }
+            val err = res.exceptionOrNull()
+            logger.error("LocalGemma", "Tentative $attempt échouée -> reset conversation", err)
+            runCatching { activeConversation?.close() }
+            activeConversation = null
+            activeConvSignature = null
+            val msg = err?.message.orEmpty()
+            if (attempt == 1 && ("too long" in msg || "state: 7" in msg || "INVALID_ARGUMENT" in msg)) {
+                continue
+            }
+            return@withContext Result.failure(err ?: IllegalStateException("Erreur Gemma 4 local"))
+        }
+        Result.failure(IllegalStateException("Échec Gemma 4 local après réinitialisation."))
     }
 
     fun resetConversation() {
@@ -99,9 +120,7 @@ class LocalGemmaEngine(
         val hw = profiler.inspect()
         val isNpuModel = "npu" in File(modelPath).name.lowercase()
         val npuSafe = hw.hasCdspRpc && hw.hasQualcommDispatchLib && hw.installedNpuLibs.any { it.startsWith("libQnnHtp") } && isNpuModel
-        if (cfg.backend == LocalBackendChoice.NPU && !npuSafe) {
-            error("NPU indisponible (requiert libLiteRtDispatch_Qualcomm.so + QNN + modèle *-npu.litertlm).")
-        }
+        if (cfg.backend == LocalBackendChoice.NPU && !npuSafe) error("NPU indisponible sur ce modèle/matériel.")
 
         val candidates: List<Pair<Backend, String>> = when (cfg.backend) {
             LocalBackendChoice.NPU -> listOf(Backend.NPU(profiler.npuLibsDir.absolutePath) to "NPU")
@@ -117,16 +136,11 @@ class LocalGemmaEngine(
         val cachePath = appContext.cacheDir.absolutePath
         for ((backend, label) in candidates) {
             val withMM = Engine(EngineConfig(modelPath, backend, visionBackend = Backend.GPU(), audioBackend = Backend.CPU(), maxNumTokens = cfg.maxNumTokens, cacheDir = cachePath))
-            val resMM = runCatching { withMM.initialize() }
-            if (resMM.isSuccess) { engine = withMM; loadedSignature = sig; activeBackendLabel = label; return withMM to label }
-            logger.info("LocalGemma", "Init MM $label échouée (${resMM.exceptionOrNull()?.message}), essai texte seul...")
-
+            if (runCatching { withMM.initialize() }.isSuccess) { engine = withMM; loadedSignature = sig; activeBackendLabel = label; return withMM to label }
             val textOnly = Engine(EngineConfig(modelPath, backend, maxNumTokens = cfg.maxNumTokens, cacheDir = cachePath))
-            val resTxt = runCatching { textOnly.initialize() }
-            if (resTxt.isSuccess) { engine = textOnly; loadedSignature = sig; activeBackendLabel = label; return textOnly to label }
-            logger.error("LocalGemma", "Init $label échouée", resTxt.exceptionOrNull())
+            if (runCatching { textOnly.initialize() }.isSuccess) { engine = textOnly; loadedSignature = sig; activeBackendLabel = label; return textOnly to label }
         }
-        error("Échec initialisation LiteRT-LM sur $modelPath (voir laya_debug.log)")
+        error("Échec initialisation LiteRT-LM sur $modelPath")
     }
 
     private fun scheduleAutoUnload(sec: Int) {

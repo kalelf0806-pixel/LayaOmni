@@ -17,7 +17,7 @@ enum class AppThemeMode { SYSTEM, LIGHT, DARK }
 
 data class LocalLlmConfig(
     val backend: LocalBackendChoice = LocalBackendChoice.GPU,
-    val maxNumTokens: Int = 1024,      // Base 2 : 512, 1024, 2048, 4096
+    val maxNumTokens: Int = 2048,      // Base 2 : 512, 1024, 2048, 4096
     val maxPromptChars: Int = 4096,    // Base 2 : 2048, 4096, 8192, 16384
     val temperature: Float = 0.2f,
     val topK: Int = 40,
@@ -96,7 +96,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
 
     fun getLocalLlmConfig(): LocalLlmConfig = LocalLlmConfig(
         backend = runCatching { LocalBackendChoice.valueOf(prefs.getString("llm_backend", LocalBackendChoice.GPU.name)!!) }.getOrDefault(LocalBackendChoice.GPU),
-        maxNumTokens = prefs.getInt("llm_max_tokens", 1024).coerceIn(512, 4096),
+        maxNumTokens = prefs.getInt("llm_max_tokens", 2048).coerceIn(512, 4096),
         maxPromptChars = prefs.getInt("llm_max_prompt", 4096).coerceIn(2048, 16384),
         temperature = prefs.getFloat("llm_temp", 0.2f).coerceIn(0.0f, 1.2f),
         topK = prefs.getInt("llm_topk", 40).coerceIn(1, 80),
@@ -176,7 +176,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
 
     companion object {
         const val DEFAULT_GEMMA_PATH = "/storage/emulated/0/Download/IA_Pirate/models/Google/Gemma-4/litertlm/gemma-4-E4B-it-gpu.litertlm"
-        const val DEFAULT_MEDICAL_DB = "/storage/emulated/0/Download/medical_fts.db"
+        const val DEFAULT_MEDICAL_DB = "/storage/emulated/0/Download/BDDs/medical_fts.db"
         const val DEFAULT_OBSIDIAN_DB = "/storage/emulated/0/Download/ObsidianVault/MonObsidian/.brain_memory.db"
     }
 }

@@ -98,13 +98,11 @@ class UnifiedAiRouter(
                     .addHeader("x-goog-api-key", apiKey)
                     .post(payload.toRequestBody("application/json".toMediaType())).build()
 
-                val outcome = runCatching { http.newCall(req).execute().use { it.code to it.body?.string().orEmpty() } }
+                val callClient = http.newBuilder().readTimeout(75, java.util.concurrent.TimeUnit.SECONDS).callTimeout(85, java.util.concurrent.TimeUnit.SECONDS).build()
+                val outcome = runCatching { callClient.newCall(req).execute().use { it.code to it.body?.string().orEmpty() } }
                 if (outcome.isFailure) {
-                    return@withContext if (allowLocalFallback) {
-                        runLocal(systemInstruction, prompt, keepLocalConversation, media)
-                    } else {
-                        Result.failure(IllegalStateException("Réseau indisponible : ${outcome.exceptionOrNull()?.message}"))
-                    }
+                    quotaDao.upsert(st.copy(cooldownUntilMs = System.currentTimeMillis() + 30_000L))
+                    continue
                 }
 
                 val (code, rawBody) = outcome.getOrThrow()
