@@ -5,6 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 
 @Database(
     entities = [
@@ -27,6 +28,7 @@ abstract class LayaDatabase : RoomDatabase() {
     companion object {
         fun build(context: Context): LayaDatabase =
             Room.databaseBuilder(context.applicationContext, LayaDatabase::class.java, "laya_unified.db")
+                .setDriver(BundledSQLiteDriver())
                 .fallbackToDestructiveMigration()
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
