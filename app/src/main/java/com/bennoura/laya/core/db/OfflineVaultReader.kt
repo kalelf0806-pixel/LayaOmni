@@ -18,7 +18,7 @@ class OfflineVaultReader {
         runCatching {
             val driver = BundledSQLiteDriver()
             val connection = driver.open(file.absolutePath)
-            
+
             try {
                 val tableName = findFtsTable(connection) ?: error("Aucune table FTS5 trouvée")
                 val cols = getTableColumns(connection, tableName)
@@ -34,10 +34,10 @@ class OfflineVaultReader {
                     val results = mutableListOf<String>()
                     while (stmt.step()) {
                         val sb = StringBuilder()
-                        for (i in 0 until stmt.columnCount) {
+                        for (i in cols.indices) {
                             val cVal = stmt.getText(i)?.trim().orEmpty()
                             if (cVal.isNotBlank() && cVal.lowercase() !in setOf("none", "nan", "null")) {
-                                sb.append("- **").append(stmt.getColumnName(i)).append("** : ").append(cVal.take(1800)).append('\n')
+                                sb.append("- **").append(cols[i]).append("** : ").append(cVal.take(1800)).append('\n')
                             }
                         }
                         if (sb.isNotEmpty()) results += sb.toString().trim()
@@ -53,7 +53,7 @@ class OfflineVaultReader {
     }
 
     private fun findFtsTable(db: androidx.sqlite.SQLiteConnection): String? {
-        val stmt = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND (sql LIKE '%FTS5%' OR sql LIKE '%FTS5%')")
+        val stmt = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND sql LIKE '%FTS5%'")
         val name = if (stmt.step()) stmt.getText(0) else null
         stmt.close()
         return name
@@ -62,7 +62,7 @@ class OfflineVaultReader {
     private fun getTableColumns(db: androidx.sqlite.SQLiteConnection, table: String): List<String> = buildList {
         val stmt = db.prepare("PRAGMA table_info(\"$table\")")
         while (stmt.step()) {
-            add(stmt.getText(1))
+            add(stmt.getText(1).orEmpty())
         }
         stmt.close()
     }

@@ -98,6 +98,6 @@ data class SkillEntity(
     val usageCount: Int = 0
 )
 
-@Fts4(contentEntity = SkillEntity::class)
+@Fts5(contentEntity = SkillEntity::class)
 @Entity(tableName = "skills_fts")
 data class SkillFtsEntity(val name: String, val domain: String, val description: String, val keywords: String)
