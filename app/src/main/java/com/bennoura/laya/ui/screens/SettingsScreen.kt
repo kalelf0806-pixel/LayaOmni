@@ -32,6 +32,7 @@ fun SettingsScreen(vm: LayaViewModel) {
     val hw by vm.hwReport.collectAsState()
     val savedCfg by vm.llmConfig.collectAsState()
     val themeMode by vm.themeMode.collectAsState()
+    val logs by vm.debugLogs.collectAsState()
     val ctx = LocalContext.current
 
     var geminiKeys by remember { mutableStateOf(v.getGeminiKeysRaw()) }
@@ -62,7 +63,7 @@ fun SettingsScreen(vm: LayaViewModel) {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            Button(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))) } }) {
+            Button(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }.onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } } }) {
                 Text("Autoriser accès Download/LayaOmni/ & Gemma 4 Go")
             }
         }
@@ -125,6 +126,18 @@ fun SettingsScreen(vm: LayaViewModel) {
                     }
                 }
             }
+        }
+
+
+        HorizontalDivider()
+        Text("Logs de Débogage (laya_debug.log)", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { vm.refreshLogs() }) { Text("Actualiser") }
+            OutlinedButton(onClick = { vm.copyText(ctx, "Logs Laya", logs) }) { Text("Copier") }
+            TextButton(onClick = { vm.clearLogs() }) { Text("Vider") }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Text(logs.takeLast(2500), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
         }
 
         HorizontalDivider()

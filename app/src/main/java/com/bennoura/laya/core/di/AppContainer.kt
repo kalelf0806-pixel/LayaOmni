@@ -7,8 +7,8 @@ import com.bennoura.laya.core.hardware.HardwareProfiler
 import com.bennoura.laya.core.pdf.NativePdfRenderer
 import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.*
-import com.bennoura.laya.core.voice.SpeechListenHelper
 import com.bennoura.laya.core.voice.VoiceBriefingEngine
+import com.bennoura.laya.core.voice.WavAudioRecorder
 import com.bennoura.laya.skills.career.*
 import com.bennoura.laya.skills.core.*
 import com.bennoura.laya.skills.nativeimpl.*
@@ -23,16 +23,25 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    val httpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).connectionPool(ConnectionPool(4, 2, TimeUnit.MINUTES)).build()
+    // Timeouts etendus (180s read / 210s total) pour syntheses Science et CV/LM longs
+    val httpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .callTimeout(210, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(4, 2, TimeUnit.MINUTES))
+        .build()
+
     val storageGuard = StorageGuard(appContext)
+    val logger = LayaLogger(storageGuard)
     val vault = SecretVault(appContext, storageGuard)
     val voiceEngine = VoiceBriefingEngine(appContext)
-    val speechHelper = SpeechListenHelper(appContext)
+    val wavRecorder = WavAudioRecorder(appContext)
     val db = LayaDatabase.build(appContext)
     val offlineReader = OfflineVaultReader()
     val discovery = DynamicModelDiscovery(httpClient)
     val hardwareProfiler = HardwareProfiler(appContext, httpClient)
-    val localGemma = LocalGemmaEngine(appContext, vault, hardwareProfiler)
+    val localGemma = LocalGemmaEngine(appContext, vault, hardwareProfiler, logger)
     val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma)
     val pdfRenderer = NativePdfRenderer(appContext)
     val legacyImporter = LegacyImporter(appContext, pdfRenderer, db.careerProfileDao(), db.jobDao())
@@ -61,6 +70,7 @@ class AppContainer(context: Context) {
                     CareerProfileEntity(1, "Ali Bennoura", "+33 7 67 59 82 45 | ali.bennoura@hotmail.fr", "191 Rue Saint-Charles, 75015 Paris, France", "Disponibilité immédiate | RQTH", "Importe ton Corpus_Carriere_Consolide depuis l'onglet Système (1 clic).")
                 )
             }
+            logger.info("Boot", "LayaOmni demarre | rootDir=${storageGuard.rootDir().absolutePath}")
         }
     }
 }

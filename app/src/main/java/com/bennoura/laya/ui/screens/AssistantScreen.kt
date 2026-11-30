@@ -30,13 +30,13 @@ fun AssistantScreen(vm: LayaViewModel) {
     val execMode by vm.execMode.collectAsState()
     val hw by vm.hwReport.collectAsState()
     val att by vm.pendingAttachment.collectAsState()
-    val speakLoop by vm.speakLoop.collectAsState()
+    val recVoice by vm.isRecordingVoice.collectAsState()
     val ctx = LocalContext.current
     var input by remember { mutableStateOf("") }
     var showSaved by remember { mutableStateOf(false) }
 
     val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::attachUri) }
-    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.toggleSpeakToSpeak() }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.toggleVoicePushToTalk() }
 
     Column(Modifier.fillMaxSize().padding(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -54,13 +54,13 @@ fun AssistantScreen(vm: LayaViewModel) {
             item { AssistChip(onClick = { vm.speakLastAnswer() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(16.dp)) }, label = { Text("Lire") }) }
             item {
                 FilterChip(
-                    selected = speakLoop,
+                    selected = recVoice,
                     onClick = {
-                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.toggleSpeakToSpeak()
+                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.toggleVoicePushToTalk()
                         else micPerm.launch(Manifest.permission.RECORD_AUDIO)
                     },
                     leadingIcon = { Icon(Icons.Default.Mic, null, Modifier.size(16.dp)) },
-                    label = { Text(if (speakLoop) "Vocal ON" else "Speak-to-Speak") }
+                    label = { Text(if (recVoice) "Envoyer Vocal" else "Parler (Audio)") }
                 )
             }
         }
@@ -83,7 +83,7 @@ fun AssistantScreen(vm: LayaViewModel) {
         att?.let { p -> AssistChip(onClick = { vm.clearPendingAttachment() }, label = { Text("📎 ${p.displayName} (×)") }) }
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) { Icon(Icons.Default.AttachFile, "Image/Audio/Vidéo/Fichier") }
+            IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) { Icon(Icons.Default.AttachFile, "Pièce jointe") }
             OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("Message multimodal...") }, maxLines = 3)
             Button(onClick = { val q = input; input = ""; vm.sendChatMessage(q) }, enabled = !busy && (input.isNotBlank() || att != null)) { Text("Go") }
         }

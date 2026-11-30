@@ -56,10 +56,10 @@ class SciencePipelineEngine(
                     val k = d.title.lowercase().replace(Regex("\\W+"), "")
                     if (k.length > 6 && k !in dedup && d.summary.isNotBlank()) dedup[k] = d
                 }
-                val corpusDocs = dedup.values.take(60)
+                val corpusDocs = dedup.values.take(35)
                 if (corpusDocs.isEmpty()) return@withContext Result.failure(IllegalStateException("Aucun document exploitable trouvé."))
 
-                val corpusText = corpusDocs.joinToString("\n\n") { "=== [DOC:${it.id} | ${it.repo}] ===\nTitre: ${it.title}\nRésumé: ${it.summary.take(1100)}" }.take(95_000)
+                val corpusText = corpusDocs.joinToString("\n\n") { "=== [DOC:${it.id} | ${it.repo}] ===\nTitre: ${it.title}\nRésumé: ${it.summary.take(1100)}" }.take(42_000)
                 onProgress("3/3 Synthèse experte (${corpusDocs.size} docs)...")
                 val instruction = when (deliverableType) {
                     "Brevet_PCT" -> "Rédige un projet de dépôt de brevet PCT/OMPI (Titre, Domaine, État de la technique, Exposé, Revendications, Abrégé) citant [DOC:...]."

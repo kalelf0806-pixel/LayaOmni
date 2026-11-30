@@ -4,6 +4,8 @@ import android.content.*
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.lifecycle.*
@@ -32,6 +34,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val savedChats: StateFlow<List<SavedChatEntity>> = c.db.savedChatDao().observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val allSkills: StateFlow<List<SkillEntity>> = c.db.skillDao().observeAllSkills().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val careerProfile: StateFlow<CareerProfileEntity?> = c.db.careerProfileDao().observeProfile().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val _hasAllFilesAccess = MutableStateFlow(checkAllFilesAccess())
+    val hasAllFilesAccess: StateFlow<Boolean> = _hasAllFilesAccess.asStateFlow()
 
     private val _execMode = MutableStateFlow(c.vault.getExecutionMode())
     val execMode: StateFlow<ExecutionMode> = _execMode.asStateFlow()
@@ -63,8 +68,8 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
-    private val _speakLoop = MutableStateFlow(false)
-    val speakLoop: StateFlow<Boolean> = _speakLoop.asStateFlow()
+    private val _isRecordingVoice = MutableStateFlow(false)
+    val isRecordingVoice: StateFlow<Boolean> = _isRecordingVoice.asStateFlow()
 
     private val _progressText = MutableStateFlow<String?>(null)
     val progressText: StateFlow<String?> = _progressText.asStateFlow()
@@ -81,17 +86,44 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _localModels = MutableStateFlow<List<File>>(emptyList())
     val localModels: StateFlow<List<File>> = _localModels.asStateFlow()
 
+    private val _debugLogs = MutableStateFlow(c.logger.readTail())
+    val debugLogs: StateFlow<String> = _debugLogs.asStateFlow()
+
     private var activeTaskJob: Job? = null
 
     fun getVaultSnapshot() = c.vault
+    private fun checkAllFilesAccess() = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+
+    fun refreshOnResume() {
+        val granted = checkAllFilesAccess()
+        val changed = granted != _hasAllFilesAccess.value
+        _hasAllFilesAccess.value = granted
+        if (granted) {
+            c.vault.loadFromConfigTxtIfPresent()
+            _execMode.value = c.vault.getExecutionMode()
+            _themeMode.value = c.vault.getThemeMode()
+            _llmConfig.value = c.vault.getLocalLlmConfig()
+            _outlookConnected.value = c.outlookImap.isConnected()
+            if (changed) {
+                c.vault.syncToConfigTxt()
+                _statusMessage.value = "Accès fichiers activé : Download/LayaOmni/ & Gemma 4 prêts !"
+            }
+        }
+        _hwReport.value = c.hardwareProfiler.inspect()
+        _folderStats.value = c.storageGuard.inspectSubfolders()
+    }
+
+    fun refreshLogs() { _debugLogs.value = c.logger.readTail() }
+    fun clearLogs() { c.logger.clear(); _debugLogs.value = "Logs vidés." }
 
     fun emergencyStopAll() {
         activeTaskJob?.cancel(); activeTaskJob = null
         c.httpClient.dispatcher.cancelAll()
-        _speakLoop.value = false
-        c.speechHelper.stop(); c.voiceEngine.stopOnly()
+        if (_isRecordingVoice.value) { c.wavRecorder.stop(); _isRecordingVoice.value = false }
+        c.voiceEngine.stopOnly()
         c.localGemma.unload(); c.storageGuard.cleanOrphanedTempFiles()
         _busy.value = false; _progressText.value = null
+        c.logger.info("Stop", "Arrêt d'urgence déclenché.")
         _statusMessage.value = "ARRÊT D'URGENCE : tâches, réseau, voix et modèle stoppés."
     }
 
@@ -150,11 +182,29 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                         _pendingAttachment.value = PendingAttachment(name, tmp, mime)
                     }
                 }
-            }.onFailure { _statusMessage.value = "Erreur pièce jointe : ${it.message}" }
+            }.onFailure { c.logger.error("Attach", "Erreur pièce jointe", it); _statusMessage.value = "Erreur pièce jointe : ${it.message}" }
         }
     }
 
     fun clearPendingAttachment() { _pendingAttachment.value?.file?.delete(); _pendingAttachment.value = null }
+
+    /** Speak-to-Speak direct via enregistrement WAV -> IA (Gemini ou Gemma 4 Audio) -> Lecture TTS */
+    fun toggleVoicePushToTalk() {
+        if (_busy.value) return
+        if (!_isRecordingVoice.value) {
+            c.voiceEngine.stopOnly()
+            val wavFile = File(c.storageGuard.tempDir, "voice_${System.currentTimeMillis()}.wav")
+            c.wavRecorder.start(wavFile)
+                .onSuccess { _isRecordingVoice.value = true; _statusMessage.value = "Parle maintenant, puis appuie sur Envoyer Vocal." }
+                .onFailure { c.logger.error("Voice", "Start rec failed", it); _statusMessage.value = it.message }
+        } else {
+            val wav = c.wavRecorder.stop()
+            _isRecordingVoice.value = false
+            if (wav == null) { _statusMessage.value = "Audio trop court ou vide."; return }
+            _pendingAttachment.value = PendingAttachment("Message vocal", wav, "audio/wav")
+            sendChatMessage("Écoute cet enregistrement vocal et réponds directement à l'utilisateur en français de façon concise et naturelle.", autoSpeakReply = true)
+        }
+    }
 
     fun sendChatMessage(query: String, autoSpeakReply: Boolean = false) {
         val att = _pendingAttachment.value
@@ -181,29 +231,13 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
             res.onSuccess { r ->
                 _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed)).takeLast(40) }
-                if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900)) { if (_speakLoop.value) listenOnceForSpeakLoop() }
+                if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900))
             }.onFailure { e ->
+                c.logger.error("Chat", "Erreur génération", e)
                 _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) }
-                _speakLoop.value = false
             }
             _hwReport.value = c.hardwareProfiler.inspect(); _busy.value = false
         }
-    }
-
-    fun toggleSpeakToSpeak() {
-        if (_speakLoop.value) {
-            _speakLoop.value = false; c.speechHelper.stop(); c.voiceEngine.stopOnly()
-            _statusMessage.value = "Mode Speak-to-Speak arrêté."
-        } else {
-            _speakLoop.value = true; listenOnceForSpeakLoop()
-        }
-    }
-
-    private fun listenOnceForSpeakLoop() {
-        c.speechHelper.startListening(
-            onResult = { spoken -> if (_speakLoop.value) sendChatMessage(spoken, autoSpeakReply = true) },
-            onError = { err -> _speakLoop.value = false; _statusMessage.value = err }
-        )
     }
 
     fun runToolInDirectory(skillId: String, arg: String) {
@@ -212,6 +246,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         activeTaskJob = viewModelScope.launch {
             _busy.value = true
             val res = c.skillRegistry.executeSkillById(skillId, arg, c.skillContext)
+            if (res is SkillResult.Error) c.logger.error("Tool:$skillId", res.message)
             _toolResult.value = when (res) {
                 is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty())
                 is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}")
@@ -242,7 +277,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             if (githubPat.isNotBlank()) c.vault.setGithubPat(githubPat)
             c.hardwareProfiler.downloadNpuLibsFromRepo(folder, githubPat.ifBlank { c.vault.getGithubPat() })
                 .onSuccess { _hwReport.value = c.hardwareProfiler.inspect(); _statusMessage.value = it }
-                .onFailure { _statusMessage.value = "Erreur NPU : ${it.message}" }
+                .onFailure { c.logger.error("NPU", "Download QNN échoué", it); _statusMessage.value = "Erreur NPU : ${it.message}" }
             _busy.value = false
         }
     }
@@ -253,7 +288,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _busy.value = true
             c.dynamicFactory.createSkillFromIntent(description)
                 .onSuccess { _statusMessage.value = "Skill créé : ${it.name}" }
-                .onFailure { _statusMessage.value = "Erreur Skill Factory : ${it.message}" }
+                .onFailure { c.logger.error("SkillFactory", "Échec", it); _statusMessage.value = "Erreur Skill Factory : ${it.message}" }
             _busy.value = false
         }
     }
@@ -266,7 +301,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _busy.value = true
             runCatching { c.jobRadarEngine.scanAndStore(extraQuery) }
                 .onSuccess { _statusMessage.value = "Radar terminé : $it nouvelle(s) offre(s)." }
-                .onFailure { _statusMessage.value = "Erreur Radar : ${it.message}" }
+                .onFailure { c.logger.error("JobRadar", "Échec scan", it); _statusMessage.value = "Erreur Radar : ${it.message}" }
             _busy.value = false
         }
     }
@@ -276,8 +311,12 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         activeTaskJob = viewModelScope.launch {
             _busy.value = true
             c.appGenerator.generateForJob(jobUid)
-                .onSuccess { _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "CV et Lettre PDF prêts dans Download/LayaOmni/Emploi/ !" }
-                .onFailure { _statusMessage.value = "Erreur PDF : ${it.message}" }
+                .onSuccess { (cv, cl) ->
+                    c.logger.info("CareerPDF", "Générés : ${cv.name} (${cv.length()}o), ${cl.name} (${cl.length()}o)")
+                    _folderStats.value = c.storageGuard.inspectSubfolders()
+                    _statusMessage.value = "CV et Lettre PDF prêts (${cv.length() / 1024} Ko) !"
+                }
+                .onFailure { c.logger.error("CareerPDF", "Échec génération PDF", it); _statusMessage.value = "Erreur PDF : ${it.message}" }
             _busy.value = false
         }
     }
@@ -294,7 +333,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun startOutlookAuth() {
         activeTaskJob = viewModelScope.launch {
-            _busy.value = true; c.outlookImap.startDeviceAuth().onSuccess { _deviceChallenge.value = it }.onFailure { _statusMessage.value = it.message }; _busy.value = false
+            _busy.value = true; c.outlookImap.startDeviceAuth().onSuccess { _deviceChallenge.value = it }.onFailure { c.logger.error("Outlook", "Auth", it); _statusMessage.value = it.message }; _busy.value = false
         }
     }
 
@@ -304,7 +343,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _busy.value = true
             c.outlookImap.completeDeviceAuth(code).onSuccess {
                 _deviceChallenge.value = null; _outlookConnected.value = c.outlookImap.isConnected(); _statusMessage.value = it
-            }.onFailure { _statusMessage.value = it.message }
+            }.onFailure { c.logger.error("Outlook", "Complete auth", it); _statusMessage.value = it.message }
             _busy.value = false
         }
     }
@@ -312,7 +351,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     fun syncOutlookImap() {
         if (_busy.value) return
         activeTaskJob = viewModelScope.launch {
-            _busy.value = true; c.outlookImap.syncInboxAndDrafts().onSuccess { _statusMessage.value = it }.onFailure { _statusMessage.value = it.message }; _busy.value = false
+            _busy.value = true; c.outlookImap.syncInboxAndDrafts().onSuccess { _statusMessage.value = it }.onFailure { c.logger.error("Outlook", "Sync", it); _statusMessage.value = it.message }; _busy.value = false
         }
     }
 
@@ -325,8 +364,8 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         activeTaskJob = viewModelScope.launch {
             _busy.value = true
             c.scienceEngine.runResearch(query, deliverableType) { _progressText.value = it }
-                .onSuccess { _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "Livrable prêt (${it.docCount} docs) dans Science/ !" }
-                .onFailure { _statusMessage.value = "Erreur Science : ${it.message}" }
+                .onSuccess { c.logger.info("Science", "OK: ${it.pdfPath}"); _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "Livrable prêt (${it.docCount} docs) dans Science/ !" }
+                .onFailure { c.logger.error("Science", "Échec recherche", it); _statusMessage.value = "Erreur Science : ${it.message}" }
             _progressText.value = null; _busy.value = false
         }
     }
@@ -361,7 +400,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         if (medDb.isNotBlank()) c.vault.setMedicalDbPath(medDb)
         if (obsDb.isNotBlank()) c.vault.setObsidianDbPath(obsDb)
         c.vault.syncToConfigTxt()
-        _statusMessage.value = "Tout sauvegardé dans Keystore + Download/LayaOmni/config_laya.txt !"
+        _statusMessage.value = "Tout sauvegardé dans ${c.storageGuard.configTxtFile.absolutePath}"
     }
 
     fun refreshZeroTokenMultiKeyTest() {
@@ -393,10 +432,11 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     fun clearStatus() { _statusMessage.value = null }
 
     fun openFile(context: Context, path: String, mime: String) {
-        val file = File(path); if (!file.exists()) { _statusMessage.value = "Fichier introuvable."; return }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
-            .onFailure { _statusMessage.value = "Aucune application compatible." }
+        val file = File(path); if (!file.exists()) { _statusMessage.value = "Fichier introuvable : $path"; return }
+        runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        }.onFailure { c.logger.error("OpenFile", "Échec ouverture $path", it); _statusMessage.value = "Ouverture impossible : ${it.message}" }
     }
 
     fun openUrl(context: Context, url: String) { if (url.isNotBlank()) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }

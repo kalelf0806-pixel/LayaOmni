@@ -14,6 +14,11 @@ class LayaApplication : Application() {
         super.onCreate()
         PDFBoxResourceLoader.init(applicationContext)
         container = AppContainer(this)
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            container.logger.error("CRASH", "Uncaught on ${t.name}", e)
+            prevHandler?.uncaughtException(t, e)
+        }
         val req = PeriodicWorkRequestBuilder<JobRadarWorker>(6, TimeUnit.HOURS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build()).build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("laya_job_radar", ExistingPeriodicWorkPolicy.KEEP, req)

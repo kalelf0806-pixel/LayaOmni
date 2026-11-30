@@ -1,6 +1,10 @@
 package com.bennoura.laya.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -12,7 +16,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bennoura.laya.LayaApplication
 import com.bennoura.laya.core.security.AppThemeMode
@@ -26,12 +34,21 @@ class MainActivity : ComponentActivity() {
         setContent {
             val vm: LayaViewModel = viewModel(factory = LayaViewModel.factory(container, applicationContext))
             val themeMode by vm.themeMode.collectAsState()
-            val darkTheme = when (themeMode) {
-                AppThemeMode.DARK -> true
-                AppThemeMode.LIGHT -> false
-                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+            val hasFiles by vm.hasAllFilesAccess.collectAsState()
+            val ctx = LocalContext.current
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            DisposableEffect(lifecycleOwner) {
+                val obs = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) vm.refreshOnResume() }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
             }
-            val colors = if (darkTheme) darkColorScheme() else lightColorScheme()
+
+            val colors = when (themeMode) {
+                AppThemeMode.DARK -> darkColorScheme()
+                AppThemeMode.LIGHT -> lightColorScheme()
+                AppThemeMode.SYSTEM -> if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
+            }
 
             MaterialTheme(colorScheme = colors) {
                 var tab by remember { mutableIntStateOf(0) }
@@ -52,7 +69,7 @@ class MainActivity : ComponentActivity() {
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     modifier = Modifier.padding(end = 8.dp)
                                 ) {
-                                    Icon(Icons.Default.Stop, contentDescription = "Stop", modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.Stop, "Stop", Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(if (busy) "STOP !" else "STOP")
                                 }
@@ -70,13 +87,29 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 ) { padding ->
-                    Box(Modifier.padding(padding)) {
-                        when (tab) {
-                            0 -> AssistantScreen(vm)
-                            1 -> CareerScreen(vm)
-                            2 -> ScienceScreen(vm)
-                            3 -> DirectoryScreen(vm)
-                            4 -> SettingsScreen(vm)
+                    Column(Modifier.padding(padding).fillMaxSize()) {
+                        if (!hasFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF9A3412), contentColor = Color.White)
+                            ) {
+                                Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Accès fichiers requis (Gemma 4 + Download/LayaOmni/)", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    Button(onClick = {
+                                        runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }
+                                            .onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
+                                    }) { Text("Activer") }
+                                }
+                            }
+                        }
+                        Box(Modifier.weight(1f)) {
+                            when (tab) {
+                                0 -> AssistantScreen(vm)
+                                1 -> CareerScreen(vm)
+                                2 -> ScienceScreen(vm)
+                                3 -> DirectoryScreen(vm)
+                                4 -> SettingsScreen(vm)
+                            }
                         }
                     }
                 }

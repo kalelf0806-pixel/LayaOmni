@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <external-path name="download_laya" path="Download/LayaOmni/" />
+    <external-path name="ext_root" path="." />
     <external-files-path name="ext_laya" path="." />
     <files-path name="internal_files" path="." />
     <cache-path name="cache_files" path="." />
