@@ -1,6 +1,9 @@
 package com.bennoura.laya.core.db
 
-import androidx.room.*
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import androidx.room.Fts5
 
 enum class JobStatus { NEW, PDF_READY, APPLIED, ACK_RECEIVED, INTERVIEW, REJECTED, IGNORED }
 
@@ -100,4 +103,12 @@ data class SkillEntity(
 
 @Fts5(contentEntity = SkillEntity::class)
 @Entity(tableName = "skills_fts")
-data class SkillFtsEntity(val name: String, val domain: String, val description: String, val keywords: String)
+data class SkillFtsEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "rowid")
+    val rowid: Long,
+    val name: String,
+    val domain: String,
+    val description: String,
+    val keywords: String
+)
