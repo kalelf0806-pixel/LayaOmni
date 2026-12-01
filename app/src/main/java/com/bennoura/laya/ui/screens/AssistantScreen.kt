@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -69,8 +70,11 @@ fun AssistantScreen(vm: LayaViewModel) {
     val att by vm.pendingAttachment.collectAsState()
     val recVoice by vm.isRecordingVoice.collectAsState()
     val ctx = LocalContext.current
+
     var input by remember { mutableStateOf("") }
     var showSaved by remember { mutableStateOf(false) }
+    var editingIdx by remember { mutableStateOf<Int?>(null) }
+    var editingText by remember { mutableStateOf("") }
 
     val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::attachUri) }
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.toggleVoicePushToTalk() }
@@ -85,7 +89,7 @@ fun AssistantScreen(vm: LayaViewModel) {
         }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            item { AssistChip(onClick = { vm.newConversation() }, label = { Text("+ Nouvelle") }) }
+            item { AssistChip(onClick = { editingIdx = null; vm.newConversation() }, label = { Text("+ Nouvelle") }) }
             item { AssistChip(onClick = { vm.saveConversationToDb() }, label = { Text("Sauver BDD") }) }
             item { AssistChip(onClick = { showSaved = true }, label = { Text("Archives (${savedChats.size})") }) }
             item { AssistChip(onClick = { vm.speakLastAnswer() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(16.dp)) }, label = { Text("Lire") }) }
@@ -105,56 +109,57 @@ fun AssistantScreen(vm: LayaViewModel) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
 
         LazyColumn(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(chat) { item ->
+            itemsIndexed(chat) { index, item ->
                 Card(colors = CardDefaults.cardColors(containerColor = if (item.isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
                     Column(Modifier.padding(10.dp)) {
-                        Text(item.title, style = MaterialTheme.typography.labelLarge)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.title, style = MaterialTheme.typography.labelLarge)
+                            if (item.isUser && !busy) {
+                                if (editingIdx == index) {
+                                    Row {
+                                        IconButton(onClick = {
+                                            val txt = editingText
+                                            editingIdx = null
+                                            vm.editMessageAndRegenerate(index, txt)
+                                        }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Check, "Valider", Modifier.size(18.dp)) }
+                                        IconButton(onClick = { editingIdx = null }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Close, "Annuler", Modifier.size(18.dp)) }
+                                    }
+                                } else {
+                                    IconButton(onClick = { editingIdx = index; editingText = item.body }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Default.Edit, "Modifier requête", Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
                         if (item.meta.isNotBlank()) Text("Moteur : ${item.meta}", style = MaterialTheme.typography.labelSmall)
                         Spacer(Modifier.height(4.dp))
 
-                        val parts = remember(item.body) { splitMessageParts(item.body) }
-                        parts.forEach { part ->
-                            when (part) {
-                                is MsgPart.Plain -> {
-                                    // SelectionContainer active la selection et le copier-coller natif Android
-                                    SelectionContainer {
+                        if (editingIdx == index) {
+                            OutlinedTextField(editingText, { editingText = it }, Modifier.fillMaxWidth(), maxLines = 4)
+                        } else {
+                            val parts = remember(item.body) { splitMessageParts(item.body) }
+                            parts.forEach { part ->
+                                when (part) {
+                                    is MsgPart.Plain -> SelectionContainer {
                                         Text(part.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
                                     }
-                                }
-                                is MsgPart.Code -> {
-                                    var collapsed by remember { mutableStateOf(false) }
-                                    Card(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                                    ) {
-                                        Column {
-                                            Row(
-                                                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text("<> ${part.lang}", style = MaterialTheme.typography.labelMedium)
-                                                Row {
-                                                    IconButton(onClick = { vm.saveCodeBlock(part.lang, part.code) }, modifier = Modifier.size(32.dp)) {
-                                                        Icon(Icons.Default.Download, "Télécharger", Modifier.size(18.dp))
-                                                    }
-                                                    IconButton(onClick = { vm.copyText(ctx, part.lang, part.code) }, modifier = Modifier.size(32.dp)) {
-                                                        Icon(Icons.Default.ContentCopy, "Copier", Modifier.size(18.dp))
-                                                    }
-                                                    IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(32.dp)) {
-                                                        Icon(if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, "Réduire", Modifier.size(18.dp))
+                                    is MsgPart.Code -> {
+                                        var collapsed by remember { mutableStateOf(false) }
+                                        Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                            Column {
+                                                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("<> ${part.lang}", style = MaterialTheme.typography.labelMedium)
+                                                    Row {
+                                                        IconButton(onClick = { vm.saveCodeBlock(part.lang, part.code) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Download, "Télécharger", Modifier.size(18.dp)) }
+                                                        IconButton(onClick = { vm.copyText(ctx, part.lang, part.code) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.ContentCopy, "Copier", Modifier.size(18.dp)) }
+                                                        IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(32.dp)) { Icon(if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, "Réduire", Modifier.size(18.dp)) }
                                                     }
                                                 }
-                                            }
-                                            if (!collapsed) {
-                                                HorizontalDivider()
-                                                SelectionContainer {
-                                                    Text(
-                                                        part.code,
-                                                        fontFamily = FontFamily.Monospace,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        modifier = Modifier.padding(8.dp)
-                                                    )
+                                                if (!collapsed) {
+                                                    HorizontalDivider()
+                                                    SelectionContainer {
+                                                        Text(part.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                                                    }
                                                 }
                                             }
                                         }

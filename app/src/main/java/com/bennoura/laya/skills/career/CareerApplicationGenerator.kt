@@ -48,8 +48,8 @@ RÈGLES ATS & VÉRACITÉ STRICTES :
 1. Appuie-toi UNIQUEMENT sur le CORPUS CARRIÈRE. N'invente rien.
 2. "role" et "cv.headline" DOIVENT être EXACTEMENT "$targetRole".
 3. Réutilise les mots-clés exacts de l'OFFRE (présents dans le corpus) dans "cv.summary", "cv.highlights", "cv.skills_groups" et "cv.experiences".
-4. Dans la lettre : fournis exactement 4 objets dans "bullets". Ne cite jamais un job board comme entreprise.
-5. Inclus 4 expériences dans "cv.experiences" (3 réalisations chacune) pour tenir sur 1 page A4.
+4. Dans la lettre : fournis exactement 4 objets dans "bullets" (le champ "lead" sans ":" final). Dans "signoff", écris uniquement la formule de politesse sans répéter le nom. Ne cite jamais un job board.
+5. Inclus 4 expériences dans "cv.experiences" (3 réalisations chacune), et au moins 2 entrées dans "cv.education" (Master 2 + Certification PSM I). Garde les sigles en majuscules propres (Python, IA, SQL, MLOps).
 6. Réponds STRICTEMENT en JSON valide (guillemets doubles partout, aucune virgule en trop).
 
 Schéma JSON :
@@ -156,7 +156,8 @@ ${job.summary}
             d.bullets.take(4).filter { it.lead.isNotBlank() && it.detail.isNotBlank() }.forEach { add(PdfBlock.Bullet(it.lead, it.detail)) }
         }
         if (d.closing.isNotBlank()) add(PdfBlock.Paragraph(d.closing))
-        if (d.signoff.isNotBlank()) add(PdfBlock.Paragraph(d.signoff))
+        val cleanSign = d.signoff.replace(profile.fullName, "", ignoreCase = true).trim()
+        if (cleanSign.isNotBlank()) add(PdfBlock.Paragraph(cleanSign))
         add(PdfBlock.Paragraph("", boldPrefix = profile.fullName))
     }
 }

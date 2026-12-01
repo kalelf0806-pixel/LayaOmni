@@ -127,6 +127,15 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         _statusMessage.value = "ARRÊT D'URGENCE : tâches, réseau, voix et modèle stoppés."
     }
 
+    fun editMessageAndRegenerate(index: Int, newText: String) {
+        val clean = newText.trim()
+        if (clean.isBlank() || _busy.value) return
+        val kept = _chat.value.take(index)
+        _chat.value = kept
+        c.localGemma.resetConversation()
+        sendChatMessage(clean)
+    }
+
     fun newConversation() {
         _chat.value = emptyList(); clearPendingAttachment(); c.localGemma.resetConversation()
         _statusMessage.value = "Nouvelle discussion démarrée."

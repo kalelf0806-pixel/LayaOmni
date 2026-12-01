@@ -120,7 +120,7 @@ class NativePdfRenderer(context: Context) {
                         val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = dark; textSize = 9.2f }
                         val span = SpannableStringBuilder("• ").apply {
                             if (blk.lead.isNotBlank()) {
-                                val start = length; append("${blk.lead} : ")
+                                val start = length; append("${blk.lead.trimEnd(':', ' ')} : ")
                                 setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             }
                             append(blk.detail)

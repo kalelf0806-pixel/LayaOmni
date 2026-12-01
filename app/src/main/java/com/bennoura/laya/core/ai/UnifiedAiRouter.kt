@@ -69,11 +69,16 @@ class UnifiedAiRouter(
         val ptDay = pacificDay()
         quotaDao.purgeStaleDays(ptDay)
 
-        for ((keyIdx, apiKey) in apiKeys.withIndex()) {
-            val keyHash = sha8(apiKey)
-            val cascade = discovery.discoverGeminiModels(apiKey, preferQuality = (mode == AiMode.HIGH_QUALITY), forceRefresh = false)
+        // Decouverte 0-token sur toutes les cles puis essai des cles pretes sans attente en premier
+        val candidates = apiKeys.mapIndexed { idx, key ->
+            val list = discovery.discoverGeminiModels(key, preferQuality = (mode == AiMode.HIGH_QUALITY), forceRefresh = false)
+            Triple(idx, key, list)
+        }.flatMap { (idx, key, list) -> list.map { spec -> Triple(idx, key, spec) } }
 
-            for (spec in cascade) {
+        for ((keyIdx, apiKey, spec) in candidates) {
+            val keyHash = sha8(apiKey)
+
+
                 val stateKey = "$keyHash|${spec.id}"
                 val st = quotaDao.getState(stateKey) ?: AiModelStateEntity(stateKey, ptDay)
                 val now = System.currentTimeMillis()
@@ -130,7 +135,6 @@ class UnifiedAiRouter(
                     }
                     else -> quotaDao.upsert(st.copy(cooldownUntilMs = System.currentTimeMillis() + 90_000L))
                 }
-            }
         }
 
         if (allowLocalFallback) {
