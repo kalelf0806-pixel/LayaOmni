@@ -22,7 +22,7 @@ class DynamicSkillFactory(private val aiRouter: UnifiedAiRouter, private val ski
 
     suspend fun createSkillFromIntent(userDescription: String): Result<SkillEntity> {
         val prompt = """Tu es la Skill Factory de LayaOmni. Crée un nouvel outil modulable pour : "$userDescription".
-Types d'étapes : "HTTP_GET" (target = URL avec {{input}}), "CALL_NATIVE" (target = web_scrape|ping_diag|weather_now|job_radar|imap_sync|medical_fts_lookup|obsidian_vault_search|storage_cleaner), "LLM_TRANSFORM" (promptTemplate avec {{input}} et {{prev}}).
+Types d'étapes : "HTTP_GET" (target = URL avec {{input}}), "CALL_NATIVE" (target = web_scrape|ping_diag|weather_now|job_radar|imap_sync|medical_fts_lookup|storage_cleaner), "LLM_TRANSFORM" (promptTemplate avec {{input}} et {{prev}}).
 JSON strict : {"id":"snake_case","name":"Nom court","domain":"Catégorie","description":"1 phrase","keywords":["mot1","mot2"],"steps":[{"type":"LLM_TRANSFORM","target":"","promptTemplate":"..."}]}"""
 
         val resp = aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.2).getOrElse { return Result.failure(it) }

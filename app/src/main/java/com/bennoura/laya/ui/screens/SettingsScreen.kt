@@ -42,7 +42,6 @@ fun SettingsScreen(vm: LayaViewModel) {
     var githubPat by remember { mutableStateOf(v.getGithubPat()) }
     var gemmaPath by remember { mutableStateOf(v.getLocalModelPath()) }
     var medDb by remember { mutableStateOf(v.getMedicalDbPath()) }
-    var obsDb by remember { mutableStateOf(v.getObsidianDbPath()) }
     var corpus by remember(profile) { mutableStateOf(profile?.corpusText.orEmpty()) }
     var editCfg by remember(savedCfg) { mutableStateOf(savedCfg) }
 
@@ -107,10 +106,9 @@ fun SettingsScreen(vm: LayaViewModel) {
         OutlinedTextField(outlookEmail, { outlookEmail = it }, Modifier.fillMaxWidth(), label = { Text("Email Outlook") }, singleLine = true)
         OutlinedTextField(gemmaPath, { gemmaPath = it }, Modifier.fillMaxWidth(), label = { Text("Chemin Gemma 4 (.litertlm)") })
         OutlinedTextField(medDb, { medDb = it }, Modifier.fillMaxWidth(), label = { Text("Chemin medical_fts.db") })
-        OutlinedTextField(obsDb, { obsDb = it }, Modifier.fillMaxWidth(), label = { Text("Chemin .brain_memory.db") })
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { vm.saveConfig(geminiKeys, ftId, ftSec, outlookEmail, gemmaPath, medDb, obsDb) }) { Text("Tout Sauver (.txt)") }
+            Button(onClick = { vm.saveConfig(geminiKeys, ftId, ftSec, outlookEmail, gemmaPath, medDb) }) { Text("Tout Sauver (.txt)") }
             OutlinedButton(onClick = { vm.refreshZeroTokenMultiKeyTest() }) { Text("Test Clés (0-Token)") }
             OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text("Purger RAM") }
         }

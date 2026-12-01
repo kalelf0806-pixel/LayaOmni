@@ -16,7 +16,6 @@ object SkillCatalogSeeder {
             s("voice_briefing", "Briefing Vocal Emploi", "Carrière & Emploi", "Lit à voix haute ton bilan candidatures et entretiens via TTS Android.", "briefing|vocal|voix|resume audio", native = true, offline = true),
             s("science_research", "Labo Recherche 6 Bases (Isolé)", "Science & Veille", "Traduit, moissonne arXiv/OpenAlex/HAL/Zenodo/S2/CyberLeninka et exporte PDF (isolé du CV).", "arxiv|openalex|hal|zenodo|science", native = true),
             s("medical_fts_lookup", "Encyclopédie Médicale Hors-Ligne", "Santé Documentaire", "Interroge medical_fts.db (maladies ou symptômes) et synthétise localement.", "medecin|symptome|maladie|diagnostic", native = true, offline = true),
-            s("obsidian_vault_search", "Recherche Coffre Obsidian", "Bureautique & Docs", "Interroge ta base .brain_memory.db hors-ligne via index FTS.", "obsidian|vault|notes|brain", native = true, offline = true),
             s("web_scrape", "Extracteur Web Propre", "Web & Extraction", "Télécharge une URL et extrait le texte principal sans pub ni HTML.", "scrape|url|page web|article|html", native = true),
             s("ping_diag", "Diagnostic Réseau & Latence", "Cloud, Réseau & Sécu", "Mesure la connectivité TCP et la latence vers un hôte.", "ping|latence|reseau|connectivite|dns", native = true),
             s("weather_now", "Météo Hyperlocale", "Vie Quotidienne", "Affiche la météo en temps réel pour une ville.", "meteo|temps|temperature|pluie|vent", native = true),

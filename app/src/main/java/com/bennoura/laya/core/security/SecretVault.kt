@@ -91,8 +91,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun setLocalModelPath(path: String) { prefs.edit().putString("gemma_model_path", path.trim()).apply(); syncToConfigTxt() }
     fun getMedicalDbPath(): String = prefs.getString("medical_db_path", DEFAULT_MEDICAL_DB) ?: DEFAULT_MEDICAL_DB
     fun setMedicalDbPath(path: String) { prefs.edit().putString("medical_db_path", path.trim()).apply(); syncToConfigTxt() }
-    fun getObsidianDbPath(): String = prefs.getString("obsidian_db_path", DEFAULT_OBSIDIAN_DB) ?: DEFAULT_OBSIDIAN_DB
-    fun setObsidianDbPath(path: String) { prefs.edit().putString("obsidian_db_path", path.trim()).apply(); syncToConfigTxt() }
 
     fun getLocalLlmConfig(): LocalLlmConfig = LocalLlmConfig(
         backend = runCatching { LocalBackendChoice.valueOf(prefs.getString("llm_backend", LocalBackendChoice.GPU.name)!!) }.getOrDefault(LocalBackendChoice.GPU),
@@ -129,7 +127,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
                 "GITHUB_PAT=${getGithubPat()}",
                 "GEMMA_MODEL_PATH=${getLocalModelPath()}",
                 "MEDICAL_DB_PATH=${getMedicalDbPath()}",
-                "OBSIDIAN_DB_PATH=${getObsidianDbPath()}",
                 "LLM_BACKEND=${c.backend.name}",
                 "LLM_MAX_TOKENS=${c.maxNumTokens}",
                 "LLM_MAX_PROMPT=${c.maxPromptChars}",
@@ -162,7 +159,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
             map["THEME_MODE"]?.let { ed.putString("theme_mode", it) }
             map["GEMMA_MODEL_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("gemma_model_path", it) }
             map["MEDICAL_DB_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("medical_db_path", it) }
-            map["OBSIDIAN_DB_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("obsidian_db_path", it) }
             map["LLM_BACKEND"]?.let { ed.putString("llm_backend", it) }
             map["LLM_MAX_TOKENS"]?.toIntOrNull()?.let { ed.putInt("llm_max_tokens", it) }
             map["LLM_MAX_PROMPT"]?.toIntOrNull()?.let { ed.putInt("llm_max_prompt", it) }
@@ -177,6 +173,5 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     companion object {
         const val DEFAULT_GEMMA_PATH = "/storage/emulated/0/Download/IA_Pirate/models/Google/Gemma-4/litertlm/gemma-4-E4B-it-gpu.litertlm"
         const val DEFAULT_MEDICAL_DB = "/storage/emulated/0/Download/BDDs/medical_fts.db"
-        const val DEFAULT_OBSIDIAN_DB = "/storage/emulated/0/Download/ObsidianVault/MonObsidian/.brain_memory.db"
     }
 }

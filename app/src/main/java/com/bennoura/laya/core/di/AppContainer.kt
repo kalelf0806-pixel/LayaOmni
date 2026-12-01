@@ -53,7 +53,7 @@ class AppContainer(context: Context) {
 
     private val nativeSkills = listOf(
         JobRadarNativeSkill(), ImapSyncNativeSkill(outlookImap), VoiceBriefingNativeSkill(db.jobDao(), db.mailEventDao(), voiceEngine),
-        ScienceResearchNativeSkill(scienceEngine), MedicalFtsNativeSkill(vault, offlineReader), ObsidianVaultNativeSkill(vault, offlineReader),
+        ScienceResearchNativeSkill(scienceEngine), MedicalFtsNativeSkill(vault, offlineReader),
         WebScrapeNativeSkill(), PingDiagNativeSkill(), WeatherNativeSkill(),
         StorageCleanerNativeSkill(localGemma, voiceEngine), DeviceHealthNativeSkill(appContext), GeminiQuotaDiagNativeSkill(vault, discovery)
     )

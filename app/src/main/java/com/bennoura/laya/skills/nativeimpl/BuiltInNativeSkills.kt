@@ -77,15 +77,6 @@ class MedicalFtsNativeSkill(private val vault: SecretVault, private val reader: 
     }
 }
 
-class ObsidianVaultNativeSkill(private val vault: SecretVault, private val reader: OfflineVaultReader) : NativeSkill {
-    override val id = "obsidian_vault_search"
-    override suspend fun execute(input: String, ctx: SkillContext): SkillResult {
-        if (input.isBlank()) return SkillResult.Error("Précise des mots-clés pour chercher dans Obsidian.")
-        val raw = reader.searchDatabase(vault.getObsidianDbPath(), input, 4).getOrElse { return SkillResult.Error(it.message ?: "Erreur Obsidian DB") }
-        return SkillResult.Markdown("Résultats Obsidian (.brain_memory.db)", raw)
-    }
-}
-
 class WebScrapeNativeSkill : NativeSkill {
     override val id = "web_scrape"
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult = withContext(Dispatchers.IO) {

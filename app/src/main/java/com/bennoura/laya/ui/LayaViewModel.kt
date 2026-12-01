@@ -341,16 +341,18 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun saveEntryAsFile(entry: ChatEntry) {
         viewModelScope.launch(Dispatchers.IO) {
-            val codeMatch = Regex("```([a-zA-Z0-9_-]*)\s*\n([\s\S]*?)\n```").find(entry.body)
-            val (ext, content) = if (codeMatch != null) {
-                val lang = codeMatch.groupValues[1].lowercase()
+            val fence = "```"
+            val sIdx = entry.body.indexOf(fence)
+            val eIdx = if (sIdx >= 0) entry.body.indexOf(fence, sIdx + 3) else -1
+            val (ext, content) = if (sIdx >= 0 && eIdx > sIdx) {
+                val inner = entry.body.substring(sIdx + 3, eIdx)
+                val nl = inner.indexOf('\n')
+                val lang = if (nl > 0) inner.substring(0, nl).trim().lowercase() else ""
+                val code = if (nl >= 0) inner.substring(nl + 1) else inner
                 val e = when (lang) { "python", "py" -> "py"; "sh", "bash" -> "sh"; "kotlin", "kt" -> "kt"; "json" -> "json"; else -> "txt" }
-                e to codeMatch.groupValues[2]
+                e to code
             } else {
-                "md" to "# ${entry.title}
-
-${entry.body}
-"
+                "md" to "# ${entry.title}\n\n${entry.body}\n"
             }
             val file = File(c.storageGuard.chatDir, "laya_${System.currentTimeMillis() / 1000}.$ext")
             file.writeText(content, Charsets.UTF_8)
@@ -471,12 +473,11 @@ ${entry.body}
         }
     }
 
-    fun saveConfig(geminiKeysRaw: String, ftId: String, ftSec: String, outlookEmail: String, gemmaPath: String, medDb: String, obsDb: String) {
+    fun saveConfig(geminiKeysRaw: String, ftId: String, ftSec: String, outlookEmail: String, gemmaPath: String, medDb: String) {
         c.vault.setGeminiKeysRaw(geminiKeysRaw); c.vault.setFtClientId(ftId); c.vault.setFtClientSecret(ftSec)
         if (outlookEmail.isNotBlank()) c.vault.setOutlookEmail(outlookEmail)
         if (gemmaPath.isNotBlank()) c.vault.setLocalModelPath(gemmaPath)
         if (medDb.isNotBlank()) c.vault.setMedicalDbPath(medDb)
-        if (obsDb.isNotBlank()) c.vault.setObsidianDbPath(obsDb)
         c.vault.syncToConfigTxt()
         _statusMessage.value = "Tout sauvegardé dans ${c.storageGuard.configTxtFile.absolutePath}"
     }
