@@ -51,7 +51,12 @@ class SkillRegistry(private val skillDao: SkillDao, private val aiRouter: Unifie
 
     suspend fun routeAndExecute(query: String, ctx: SkillContext): SkillResult {
         val tokens = query.lowercase().replace(Regex("[^a-z0-9à-ÿ]+"), " ").trim().split(Regex("\\s+")).filter { it.length >= 3 }.take(6)
-        val candidates = if (tokens.isNotEmpty()) runCatching { skillDao.searchFts(tokens.joinToString(" OR ") { "$it*" }, 15) }.getOrDefault(emptyList()) else emptyList()
+        val candidates = if (tokens.isNotEmpty()) {
+            skillDao.getAllSnapshot().map { sk ->
+                val hay = "${sk.id} ${sk.name} ${sk.domain} ${sk.description} ${sk.keywords}".lowercase()
+                sk to tokens.count { it in hay }
+            }.filter { it.second > 0 }.sortedByDescending { it.second }.take(15).map { it.first }
+        } else emptyList()
         if (candidates.isNotEmpty()) {
             val listTxt = candidates.joinToString("\n") { "- ${it.id} | ${it.name} | ${it.description}" }
             val routed = aiRouter.generate("Choisis si l'un de ces outils correspond exactement, sinon NONE.\n$listTxt\nDemande: \"$query\"\nJSON strict: {\"tool_id\":\"id_ou_NONE\",\"arg\":\"...\"}", mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0).getOrNull()

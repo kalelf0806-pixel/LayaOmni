@@ -110,8 +110,8 @@ interface SkillDao {
     @Query("SELECT * FROM skills ORDER BY isNative DESC, isDynamic DESC, usageCount DESC, domain ASC, name ASC")
     fun observeAllSkills(): Flow<List<SkillEntity>>
 
-    @Query("SELECT s.* FROM skills s JOIN skills_fts fts ON s.rowid = fts.rowid WHERE skills_fts MATCH :ftsQuery ORDER BY s.isNative DESC, s.usageCount DESC LIMIT :limit")
-    suspend fun searchFts(ftsQuery: String, limit: Int = 20): List<SkillEntity>
+    @Query("SELECT * FROM skills ORDER BY isNative DESC, usageCount DESC")
+    suspend fun getAllSnapshot(): List<SkillEntity>
 
     @Query("SELECT * FROM skills WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): SkillEntity?

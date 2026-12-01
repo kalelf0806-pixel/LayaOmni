@@ -17,7 +17,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
         AiModelStateEntity::class,
         SkillEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class LayaDatabase : RoomDatabase() {
