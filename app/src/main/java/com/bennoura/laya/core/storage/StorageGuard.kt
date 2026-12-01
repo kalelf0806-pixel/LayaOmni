@@ -45,6 +45,8 @@ class StorageGuard(context: Context) {
 
     fun deleteApplicationArtifacts(uid: String) {
         File(candidaturesDir, uid).deleteRecursively()
+        val shortId = uid.take(6)
+        candidaturesDir.listFiles()?.filter { it.name.endsWith("_$shortId") }?.forEach { it.deleteRecursively() }
         File(appContext.filesDir, "applications/$uid").deleteRecursively()
     }
 

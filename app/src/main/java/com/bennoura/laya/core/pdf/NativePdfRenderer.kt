@@ -20,7 +20,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 
 sealed interface PdfBlock {
-    data class Header(val leftTitle: String, val leftSub: String, val rightBadge: String, val rightSub: String) : PdfBlock
+    data class Header(val leftTitle: String, val leftHeadline: String, val leftSub: String, val rightBadge: String, val rightSub: String) : PdfBlock
     data class Section(val title: String) : PdfBlock
     data class HighlightBox(val text: String) : PdfBlock
     data class Paragraph(val text: String, val boldPrefix: String = "") : PdfBlock
@@ -43,14 +43,13 @@ class NativePdfRenderer(context: Context) {
         val doc = PdfDocument()
         var pageNum = 1
         var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
-        var y = 34f
+        var y = 32f
 
         fun nextPageIfNeeded(neededH: Float) {
             if (y + neededH > pageH - 34f) {
-                doc.finishPage(page)
-                pageNum++
+                doc.finishPage(page); pageNum++
                 page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
-                y = 34f
+                y = 32f
             }
         }
 
@@ -61,22 +60,27 @@ class NativePdfRenderer(context: Context) {
             for (blk in blocks) {
                 when (blk) {
                     is PdfBlock.Header -> {
-                        val titleP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = navy; textSize = 18f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+                        val titleP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = navy; textSize = 18.5f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+                        val headP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = dark; textSize = 11.5f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
                         val subP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = slate; textSize = 8.8f }
                         val badgeP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = navy; textSize = 8.8f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
 
-                        val leftW = (contentW * 0.64f).toInt()
+                        val leftW = (contentW * 0.66f).toInt()
                         val rightW = contentW - leftW - 8
                         val lTitle = staticLayout(blk.leftTitle, titleP, leftW)
+                        val lHead = if (blk.leftHeadline.isNotBlank()) staticLayout(blk.leftHeadline, headP, leftW) else null
                         val lSub = staticLayout(blk.leftSub, subP, leftW)
                         val rBadge = staticLayout(blk.rightBadge, badgeP, rightW, Layout.Alignment.ALIGN_OPPOSITE)
                         val rSub = staticLayout(blk.rightSub, subP, rightW, Layout.Alignment.ALIGN_OPPOSITE)
 
-                        val blockH = maxOf(lTitle.height + lSub.height + 4f, rBadge.height + rSub.height + 4f)
+                        val leftH = lTitle.height + (lHead?.let { it.height + 3f } ?: 0f) + lSub.height + 4f
+                        val blockH = maxOf(leftH, rBadge.height + rSub.height + 4f)
                         nextPageIfNeeded(blockH + 10f)
 
-                        drawLayout(page.canvas, lTitle, marginX, y)
-                        drawLayout(page.canvas, lSub, marginX, y + lTitle.height + 2f)
+                        var curY = y
+                        drawLayout(page.canvas, lTitle, marginX, curY); curY += lTitle.height + 2f
+                        lHead?.let { drawLayout(page.canvas, it, marginX, curY); curY += it.height + 3f }
+                        drawLayout(page.canvas, lSub, marginX, curY)
                         drawLayout(page.canvas, rBadge, marginX + leftW + 8f, y)
                         drawLayout(page.canvas, rSub, marginX + leftW + 8f, y + rBadge.height + 2f)
                         y += blockH + 6f
@@ -84,22 +88,18 @@ class NativePdfRenderer(context: Context) {
                         y += 8f
                     }
                     is PdfBlock.Section -> {
-                        val secP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = navy; textSize = 9.8f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+                        val secP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.02f; color = navy; textSize = 9.8f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
                         val l = staticLayout(blk.title, secP, contentW)
                         nextPageIfNeeded(l.height + 14f)
-                        y += 5f
-                        drawLayout(page.canvas, l, marginX, y)
-                        y += l.height + 2f
-                        page.canvas.drawLine(marginX, y, pageW - marginX, y, linePaint)
-                        y += 5f
+                        y += 5f; drawLayout(page.canvas, l, marginX, y); y += l.height + 2f
+                        page.canvas.drawLine(marginX, y, pageW - marginX, y, linePaint); y += 5f
                     }
                     is PdfBlock.HighlightBox -> {
-                        val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = navy; textSize = 10f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+                        val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = navy; textSize = 10.2f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
                         val l = staticLayout(blk.text, p, contentW - 14)
                         nextPageIfNeeded(l.height + 14f)
                         page.canvas.drawRect(marginX, y, pageW - marginX, y + l.height + 10f, boxPaint)
-                        drawLayout(page.canvas, l, marginX + 7f, y + 5f)
-                        y += l.height + 16f
+                        drawLayout(page.canvas, l, marginX + 7f, y + 5f); y += l.height + 16f
                     }
                     is PdfBlock.ExpHeader -> {
                         val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = dark; textSize = 9.3f }
@@ -114,23 +114,19 @@ class NativePdfRenderer(context: Context) {
                         val h = maxOf(lLeft.height, lRight.height)
                         nextPageIfNeeded(h + 8f)
                         drawLayout(page.canvas, lLeft, marginX, y)
-                        drawLayout(page.canvas, lRight, marginX + contentW * 0.73f, y)
-                        y += h + 3f
+                        drawLayout(page.canvas, lRight, marginX + contentW * 0.73f, y); y += h + 3f
                     }
                     is PdfBlock.Bullet -> {
                         val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = dark; textSize = 9.2f }
                         val span = SpannableStringBuilder("• ").apply {
                             if (blk.lead.isNotBlank()) {
-                                val start = length
-                                append("${blk.lead} : ")
+                                val start = length; append("${blk.lead} : ")
                                 setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             }
                             append(blk.detail)
                         }
                         val l = staticLayout(span, p, contentW - 10)
-                        nextPageIfNeeded(l.height + 3f)
-                        drawLayout(page.canvas, l, marginX + 6f, y)
-                        y += l.height + 2.5f
+                        nextPageIfNeeded(l.height + 3f); drawLayout(page.canvas, l, marginX + 6f, y); y += l.height + 2.5f
                     }
                     is PdfBlock.Paragraph -> {
                         val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = dark; textSize = 9.5f }
@@ -142,23 +138,19 @@ class NativePdfRenderer(context: Context) {
                             append(markdownBoldToSpan(blk.text))
                         }
                         val l = staticLayout(span, p, contentW)
-                        nextPageIfNeeded(l.height + 6f)
-                        drawLayout(page.canvas, l, marginX, y)
-                        y += l.height + 6f
+                        nextPageIfNeeded(l.height + 6f); drawLayout(page.canvas, l, marginX, y); y += l.height + 6f
                     }
                 }
             }
             doc.finishPage(page)
             FileOutputStream(outputFile).use { doc.writeTo(it) }
-        } finally {
-            doc.close()
-        }
+        } finally { doc.close() }
         outputFile
     }
 
     suspend fun renderMarkdownToPdf(title: String, markdown: String, outputFile: File): File {
         val blocks = mutableListOf<PdfBlock>(
-            PdfBlock.Header(title, "Document généré par LayaOmni", "EXPORT PDF", java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.FRENCH).format(java.util.Date()))
+            PdfBlock.Header(title, "", "Document généré par LayaOmni", "EXPORT PDF", java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.FRENCH).format(java.util.Date()))
         )
         for (raw in markdown.lines()) {
             val ln = raw.trim()
@@ -166,7 +158,7 @@ class NativePdfRenderer(context: Context) {
                 ln.isEmpty() -> continue
                 ln.startsWith("# ") -> blocks += PdfBlock.Section(ln.removePrefix("# ").trim())
                 ln.startsWith("## ") -> blocks += PdfBlock.Section(ln.removePrefix("## ").trim())
-                ln.startsWith("### ") -> blocks += PdfBlock.Paragraph(ln.removePrefix("### ").trim(), boldPrefix = "")
+                ln.startsWith("### ") -> blocks += PdfBlock.Paragraph(ln.removePrefix("### ").trim())
                 ln.startsWith("- ") || ln.startsWith("* ") -> blocks += PdfBlock.Bullet("", ln.drop(2).trim())
                 else -> blocks += PdfBlock.Paragraph(ln)
             }
@@ -175,17 +167,14 @@ class NativePdfRenderer(context: Context) {
     }
 
     suspend fun extractTextFromPdfStream(stream: InputStream): String = withContext(Dispatchers.IO) {
-        PDDocument.load(stream).use { doc -> PDFTextStripper().getText(doc) }
-            .replace(Regex("\n{3,}"), "\n\n").trim()
+        PDDocument.load(stream).use { doc -> PDFTextStripper().getText(doc) }.replace(Regex("\n{3,}"), "\n\n").trim()
     }
 
     private fun markdownBoldToSpan(s: String): CharSequence {
-        val sb = SpannableStringBuilder()
-        var idx = 0
+        val sb = SpannableStringBuilder(); var idx = 0
         for (m in Regex("""\*\*(.+?)\*\*""").findAll(s)) {
             sb.append(s.substring(idx, m.range.first))
-            val start = sb.length
-            sb.append(m.groupValues[1])
+            val start = sb.length; sb.append(m.groupValues[1])
             sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             idx = m.range.last + 1
         }
@@ -194,8 +183,7 @@ class NativePdfRenderer(context: Context) {
     }
 
     private fun staticLayout(text: CharSequence, paint: TextPaint, width: Int, align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL): StaticLayout =
-        StaticLayout.Builder.obtain(text, 0, text.length, paint, width.coerceAtLeast(40))
-            .setAlignment(align).setLineSpacing(1.5f, 1.12f).build()
+        StaticLayout.Builder.obtain(text, 0, text.length, paint, width.coerceAtLeast(40)).setAlignment(align).setLineSpacing(1.5f, 1.12f).build()
 
     private fun drawLayout(canvas: android.graphics.Canvas, layout: StaticLayout, x: Float, y: Float) {
         canvas.save(); canvas.translate(x, y); layout.draw(canvas); canvas.restore()

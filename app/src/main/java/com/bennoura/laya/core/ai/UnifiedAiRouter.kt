@@ -88,8 +88,7 @@ class UnifiedAiRouter(
                 val lastCall = hist.lastOrNull()
                 if (lastCall != null) {
                     val waitMs = (lastCall.ts + spec.minGapMs) - now
-                    if (waitMs > 3_000L) continue
-                    if (waitMs > 0L) delay(waitMs)
+                    if (waitMs > 0L) delay(waitMs.coerceAtMost(15_000L))
                 }
 
                 val payload = buildGeminiPayload(systemInstruction, history, prompt, media, temperature, spec.outputLimit, jsonOutput)

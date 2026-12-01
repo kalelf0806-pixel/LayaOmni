@@ -8,21 +8,56 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.ui.LayaViewModel
+
+private sealed interface MsgPart {
+    data class Plain(val text: String) : MsgPart
+    data class Code(val lang: String, val code: String) : MsgPart
+}
+
+private fun splitMessageParts(raw: String): List<MsgPart> {
+    val parts = mutableListOf<MsgPart>()
+    val fence = "```"
+    var idx = 0
+    while (idx < raw.length) {
+        val start = raw.indexOf(fence, idx)
+        if (start < 0) {
+            val rest = raw.substring(idx).trim()
+            if (rest.isNotEmpty()) parts += MsgPart.Plain(rest)
+            break
+        }
+        if (start > idx) {
+            val before = raw.substring(idx, start).trim()
+            if (before.isNotEmpty()) parts += MsgPart.Plain(before)
+        }
+        val end = raw.indexOf(fence, start + 3)
+        if (end < 0) {
+            val rest = raw.substring(start + 3).trim()
+            if (rest.isNotEmpty()) parts += MsgPart.Plain(rest)
+            break
+        }
+        val block = raw.substring(start + 3, end)
+        val nl = block.indexOf('\n')
+        val lang = if (nl >= 0) block.substring(0, nl).trim().ifBlank { "Code" } else "Code"
+        val code = if (nl >= 0) block.substring(nl + 1).trimEnd() else block
+        parts += MsgPart.Code(lang, code)
+        idx = end + 3
+    }
+    return parts
+}
 
 @Composable
 fun AssistantScreen(vm: LayaViewModel) {
@@ -53,6 +88,7 @@ fun AssistantScreen(vm: LayaViewModel) {
             item { AssistChip(onClick = { vm.newConversation() }, label = { Text("+ Nouvelle") }) }
             item { AssistChip(onClick = { vm.saveConversationToDb() }, label = { Text("Sauver BDD") }) }
             item { AssistChip(onClick = { showSaved = true }, label = { Text("Archives (${savedChats.size})") }) }
+            item { AssistChip(onClick = { vm.speakLastAnswer() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(16.dp)) }, label = { Text("Lire") }) }
             item {
                 FilterChip(
                     selected = recVoice,
@@ -74,21 +110,55 @@ fun AssistantScreen(vm: LayaViewModel) {
                     Column(Modifier.padding(10.dp)) {
                         Text(item.title, style = MaterialTheme.typography.labelLarge)
                         if (item.meta.isNotBlank()) Text("Moteur : ${item.meta}", style = MaterialTheme.typography.labelSmall)
-                        Spacer(Modifier.height(3.dp))
-                        Text(item.body, style = MaterialTheme.typography.bodyMedium)
-                        if (!item.isUser) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
-                                TextButton(onClick = { vm.copyText(ctx, "Réponse Laya", item.body) }) {
-                                    Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp)); Text("Copier")
+                        Spacer(Modifier.height(4.dp))
+
+                        val parts = remember(item.body) { splitMessageParts(item.body) }
+                        parts.forEach { part ->
+                            when (part) {
+                                is MsgPart.Plain -> {
+                                    // SelectionContainer active la selection et le copier-coller natif Android
+                                    SelectionContainer {
+                                        Text(part.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
+                                    }
                                 }
-                                TextButton(onClick = { vm.saveEntryAsFile(item) }) {
-                                    Icon(Icons.Default.Download, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp)); Text("Fichier")
-                                }
-                                TextButton(onClick = { vm.speakLastAnswer() }) {
-                                    Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp)); Text("Lire")
+                                is MsgPart.Code -> {
+                                    var collapsed by remember { mutableStateOf(false) }
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                    ) {
+                                        Column {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("<> ${part.lang}", style = MaterialTheme.typography.labelMedium)
+                                                Row {
+                                                    IconButton(onClick = { vm.saveCodeBlock(part.lang, part.code) }, modifier = Modifier.size(32.dp)) {
+                                                        Icon(Icons.Default.Download, "Télécharger", Modifier.size(18.dp))
+                                                    }
+                                                    IconButton(onClick = { vm.copyText(ctx, part.lang, part.code) }, modifier = Modifier.size(32.dp)) {
+                                                        Icon(Icons.Default.ContentCopy, "Copier", Modifier.size(18.dp))
+                                                    }
+                                                    IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(32.dp)) {
+                                                        Icon(if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, "Réduire", Modifier.size(18.dp))
+                                                    }
+                                                }
+                                            }
+                                            if (!collapsed) {
+                                                HorizontalDivider()
+                                                SelectionContainer {
+                                                    Text(
+                                                        part.code,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        modifier = Modifier.padding(8.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

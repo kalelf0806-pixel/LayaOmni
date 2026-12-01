@@ -45,46 +45,57 @@ class CareerApplicationGenerator(
 Expert recrutement technique, ATS (Workday/Greenhouse/Taleo) et rédaction executive.
 Détecte la langue de l'offre (FR ou EN) et rédige tout dans cette langue.
 RÈGLES ATS & VÉRACITÉ STRICTES :
-1. Appuie-toi UNIQUEMENT sur les faits, expériences, diplômes et outils du CORPUS CARRIÈRE. N'invente rien.
-2. "role" et "cv.headline" DOIVENT être EXACTEMENT le poste visé : "$targetRole" (ne mets JAMAIS plusieurs intitulés séparés par /).
-3. Pour passer #1 dans les filtres ATS : réutilise les mots-clés techniques/métiers exacts de l'OFFRE (qui sont vrais dans le CORPUS) dans "cv.summary", "cv.highlights", les "bullets" d'expérience et "cv.skills_groups".
-4. Dans la lettre : fournis exactement 4 objets dans "bullets" avec preuves chiffrées du corpus. Ne cite jamais un job board comme entreprise.
-5. Inclus 4 expériences pertinentes dans "cv.experiences" (3 réalisations concises chacune) pour tenir sur 1 page A4.
+1. Appuie-toi UNIQUEMENT sur le CORPUS CARRIÈRE. N'invente rien.
+2. "role" et "cv.headline" DOIVENT être EXACTEMENT "$targetRole".
+3. Réutilise les mots-clés exacts de l'OFFRE (présents dans le corpus) dans "cv.summary", "cv.highlights", "cv.skills_groups" et "cv.experiences".
+4. Dans la lettre : fournis exactement 4 objets dans "bullets". Ne cite jamais un job board comme entreprise.
+5. Inclus 4 expériences dans "cv.experiences" (3 réalisations chacune) pour tenir sur 1 page A4.
+6. Réponds STRICTEMENT en JSON valide (guillemets doubles partout, aucune virgule en trop).
 
-JSON STRICT :
-{"lang":"FR ou EN","company":"","role":"$targetRole","subject":"Candidature au poste de $targetRole","salutation":"","opening":"","tech_paragraph":"","leadership_paragraph":"","bullets":[{"lead":"","detail":""}],"closing":"","signoff":"","cv":{"headline":"$targetRole","summary":"","highlights":["","","",""],"experiences":[{"role":"","company":"","period":"","bullets":["","",""]}],"skills_groups":[{"category":"","items":""}],"education":[""],"languages":""}}
+Schéma JSON :
+{"lang":"FR","company":"","role":"$targetRole","subject":"Candidature au poste de $targetRole","salutation":"","opening":"","tech_paragraph":"","leadership_paragraph":"","bullets":[{"lead":"","detail":""}],"closing":"","signoff":"","cv":{"headline":"$targetRole","summary":"","highlights":["","","",""],"experiences":[{"role":"","company":"","period":"","bullets":["","",""]}],"skills_groups":[{"category":"","items":""}],"education":[""],"languages":""}}
 
 CORPUS CARRIÈRE :
 ${profile.corpusText}
 
-OFFRE VISÉE :
-Poste exact : $targetRole
-Entreprise : ${job.company} | Lieu : ${job.location}
-Mots-clés détectés : ${job.matchedKeywords}
-Description :
+OFFRE :
+Poste exact : $targetRole | Entreprise : ${job.company} | Lieu : ${job.location}
+Mots-clés : ${job.matchedKeywords}
 ${job.summary}
 """.trimIndent()
 
-        val aiRes = aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.2, allowLocalFallback = false)
-            .getOrElse { return Result.failure(it) }
+        var parsedRaw: GeneratedApplicationJson? = null
+        var lastErr: Throwable? = null
+        for (attempt in 1..2) {
+            val aiRes = aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.1, allowLocalFallback = false)
+            if (aiRes.isFailure) return Result.failure(aiRes.exceptionOrNull()!!)
+            val text = aiRes.getOrThrow().text
+            val rawJson = text.let { t -> val s = t.indexOf('{'); val e = t.lastIndexOf('}'); if (s >= 0 && e > s) t.substring(s, e + 1) else t }
+            val dec = runCatching { json.decodeFromString<GeneratedApplicationJson>(rawJson) }
+            if (dec.isSuccess) { parsedRaw = dec.getOrThrow(); break }
+            lastErr = dec.exceptionOrNull()
+        }
+        val base = parsedRaw ?: return Result.failure(IllegalStateException("JSON invalide : ${lastErr?.message}"))
 
-        val rawJson = aiRes.text.let { t -> val s = t.indexOf('{'); val e = t.lastIndexOf('}'); if (s >= 0 && e > s) t.substring(s, e + 1) else t }
-        val parsedRaw = runCatching { json.decodeFromString<GeneratedApplicationJson>(rawJson) }
-            .getOrElse { return Result.failure(IllegalStateException("JSON invalide : ${it.message}")) }
+        val cleanCompany = listOf(base.company, job.company).firstOrNull { c ->
+            c.isNotBlank() && !Regex("^(free[- ]?work|hello[- ]?work|arbeitnow|france\\s*travail|linkedin|super\\s*recruteur)$", RegexOption.IGNORE_CASE).matches(c.trim())
+        }.orEmpty().trim()
 
-        // Verrouillage Kotlin : garantit l'intitule exact du poste sur le CV et l'objet de la lettre
-        val forcedHeadline = if (parsedRaw.cv.headline.count { it == '/' } >= 2 || parsedRaw.cv.headline.isBlank()) targetRole else parsedRaw.cv.headline
-        val parsed = parsedRaw.copy(
+        val parsed = base.copy(
+            company = cleanCompany,
             role = targetRole,
-            subject = parsedRaw.subject.ifBlank { if (parsedRaw.lang.equals("EN", true)) "Application for $targetRole" else "Candidature au poste de $targetRole" },
-            cv = parsedRaw.cv.copy(headline = forcedHeadline)
+            subject = base.subject.ifBlank { if (base.lang.equals("EN", true)) "Application for $targetRole" else "Candidature au poste de $targetRole" },
+            cv = base.cv.copy(headline = targetRole)
         )
 
-        val slug = targetRole.replace(Regex("[^A-Za-zÀ-ÿ0-9]+"), "_").trim('_').take(48).ifBlank { job.uid }
-        val outDir = File(storageGuard.candidaturesDir, job.uid).apply { mkdirs() }
+        val slugRole = targetRole.replace(Regex("[^A-Za-zÀ-ÿ0-9]+"), "_").trim('_').take(36).ifBlank { "Poste" }
+        val slugComp = cleanCompany.replace(Regex("[^A-Za-zÀ-ÿ0-9]+"), "_").trim('_').take(20)
+        val folderName = listOf(slugRole, slugComp, job.uid.take(6)).filter { it.isNotBlank() }.joinToString("_")
+        val outDir = File(storageGuard.candidaturesDir, folderName).apply { mkdirs() }
+
         val isEn = parsed.lang.equals("EN", ignoreCase = true)
-        val cvFile = File(outDir, "Ali_Bennoura_${slug}_${if (isEn) "Resume" else "CV"}.pdf")
-        val clFile = File(outDir, "Ali_Bennoura_${slug}_${if (isEn) "CoverLetter" else "Lettre"}.pdf")
+        val cvFile = File(outDir, "Ali_Bennoura_${slugRole}_${if (isEn) "Resume" else "CV"}.pdf")
+        val clFile = File(outDir, "Ali_Bennoura_${slugRole}_${if (isEn) "CoverLetter" else "Lettre"}.pdf")
 
         pdfRenderer.renderBlocksToPdf(buildCvBlocks(profile, parsed, isEn), cvFile)
         pdfRenderer.renderBlocksToPdf(buildLetterBlocks(profile, parsed, isEn), clFile)
@@ -95,6 +106,8 @@ ${job.summary}
     private fun normalizeJobTitle(raw: String): String {
         var t = raw.replace(Regex("^\\[[A-Z0-9_-]+\\]\\s*"), "")
         t = t.replace(Regex("\\s*[\\(\\[\\-]?\\b(H\\s*/\\s*F(?:\\s*/\\s*X)?|F\\s*/\\s*H(?:\\s*/\\s*X)?|M\\s*/\\s*F|M\\s*/\\s*W|F\\s*/\\s*M)\\b[\\)\\]]?\\s*", RegexOption.IGNORE_CASE), " ")
+        t = t.replace(Regex("\\(\\s*e\\s*\\)", RegexOption.IGNORE_CASE), "")
+        t = t.replace(Regex("Super recruteur", RegexOption.IGNORE_CASE), "")
         t = t.replace(Regex("\\s+[-–—/]\\s*$"), "").replace(Regex("\\s+"), " ").trim()
         return t.take(65).ifBlank { "Chef de Projet IA Senior" }
     }
@@ -113,15 +126,13 @@ ${job.summary}
 
     private fun buildCvBlocks(profile: CareerProfileEntity, d: GeneratedApplicationJson, isEn: Boolean): List<PdfBlock> = buildList {
         val dateStr = SimpleDateFormat(if (isEn) "MMMM dd, yyyy" else "dd/MM/yyyy", if (isEn) Locale.ENGLISH else Locale.FRENCH).format(Date())
-        add(PdfBlock.Header(profile.fullName, "${d.cv.headline}\n${profile.address}\n${profile.contactLine}", profile.availabilityBadge, "Paris, $dateStr"))
+        add(PdfBlock.Header(profile.fullName, d.cv.headline, "${profile.address}\n${profile.contactLine}", profile.availabilityBadge, "Paris, $dateStr"))
         add(PdfBlock.Section(if (isEn) "EXECUTIVE SUMMARY" else "PROFIL"))
         add(PdfBlock.Paragraph(d.cv.summary))
         val hl = d.cv.highlights.take(5).filter { it.isNotBlank() }.joinToString("  |  ")
         if (hl.isNotBlank()) add(PdfBlock.Paragraph(hl, boldPrefix = if (isEn) "Key ATS Expertise : " else "Expertises clés : "))
-
         add(PdfBlock.Section(if (isEn) "CORE SKILLS & TECHNOLOGIES" else "COMPÉTENCES CLÉS & ENVIRONNEMENT"))
         d.cv.skills_groups.take(6).filter { it.category.isNotBlank() && it.items.isNotBlank() }.forEach { add(PdfBlock.Bullet(it.category, it.items)) }
-
         add(PdfBlock.Section(if (isEn) "EXPERIENCE" else "EXPÉRIENCES PROFESSIONNELLES"))
         for (e in d.cv.experiences.take(5)) {
             add(PdfBlock.ExpHeader(e.role, e.company, e.period))
@@ -134,8 +145,7 @@ ${job.summary}
 
     private fun buildLetterBlocks(profile: CareerProfileEntity, d: GeneratedApplicationJson, isEn: Boolean): List<PdfBlock> = buildList {
         val dateStr = SimpleDateFormat(if (isEn) "MMMM dd, yyyy" else "dd/MM/yyyy", if (isEn) Locale.ENGLISH else Locale.FRENCH).format(Date())
-        val cleanComp = if (Regex("^(free[- ]?work|hello[- ]?work|arbeitnow|france\\s*travail|linkedin)$", RegexOption.IGNORE_CASE).matches(d.company.trim())) "" else d.company.trim()
-        add(PdfBlock.Header(profile.fullName, "${profile.address}\n${profile.contactLine}", profile.availabilityBadge, "Paris, $dateStr${if (cleanComp.isNotBlank()) "\n$cleanComp" else ""}"))
+        add(PdfBlock.Header(profile.fullName, "", "${profile.address}\n${profile.contactLine}", profile.availabilityBadge, "Paris, $dateStr${if (d.company.isNotBlank()) "\n${d.company}" else ""}"))
         if (d.subject.isNotBlank()) add(PdfBlock.HighlightBox(d.subject))
         if (d.salutation.isNotBlank()) add(PdfBlock.Paragraph(d.salutation))
         if (d.opening.isNotBlank()) add(PdfBlock.Paragraph(d.opening))

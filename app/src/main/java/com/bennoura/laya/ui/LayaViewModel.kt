@@ -339,6 +339,16 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         }
     }
 
+    fun saveCodeBlock(lang: String, code: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ext = when (lang.lowercase()) { "python", "py" -> "py"; "sh", "bash" -> "sh"; "kotlin", "kt" -> "kt"; "json" -> "json"; "sql" -> "sql"; else -> "txt" }
+            val file = File(c.storageGuard.chatDir, "script_${System.currentTimeMillis() / 1000}.$ext")
+            file.writeText(code, Charsets.UTF_8)
+            _folderStats.value = c.storageGuard.inspectSubfolders()
+            _statusMessage.value = "Téléchargé : Download/LayaOmni/Chat/${file.name}"
+        }
+    }
+
     fun saveEntryAsFile(entry: ChatEntry) {
         viewModelScope.launch(Dispatchers.IO) {
             val fence = "```"
