@@ -295,6 +295,76 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun deleteDynamicSkill(id: String) { viewModelScope.launch { c.db.skillDao().deleteDynamicSkill(id) } }
 
+    fun scanJobsAndAutoPdf(extraQuery: String = "", autoPdf: Boolean = true) {
+        if (_busy.value) return
+        activeTaskJob = viewModelScope.launch {
+            _busy.value = true
+            _progressText.value = "Radar multi-sources en cours..."
+            val found = runCatching { c.jobRadarEngine.scanAndStore(extraQuery) }
+                .onFailure { c.logger.error("JobRadar", "Échec scan", it); _statusMessage.value = "Erreur Radar : ${it.message}" }
+                .getOrDefault(0)
+            if (autoPdf) {
+                val pending = c.db.jobDao().getAllJobsSnapshot().filter { it.status == JobStatus.NEW }.sortedByDescending { it.score }
+                var ok = 0
+                for ((idx, j) in pending.withIndex()) {
+                    if (!isActive) break
+                    _progressText.value = "Génération PDF ${idx + 1}/${pending.size} : ${j.title.take(35)}..."
+                    c.appGenerator.generateForJob(j.uid).onSuccess { ok++ }.onFailure { c.logger.error("BatchPDF", j.title, it) }
+                }
+                _folderStats.value = c.storageGuard.inspectSubfolders()
+                _statusMessage.value = "Radar : $found nouvelle(s) | $ok/${pending.size} dossier(s) PDF prêts."
+            } else {
+                _statusMessage.value = "Radar terminé : $found nouvelle(s) offre(s)."
+            }
+            _progressText.value = null
+            _busy.value = false
+        }
+    }
+
+    fun generateAllPendingPdfs() {
+        if (_busy.value) return
+        activeTaskJob = viewModelScope.launch {
+            _busy.value = true
+            val pending = c.db.jobDao().getAllJobsSnapshot().filter { it.status == JobStatus.NEW }.sortedByDescending { it.score }
+            var ok = 0
+            for ((idx, j) in pending.withIndex()) {
+                if (!isActive) break
+                _progressText.value = "Génération PDF ${idx + 1}/${pending.size} : ${j.title.take(35)}..."
+                c.appGenerator.generateForJob(j.uid).onSuccess { ok++ }.onFailure { c.logger.error("BatchPDF", j.title, it) }
+            }
+            _progressText.value = null
+            _folderStats.value = c.storageGuard.inspectSubfolders()
+            _statusMessage.value = "$ok/${pending.size} dossier(s) CV+LM PDF générés !"
+            _busy.value = false
+        }
+    }
+
+    fun saveEntryAsFile(entry: ChatEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val codeMatch = Regex("```([a-zA-Z0-9_-]*)\s*\n([\s\S]*?)\n```").find(entry.body)
+            val (ext, content) = if (codeMatch != null) {
+                val lang = codeMatch.groupValues[1].lowercase()
+                val e = when (lang) { "python", "py" -> "py"; "sh", "bash" -> "sh"; "kotlin", "kt" -> "kt"; "json" -> "json"; else -> "txt" }
+                e to codeMatch.groupValues[2]
+            } else {
+                "md" to "# ${entry.title}
+
+${entry.body}
+"
+            }
+            val file = File(c.storageGuard.chatDir, "laya_${System.currentTimeMillis() / 1000}.$ext")
+            file.writeText(content, Charsets.UTF_8)
+            _folderStats.value = c.storageGuard.inspectSubfolders()
+            _statusMessage.value = "Enregistré : Download/LayaOmni/Chat/${file.name}"
+        }
+    }
+
+    suspend fun searchMedicalRaw(query: String): String {
+        val medPath = listOf(c.vault.getMedicalDbPath(), "/storage/emulated/0/Download/BDDs/medical_fts.db", "/storage/emulated/0/Download/medical_fts.db")
+            .firstOrNull { File(it).exists() } ?: c.vault.getMedicalDbPath()
+        return c.offlineReader.searchDatabase(medPath, query, limit = 5).getOrElse { "Erreur : ${it.localizedMessage}" }
+    }
+
     fun scanJobs(extraQuery: String = "") {
         if (_busy.value) return
         activeTaskJob = viewModelScope.launch {

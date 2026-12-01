@@ -3,8 +3,6 @@ package com.bennoura.laya.core.db
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
-import androidx.room.Fts5
-import androidx.room.ColumnInfo
 
 enum class JobStatus { NEW, PDF_READY, APPLIED, ACK_RECEIVED, INTERVIEW, REJECTED, IGNORED }
 
@@ -100,13 +98,4 @@ data class SkillEntity(
     val workflowJson: String? = null,
     val offlineCapable: Boolean = false,
     val usageCount: Int = 0
-)
-
-@Fts5(contentEntity = SkillEntity::class)
-@Entity(tableName = "skills_fts")
-data class SkillFtsEntity(
-    val name: String,
-    val domain: String,
-    val description: String,
-    val keywords: String
 )

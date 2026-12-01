@@ -18,10 +18,12 @@ fun CareerScreen(vm: LayaViewModel) {
     val drafts by vm.mailDrafts.collectAsState()
     val challenge by vm.deviceChallenge.collectAsState()
     val outlookOk by vm.outlookConnected.collectAsState()
+    val prog by vm.progressText.collectAsState()
     val busy by vm.busy.collectAsState()
     val ctx = LocalContext.current
     var subTab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
+    var autoBatchPdf by remember { mutableStateOf(true) }
 
     Column(Modifier.fillMaxSize().padding(10.dp)) {
         TabRow(selectedTabIndex = subTab) {
@@ -29,6 +31,7 @@ fun CareerScreen(vm: LayaViewModel) {
             Tab(subTab == 1, { subTab = 1 }, text = { Text("Suivi (${history.size})") })
             Tab(subTab == 2, { subTab = 2 }, text = { Text("Outlook (${drafts.size})") })
         }
+        prog?.let { Text(it, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp)) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
         Spacer(Modifier.height(6.dp))
 
@@ -36,10 +39,16 @@ fun CareerScreen(vm: LayaViewModel) {
             0 -> {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(query, { query = it }, Modifier.weight(1f), label = { Text("Mot-clé radar") }, singleLine = true)
-                    Button(onClick = { vm.scanJobs(query) }, enabled = !busy) { Text("Radar") }
+                    Button(onClick = { vm.scanJobsAndAutoPdf(query, autoBatchPdf) }, enabled = !busy) { Text("Radar") }
                     OutlinedButton(onClick = { vm.speakBriefing() }) { Text("Voix") }
                 }
-                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    FilterChip(autoBatchPdf, { autoBatchPdf = !autoBatchPdf }, label = { Text("Auto CV+LM") })
+                    val newCount = jobs.count { it.status == JobStatus.NEW }
+                    if (newCount > 0) {
+                        TextButton(onClick = { vm.generateAllPendingPdfs() }, enabled = !busy) { Text("Tout générer ($newCount)") }
+                    }
+                }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(jobs, key = { it.uid }) { job ->
                         Card(Modifier.fillMaxWidth()) {

@@ -1,7 +1,6 @@
 package com.bennoura.laya.ui.screens
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -22,15 +21,14 @@ fun ScienceScreen(vm: LayaViewModel) {
     val busy by vm.busy.collectAsState()
     val prog by vm.progressText.collectAsState()
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     var query by remember { mutableStateOf("") }
     var docType by remember { mutableStateOf("Synthese_Scientifique") }
     val types = listOf("Synthese_Scientifique", "Brevet_PCT", "Norme_ISO", "ASD_STE100")
 
-    // États pour le coffre-fort médical FTS
     var medicalQuery by remember { mutableStateOf("") }
     var medicalResults by remember { mutableStateOf("Aucune recherche médicale effectuée.") }
-    val scope = rememberCoroutineScope()
 
     Column(Modifier.fillMaxSize().padding(10.dp).verticalScroll(rememberScrollState())) {
         Text("Labo Science (5 bases sans OpenAlex • Isolé du CV)", style = MaterialTheme.typography.titleMedium)
@@ -46,49 +44,26 @@ fun ScienceScreen(vm: LayaViewModel) {
         prog?.let { Text(it, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp)) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
 
-        Spacer(Modifier.height(8.dp))
-        
-        // --- SECTION : Consultation Base Médicale FTS ---
-        Divider()
-        Spacer(Modifier.height(8.dp))
-        Text("Coffre-fort Médical (medical_fts.db)", style = MaterialTheme.typography.titleMedium)
+        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+        Text("Coffre-fort Médical Hors-Ligne (medical_fts.db)", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(4.dp))
-        OutlinedTextField(
-            value = medicalQuery,
-            onValueChange = { medicalQuery = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Rechercher dans la base médicale (ex: diabete)") },
-            singleLine = true
-        )
-        Spacer(Modifier.height(4.dp))
-        Button(
-            onClick = {
-                scope.launch {
-                    val reader = com.bennoura.laya.core.db.OfflineVaultReader()
-                    val dbPath = "/storage/emulated/0/Download/BDDs/medical_fts.db"
-                    val result = reader.searchDatabase(dbPath, medicalQuery, limit = 5)
-                    medicalResults = result.getOrElse { "Erreur : ${it.localizedMessage}" }
-                }
-            },
-            enabled = medicalQuery.isNotBlank(),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Interroger la base médicale")
+        OutlinedTextField(medicalQuery, { medicalQuery = it }, Modifier.fillMaxWidth(), label = { Text("Pathologie ou symptômes (ex: diabete)") }, singleLine = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+            Button(onClick = { scope.launch { medicalResults = vm.searchMedicalRaw(medicalQuery) } }, enabled = medicalQuery.isNotBlank()) {
+                Text("Fiches Brutes")
+            }
+            OutlinedButton(onClick = { vm.runToolInDirectory("medical_fts_lookup", medicalQuery) }, enabled = !busy && medicalQuery.isNotBlank()) {
+                Text("Synthèse Gemma")
+            }
         }
-        Spacer(Modifier.height(4.dp))
-        Card(Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 250.dp)) {
+        Card(Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 240.dp)) {
             Box(Modifier.padding(8.dp).verticalScroll(rememberScrollState())) {
                 Text(medicalResults, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Divider()
-        Spacer(Modifier.height(8.dp))
 
-        // Rapports scientifiques existants
-        Text("Rapports enregistrés", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(4.dp))
-        
+        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+        Text("Rapports enregistrés (${reports.size})", style = MaterialTheme.typography.titleMedium)
         reports.forEach { rep ->
             Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Column(Modifier.padding(10.dp)) {

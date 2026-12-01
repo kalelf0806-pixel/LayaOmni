@@ -11,6 +11,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -51,7 +53,6 @@ fun AssistantScreen(vm: LayaViewModel) {
             item { AssistChip(onClick = { vm.newConversation() }, label = { Text("+ Nouvelle") }) }
             item { AssistChip(onClick = { vm.saveConversationToDb() }, label = { Text("Sauver BDD") }) }
             item { AssistChip(onClick = { showSaved = true }, label = { Text("Archives (${savedChats.size})") }) }
-            item { AssistChip(onClick = { vm.speakLastAnswer() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(16.dp)) }, label = { Text("Lire") }) }
             item {
                 FilterChip(
                     selected = recVoice,
@@ -75,6 +76,22 @@ fun AssistantScreen(vm: LayaViewModel) {
                         if (item.meta.isNotBlank()) Text("Moteur : ${item.meta}", style = MaterialTheme.typography.labelSmall)
                         Spacer(Modifier.height(3.dp))
                         Text(item.body, style = MaterialTheme.typography.bodyMedium)
+                        if (!item.isUser) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                TextButton(onClick = { vm.copyText(ctx, "Réponse Laya", item.body) }) {
+                                    Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp)); Text("Copier")
+                                }
+                                TextButton(onClick = { vm.saveEntryAsFile(item) }) {
+                                    Icon(Icons.Default.Download, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp)); Text("Fichier")
+                                }
+                                TextButton(onClick = { vm.speakLastAnswer() }) {
+                                    Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp)); Text("Lire")
+                                }
+                            }
+                        }
                     }
                 }
             }
