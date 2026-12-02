@@ -221,6 +221,12 @@ fun AssistantScreen(vm: LayaViewModel) {
                                         ) { Text("Ouvrir image") }
                                     }
                                 }
+                                item.audioPath?.let { audPath ->
+                                    OutlinedButton(
+                                        onClick = { vm.openFile(ctx, audPath, "audio/*") },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                    ) { Text("🔊 Ouvrir Audio (.wav)") }
+                                }
                                 val parts = remember(item.body) { splitMessageParts(item.body) }
                                 parts.forEach { part ->
                                     when (part) {

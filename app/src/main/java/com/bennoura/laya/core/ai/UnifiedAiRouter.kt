@@ -34,7 +34,7 @@ data class ChatMessageTurn(val role: String, val text: String)
 data class MultimodalMedia(val file: File, val mimeType: String)
 
 @Serializable data class QuotaCallEntry(val ts: Long, val tokens: Int)
-data class RouterResponse(val text: String, val modelUsed: String, val generatedImagePath: String? = null)
+data class RouterResponse(val text: String, val modelUsed: String, val generatedImagePath: String? = null, val generatedAudioPath: String? = null)
 
 class UnifiedAiRouter(
     private val http: OkHttpClient,
@@ -89,11 +89,16 @@ class UnifiedAiRouter(
         val ptDay = pacificDay()
         quotaDao.purgeStaleDays(ptDay)
 
-        // 1. Detection dynamique d'intention (Image Gen vs Texte Simple vs Complexe)
+        // 1. Detection dynamique d'intention (Image Gen / TTS Audio vs Texte)
         val wantImageGen = !jsonOutput && media.isEmpty() && isImageGenerationIntent(prompt)
         if (wantImageGen) {
             val imgRes = generateImageViaCloud(apiKeys, ptDay, prompt, onProgress)
             if (imgRes != null) return@withContext imgRes
+        }
+        val wantTtsAudio = !jsonOutput && media.isEmpty() && isTtsAudioIntent(prompt)
+        if (wantTtsAudio) {
+            val ttsRes = generateAudioViaCloud(apiKeys, ptDay, prompt, onProgress)
+            if (ttsRes != null) return@withContext ttsRes
         }
 
         // 2. Enrichissement Web 100% gratuit (DuckDuckGo Lite + Google News RSS) si 🌐 Web actif
@@ -245,9 +250,87 @@ class UnifiedAiRouter(
     }
 
     private fun isImageGenerationIntent(prompt: String): Boolean {
-        val low = prompt.lowercase()
-        val triggers = listOf("génère une image", "genere une image", "crée une image", "cree une image", "dessine", "generate an image", "draw ", "illustration de ", "logo pour ")
-        return triggers.any { it in low }
+        val rx = Regex(
+            """\b(g[eé]n[eè]re|cr[eé]e|dessine|fais|produis|illustre|generate|draw|create)\b.{0,35}\b(image|photo|illustration|dessin|logo|tableau|portrait|affiche|picture|visuel)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        return rx.containsMatchIn(prompt) || prompt.trim().lowercase().startsWith("dessine ")
+    }
+
+    private fun isTtsAudioIntent(prompt: String): Boolean {
+        val rx = Regex(
+            """\b(g[eé]n[eè]re|cr[eé]e|fais|produis)\b.{0,30}\b(audio|voix|vocal|wav|tts|podcast)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        return rx.containsMatchIn(prompt)
+    }
+
+    private suspend fun generateAudioViaCloud(
+        apiKeys: List<String>,
+        ptDay: String,
+        prompt: String,
+        onProgress: ((String) -> Unit)?
+    ): Result<RouterResponse>? {
+        val perKey = apiKeys.mapIndexed { kIdx, key ->
+            kIdx to discovery.discoverByNature(key, ModelNature.TTS_AUDIO)
+        }
+        val maxM = perKey.maxOfOrNull { it.second.size } ?: 0
+        if (maxM == 0) return null
+        val cleanScript = prompt.replace(Regex("""^(g[eé]n[eè]re|cr[eé]e|fais|produis)[^:]*:\s*""", RegexOption.IGNORE_CASE), "").trim()
+
+        for (mIdx in 0 until maxM) {
+            for ((kIdx, list) in perKey) {
+                if (mIdx >= list.size) continue
+                val apiKey = apiKeys[kIdx]
+                val spec = list[mIdx]
+                val stateKey = "${sha8(apiKey)}|${spec.id}"
+                val st = quotaDao.getState(stateKey) ?: AiModelStateEntity(stateKey, ptDay)
+                if (st.dailyBlocked || st.cooldownUntilMs > System.currentTimeMillis()) continue
+
+                onProgress?.invoke("Synthèse audio (${spec.id} [Clé #${kIdx + 1}])...")
+                val pl = buildJsonObject {
+                    put("contents", buildJsonArray {
+                        add(buildJsonObject {
+                            put("role", "user")
+                            put("parts", buildJsonArray { add(buildJsonObject { put("text", cleanScript) }) })
+                        })
+                    })
+                    put("generationConfig", buildJsonObject {
+                        put("responseModalities", buildJsonArray { add(JsonPrimitive("AUDIO")) })
+                    })
+                }.toString()
+
+                val rq = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
+                    .addHeader("x-goog-api-key", apiKey)
+                    .post(pl.toRequestBody("application/json".toMediaType())).build()
+
+                val res = runCatching { callClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() } }
+                if (res.isFailure) continue
+                val (code, rawBody) = res.getOrThrow()
+                if (code == 200) {
+                    val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
+                    val inline = root?.get("candidates")?.jsonArray?.firstOrNull()?.jsonObject
+                        ?.get("content")?.jsonObject?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject?.get("inlineData")?.jsonObject
+                    val b64 = inline?.get("data")?.jsonPrimitive?.contentOrNull
+                    if (!b64.isNullOrBlank()) {
+                        val outFile = File(vault.chatDir(), "tts_${System.currentTimeMillis() / 1000}.wav")
+                        outFile.writeBytes(Base64.decode(b64, Base64.DEFAULT))
+                        discovery.markModelHealthy(spec.id)
+                        return Result.success(
+                            RouterResponse(
+                                text = "Audio généré (${outFile.name}) via **${spec.id}**.",
+                                modelUsed = "${spec.id} [Clé #${kIdx + 1}]",
+                                generatedAudioPath = outFile.absolutePath
+                            )
+                        )
+                    }
+                } else if (code in listOf(403, 404) || (code == 429 && "check your plan" in rawBody.lowercase())) {
+                    quotaDao.upsert(st.copy(pacificDay = ptDay, dailyBlocked = true))
+                }
+            }
+        }
+        return null
     }
 
     private suspend fun generateImageViaCloud(
@@ -256,79 +339,148 @@ class UnifiedAiRouter(
         prompt: String,
         onProgress: ((String) -> Unit)?
     ): Result<RouterResponse>? {
-        val imgCandidates = apiKeys.flatMapIndexed { kIdx, key ->
-            discovery.discoverByNature(key, ModelNature.IMAGE_GEN).map { Triple(kIdx, key, it) }
+        // 1. Priorite absolue : tester TOUS les modeles Image Google sur TOUTES les cles API
+        val perKey = apiKeys.mapIndexed { kIdx, key ->
+            kIdx to discovery.discoverByNature(key, ModelNature.IMAGE_GEN)
         }
-        if (imgCandidates.isEmpty()) return null
-
-        val skipImg = mutableSetOf<String>()
+        val maxM = perKey.maxOfOrNull { it.second.size } ?: 0
+        val skipModelOnAllKeys = mutableSetOf<String>()
         var lastImgErr = ""
-        for ((kIdx, apiKey, spec) in imgCandidates) {
-            if (spec.id in skipImg) continue
-            val stateKey = "${sha8(apiKey)}|${spec.id}"
-            val st = quotaDao.getState(stateKey) ?: AiModelStateEntity(stateKey, ptDay)
-            if (st.dailyBlocked) continue
 
-            onProgress?.invoke("Génération image (${spec.id} [Clé #${kIdx + 1}])...")
-            val pl = buildJsonObject {
-                put("contents", buildJsonArray {
-                    add(buildJsonObject {
-                        put("role", "user")
-                        put("parts", buildJsonArray { add(buildJsonObject { put("text", prompt) }) })
+        for (mIdx in 0 until maxM) {
+            for ((kIdx, list) in perKey) {
+                if (mIdx >= list.size) continue
+                val apiKey = apiKeys[kIdx]
+                val spec = list[mIdx]
+                if (spec.id in skipModelOnAllKeys) continue
+                val stateKey = "${sha8(apiKey)}|${spec.id}"
+                val st = quotaDao.getState(stateKey) ?: AiModelStateEntity(stateKey, ptDay)
+                if (st.dailyBlocked) continue
+
+                onProgress?.invoke("Image Google (${spec.id} [Clé #${kIdx + 1}])...")
+                val pl = buildJsonObject {
+                    put("contents", buildJsonArray {
+                        add(buildJsonObject {
+                            put("role", "user")
+                            put("parts", buildJsonArray { add(buildJsonObject { put("text", prompt) }) })
+                        })
                     })
-                })
-                put("generationConfig", buildJsonObject {
-                    put("responseModalities", buildJsonArray { add(JsonPrimitive("IMAGE")); add(JsonPrimitive("TEXT")) })
-                })
-            }.toString()
+                    put("generationConfig", buildJsonObject {
+                        put("responseModalities", buildJsonArray { add(JsonPrimitive("IMAGE")); add(JsonPrimitive("TEXT")) })
+                    })
+                }.toString()
 
-            val rq = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
-                .addHeader("x-goog-api-key", apiKey)
-                .post(pl.toRequestBody("application/json".toMediaType())).build()
+                val rq = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
+                    .addHeader("x-goog-api-key", apiKey)
+                    .post(pl.toRequestBody("application/json".toMediaType())).build()
 
-            val res = runCatching { callClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() } }
-            if (res.isFailure) continue
-            val (code, rawBody) = res.getOrThrow()
-            if (code == 200) {
-                val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
-                val parts = root?.get("candidates")?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray.orEmpty()
-                var savedPath: String? = null
-                val textSb = StringBuilder()
-                for (p in parts) {
-                    val obj = p.jsonObject
-                    obj["text"]?.jsonPrimitive?.contentOrNull?.let { textSb.append(it).append('\n') }
-                    val inline = obj["inlineData"]?.jsonObject
-                    val b64 = inline?.get("data")?.jsonPrimitive?.contentOrNull
-                    val mime = inline?.get("mimeType")?.jsonPrimitive?.contentOrNull ?: "image/png"
-                    if (!b64.isNullOrBlank()) {
-                        val ext = if ("jpeg" in mime || "jpg" in mime) "jpg" else "png"
-                        val outFile = File(vault.chatDir(), "img_${System.currentTimeMillis() / 1000}.$ext")
-                        outFile.writeBytes(Base64.decode(b64, Base64.DEFAULT))
-                        savedPath = outFile.absolutePath
+                val res = runCatching { callClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() } }
+                if (res.isFailure) continue
+                val (code, rawBody) = res.getOrThrow()
+                if (code == 200) {
+                    val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
+                    val parts = root?.get("candidates")?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray.orEmpty()
+                    var savedPath: String? = null
+                    val textSb = StringBuilder()
+                    for (p in parts) {
+                        val obj = p.jsonObject
+                        obj["text"]?.jsonPrimitive?.contentOrNull?.let { textSb.append(it).append('\n') }
+                        val inline = obj["inlineData"]?.jsonObject
+                        val b64 = inline?.get("data")?.jsonPrimitive?.contentOrNull
+                        val mime = inline?.get("mimeType")?.jsonPrimitive?.contentOrNull ?: "image/png"
+                        if (!b64.isNullOrBlank()) {
+                            val ext = if ("jpeg" in mime || "jpg" in mime) "jpg" else "png"
+                            val outFile = File(vault.chatDir(), "img_${System.currentTimeMillis() / 1000}.$ext")
+                            outFile.writeBytes(Base64.decode(b64, Base64.DEFAULT))
+                            savedPath = outFile.absolutePath
+                        }
                     }
-                }
-                if (savedPath != null) {
-                    discovery.markModelHealthy(spec.id)
-                    return Result.success(
-                        RouterResponse(
-                            text = textSb.toString().trim().ifBlank { "Image générée dans Download/LayaOmni/Chat/${File(savedPath).name}" },
-                            modelUsed = "${spec.id} [Clé #${kIdx + 1}]",
-                            generatedImagePath = savedPath
+                    if (savedPath != null) {
+                        discovery.markModelHealthy(spec.id)
+                        return Result.success(
+                            RouterResponse(
+                                text = textSb.toString().trim().ifBlank { "Image générée dans Download/LayaOmni/Chat/${File(savedPath).name}" },
+                                modelUsed = "${spec.id} [Clé #${kIdx + 1}]",
+                                generatedImagePath = savedPath
+                            )
                         )
-                    )
-                }
-            } else {
-                lastImgErr = "HTTP $code (${spec.id})"
-                if (code in listOf(403, 404) || (code == 429 && "check your plan" in rawBody.lowercase())) {
-                    skipImg += spec.id
-                    quotaDao.upsert(st.copy(pacificDay = ptDay, dailyBlocked = true))
+                    }
+                } else {
+                    lastImgErr = "HTTP $code (${spec.id})"
+                    logger?.info("ImageRouter", "$lastImgErr [Clé #${kIdx + 1}]")
+                    if (code in listOf(403, 404)) {
+                        skipModelOnAllKeys += spec.id
+                        quotaDao.upsert(st.copy(pacificDay = ptDay, dailyBlocked = true))
+                    } else if (code == 429 && ("check your plan" in rawBody.lowercase() || "limit: 0" in rawBody.lowercase())) {
+                        quotaDao.upsert(st.copy(pacificDay = ptDay, dailyBlocked = true))
+                    }
                 }
             }
         }
-        return if (lastImgErr.isNotBlank()) {
-            Result.failure(IllegalStateException("Modèles Image Google indisponibles en Free Tier ($lastImgErr). Ajoute une clé avec facturation pour générer des images via Gemini/Nano-Banana."))
-        } else null
+
+        // 2. Toutes les cles Google Image ont echoue/bloque en Free Tier :
+        //    on laisse d'abord un modele texte Google (200 OK) optimiser le prompt visuel, puis repli ouvert gratuit
+        onProgress?.invoke("Google Image Free Tier bloqué → repli gratuit...")
+        val refinedPrompt = refineVisualPromptViaGoogleText(apiKeys, ptDay, prompt) ?: prompt
+        val enc = URLEncoder.encode(refinedPrompt.take(350), "UTF-8")
+        val url = "https://image.pollinations.ai/prompt/$enc?width=768&height=768&nologo=true"
+        val fallbackImg = runCatching {
+            val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
+            callClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val bytes = resp.body?.bytes() ?: error("Corps vide")
+                val outFile = File(vault.chatDir(), "img_${System.currentTimeMillis() / 1000}.jpg")
+                outFile.writeBytes(bytes)
+                outFile
+            }
+        }
+        return fallbackImg.fold(
+            onSuccess = { file ->
+                Result.success(
+                    RouterResponse(
+                        text = "Image générée dans `Download/LayaOmni/Chat/${file.name}` *(modèles Image Google bloqués en Free Tier 429 ; prompt optimisé par Google puis rendu via repli ouvert)*.\n\n**Prompt utilisé :** $refinedPrompt",
+                        modelUsed = "Google Prompt + Pollinations (repli gratuit)",
+                        generatedImagePath = file.absolutePath
+                    )
+                )
+            },
+            onFailure = { e ->
+                Result.failure(IllegalStateException("Google Image indisponible en Free Tier (${lastImgErr.ifBlank { "429" }}) et repli échoué : ${e.message}"))
+            }
+        )
+    }
+
+    private suspend fun refineVisualPromptViaGoogleText(apiKeys: List<String>, ptDay: String, userPrompt: String): String? {
+        val key = apiKeys.firstOrNull() ?: return null
+        val textModel = discovery.discoverGeminiModels(key, preferQuality = false).firstOrNull() ?: return null
+        val st = quotaDao.getState("${sha8(key)}|${textModel.id}")
+        if (st?.dailyBlocked == true) return null
+        val pl = buildJsonObject {
+            put("contents", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject {
+                            put("text", "Translate and expand this image request into a single concise photorealistic English image prompt (max 35 words, no quotes, no commentary): $userPrompt")
+                        })
+                    })
+                })
+            })
+            put("generationConfig", buildJsonObject { put("maxOutputTokens", 80) })
+        }.toString()
+        val rq = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/${textModel.apiVersion}/models/${textModel.id}:generateContent")
+            .addHeader("x-goog-api-key", key)
+            .post(pl.toRequestBody("application/json".toMediaType())).build()
+        return runCatching {
+            webClient.newCall(rq).execute().use { resp ->
+                if (!resp.isSuccessful) null
+                else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["candidates"]
+                    ?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")
+                    ?.jsonArray?.lastOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.trim()
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     private fun shouldClassifyComplexity(prompt: String): Boolean {

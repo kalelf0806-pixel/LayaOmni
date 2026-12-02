@@ -29,7 +29,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-data class ChatEntry(val isUser: Boolean, val title: String, val body: String, val meta: String = "", val imagePath: String? = null)
+data class ChatEntry(val isUser: Boolean, val title: String, val body: String, val meta: String = "", val imagePath: String? = null, val audioPath: String? = null)
 data class PendingAttachment(val id: String = UUID.randomUUID().toString(), val displayName: String, val file: File?, val mimeType: String, val extractedText: String? = null)
 
 data class QuotaModelRow(
@@ -565,7 +565,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                 _progressText.value = null
                 atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
                 res.onSuccess { r ->
-                    _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath)).takeLast(40) }
+                    _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath)).takeLast(40) }
                     if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900))
                 }.onFailure { e ->
                     c.logger.error("Chat", "Erreur génération", e)
