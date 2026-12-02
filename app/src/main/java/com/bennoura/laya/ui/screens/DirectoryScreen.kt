@@ -382,11 +382,16 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
                         probeSum?.let { rep ->
                             HorizontalDivider(Modifier.padding(vertical = 4.dp))
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Résultat Sonde Live :", style = MaterialTheme.typography.labelMedium)
-                                TextButton(onClick = { vm.clearProbeSummary() }, contentPadding = PaddingValues(4.dp, 0.dp)) { Text("Masquer", style = MaterialTheme.typography.labelSmall) }
+                                Text("Matrice Multi-Clés Live :", style = MaterialTheme.typography.labelMedium)
+                                Row {
+                                    TextButton(onClick = { vm.copyText(ctx, "Matrice Quotas", rep) }, contentPadding = PaddingValues(4.dp, 0.dp)) { Text("Copier", style = MaterialTheme.typography.labelSmall) }
+                                    TextButton(onClick = { vm.clearProbeSummary() }, contentPadding = PaddingValues(4.dp, 0.dp)) { Text("Masquer", style = MaterialTheme.typography.labelSmall) }
+                                }
                             }
-                            Box(Modifier.fillMaxWidth().heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
-                                Text(rep, style = MaterialTheme.typography.labelSmall)
+                            Box(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+                                SelectionContainer {
+                                    Text(rep, style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                         }
                     }

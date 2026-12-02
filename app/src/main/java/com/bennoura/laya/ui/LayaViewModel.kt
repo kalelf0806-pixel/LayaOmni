@@ -247,22 +247,10 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         viewModelScope.launch {
             _quotaDashboard.update { it?.copy(loading = true) }
             val ptDay = c.aiRouter.pacificDay()
-            val k0 = keys.first()
-            val report = c.discovery.probeKeyModelsLive(k0, c.aiRouter.keyHash8(k0), ptDay, c.db.aiQuotaDao())
-            // Propager les 404 (modeles deprecies) aux autres cles pour eviter des appels inutiles
-            val states0 = c.db.aiQuotaDao().getAllStates().filter { it.modelKey.startsWith(c.aiRouter.keyHash8(k0) + "|") && it.dailyBlocked }
-            val deprecatedIds = report.lines().filter { "HTTP 404" in it }.mapNotNull { it.removePrefix("❌ ").substringBefore(" ").trim().takeIf { s -> s.isNotBlank() } }
-            for (k in keys.drop(1)) {
-                val h = c.aiRouter.keyHash8(k)
-                deprecatedIds.forEach { mid ->
-                    val sk = "$h|$mid"
-                    val cur = c.db.aiQuotaDao().getState(sk) ?: AiModelStateEntity(sk, ptDay)
-                    c.db.aiQuotaDao().upsert(cur.copy(pacificDay = ptDay, dailyBlocked = true))
-                }
-            }
+            val report = c.discovery.probeAllKeysMatrix(keys, c.aiRouter::keyHash8, ptDay, c.db.aiQuotaDao())
             _probeSummary.value = report
             refreshQuotaDashboard(forceDiscover = false)
-            _statusMessage.value = "Sonde Live terminée (${states0.size} bloqué(s) détecté(s) sur Clé #1)."
+            _statusMessage.value = "Matrice Live terminée sur ${keys.size} clé(s) (zéro quarantaine)."
         }
     }
 
@@ -290,8 +278,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
             val keys = c.vault.getGeminiApiKeys()
             if (forceDiscover) {
-                c.db.aiQuotaDao().getAllStates().filter { it.dailyBlocked && it.dailyCount == 0 }.forEach { st ->
-                    c.db.aiQuotaDao().upsert(st.copy(dailyBlocked = false))
+                c.discovery.clearHealthCache()
+                c.db.aiQuotaDao().getAllStates().filter { it.dailyBlocked }.forEach { st ->
+                    c.db.aiQuotaDao().upsert(st.copy(dailyBlocked = false, cooldownUntilMs = 0L))
                 }
             }
             val states = c.db.aiQuotaDao().getAllStates().associateBy { it.modelKey }
