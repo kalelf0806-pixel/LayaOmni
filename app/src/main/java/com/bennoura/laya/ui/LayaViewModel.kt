@@ -211,6 +211,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun activateSkillInChat(skill: SkillEntity) {
         _activeSkill.value = skill
+        if (_activeDirectorySkill.value?.id == skill.id && _toolConversation.value.isNotEmpty()) {
+            _chat.value = _toolConversation.value
+        }
         _statusMessage.value = "Skill actif : ${skill.name}. Envoie ta demande ou appuie sur Quitter."
     }
 
@@ -415,17 +418,40 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             val media = atts.mapNotNull { a -> a.file?.let { MultimodalMedia(it, a.mimeType) } }
 
             if (curSkill != null) {
-                _progressText.value = "Exécution : ${curSkill.name}..."
-                val res = c.skillRegistry.executeSkillById(curSkill.id, effectivePrompt, c.skillContext)
-                _progressText.value = null
-                atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                val reply = when (res) {
-                    is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty())
-                    is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}")
-                    is SkillResult.Error -> ChatEntry(false, "Erreur (${curSkill.name})", res.message)
+                val lastBot = _chat.value.lastOrNull { !it.isUser }
+                val isCoderQuestionnaire = curSkill.id == "polyglot_coder" &&
+                    (lastBot?.title?.contains("Cadrage requis", true) == true || lastBot?.body?.contains("Avant de coder, réponds", true) == true)
+                val isFollowUpInSkill = lastBot != null && !isCoderQuestionnaire && history.isNotEmpty()
+
+                if (isFollowUpInSkill) {
+                    _progressText.value = "Suite (${curSkill.name})..."
+                    val res = c.aiRouter.generate(
+                        prompt = effectivePrompt,
+                        systemInstruction = "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Poursuis l'échange en t'appuyant sur la conversation précédente.",
+                        mode = AiMode.FAST_ECONOMY, allowLocalFallback = true,
+                        history = history, media = media, keepLocalConversation = true
+                    )
+                    _progressText.value = null
+                    atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
+                    res.onSuccess { r ->
+                        _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed)).takeLast(40) }
+                        if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900))
+                    }.onFailure { e ->
+                        _chat.update { (it + ChatEntry(false, "Erreur (${curSkill.name})", e.message ?: "Échec IA")).takeLast(40) }
+                    }
+                } else {
+                    _progressText.value = "Exécution : ${curSkill.name}..."
+                    val res = c.skillRegistry.executeSkillById(curSkill.id, effectivePrompt, c.skillContext)
+                    _progressText.value = null
+                    atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
+                    val reply = when (res) {
+                        is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty())
+                        is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}")
+                        is SkillResult.Error -> ChatEntry(false, "Erreur (${curSkill.name})", res.message)
+                    }
+                    _chat.update { (it + reply).takeLast(40) }
+                    if (autoSpeakReply && res is SkillResult.Markdown) c.voiceEngine.speakFrench(res.content.take(900))
                 }
-                _chat.update { (it + reply).takeLast(40) }
-                if (autoSpeakReply && res is SkillResult.Markdown) c.voiceEngine.speakFrench(res.content.take(900))
             } else {
                 val res = c.aiRouter.generate(
                     prompt = effectivePrompt,

@@ -59,7 +59,7 @@ data class MedicalRecord(
 
 class OfflineVaultReader {
     private val driver = BundledSQLiteDriver()
-    private val ftsStop = setOf("and", "or", "not", "near", "les", "des", "une", "pour", "avec", "sans", "dans", "par", "sur", "est", "sont", "qui", "que")
+    private val ftsStop = setOf("and", "or", "not", "near", "les", "des", "une", "pour", "avec", "sans", "dans", "par", "sur", "est", "sont", "qui", "que", "dit", "dis", "moi", "plus", "peux", "explique", "donne", "faire", "avoir", "etre", "tout", "quoi", "comment", "pourquoi", "encore", "detail")
 
     private val pathologyFilterSql = """
         (LOWER(COALESCE("Nature_element",'')) LIKE '%malad%'
@@ -83,6 +83,7 @@ class OfflineVaultReader {
     }
 
     private fun toFtsTerm(tok: String): String = when {
+        tok == "cancer" -> "(cancer* OR carcinome* OR tumeur* OR neoplasme*)"
         "oe" in tok -> "($tok* OR ${tok.replace("oe", "œ")}*)"
         "œ" in tok -> "($tok* OR ${tok.replace("œ", "oe")}*)"
         else -> "$tok*"
@@ -90,7 +91,7 @@ class OfflineVaultReader {
 
     fun tokenizeFts(raw: String, minLen: Int = 3, maxTokens: Int = 8): List<String> =
         raw.trim().lowercase()
-            .replace(Regex("[^a-z0-9à-ÿ]+"), " ")
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
             .trim()
             .split(Regex("\\s+"))
             .filter { it.length >= minLen && it !in ftsStop }
@@ -122,7 +123,7 @@ class OfflineVaultReader {
                     LIMIT ?
                 """.trimIndent()
 
-                for (expr in listOf(nomAnd, ftsAnd, nomOr, ftsOr)) {
+                for (expr in listOf(nomAnd, nomOr, ftsAnd, ftsOr)) {
                     if (out.size >= limit) break
                     runCatching {
                         conn.prepare(sqlNomPriority).use { st ->

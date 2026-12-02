@@ -18,13 +18,30 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.ui.LayaViewModel
 import kotlinx.coroutines.launch
+
+private fun chatMdStyled(raw: String): AnnotatedString = buildAnnotatedString {
+    val clean = raw.replace(Regex("^#{1,3}\\s*", RegexOption.MULTILINE), "")
+    var idx = 0
+    for (m in Regex("""\*\*(.+?)\*\*""").findAll(clean)) {
+        append(clean.substring(idx, m.range.first))
+        val start = length
+        append(m.groupValues[1])
+        addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, length)
+        idx = m.range.last + 1
+    }
+    if (idx < clean.length) append(clean.substring(idx))
+}
 
 private sealed interface MsgPart {
     data class Plain(val text: String) : MsgPart
@@ -187,7 +204,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                                 parts.forEach { part ->
                                     when (part) {
                                         is MsgPart.Plain -> SelectionContainer {
-                                            Text(part.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
+                                            Text(chatMdStyled(part.text), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
                                         }
                                         is MsgPart.Code -> {
                                             var collapsed by remember { mutableStateOf(false) }
