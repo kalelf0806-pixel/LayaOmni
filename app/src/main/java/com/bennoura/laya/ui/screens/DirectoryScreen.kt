@@ -14,6 +14,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bennoura.laya.core.db.SkillEntity
@@ -24,7 +29,7 @@ private enum class SkillFilterMode(val label: String) {
     ESSENTIALS("Essentiels"),
     NATIVE("Natifs"),
     FACTORY("Factory"),
-    FAVORITES("Favoris ⭐"),
+    FAVORITES("Favoris"),
     ALL("Tous")
 }
 
@@ -35,11 +40,26 @@ private data class QuickTile(
     val specialAction: String? = null
 )
 
+private fun markdownToStyledText(raw: String): AnnotatedString = buildAnnotatedString {
+    val clean = raw.replace(Regex("^#{1,3}\\s*", RegexOption.MULTILINE), "")
+    var idx = 0
+    for (m in Regex("""\*\*(.+?)\*\*""").findAll(clean)) {
+        append(clean.substring(idx, m.range.first))
+        val start = length
+        append(m.groupValues[1])
+        addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, length)
+        idx = m.range.last + 1
+    }
+    if (idx < clean.length) append(clean.substring(idx))
+}
+
 @Composable
 fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
     val skills by vm.allSkills.collectAsState()
     val pinnedIds by vm.pinnedSkillIds.collectAsState()
     val quota by vm.quotaDashboard.collectAsState()
+    val activeDirSkill by vm.activeDirectorySkill.collectAsState()
+    val toolConv by vm.toolConversation.collectAsState()
     val toolRes by vm.toolResult.collectAsState()
     val folderStats by vm.folderStats.collectAsState()
     val busy by vm.busy.collectAsState()
@@ -52,6 +72,7 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
     var showFactory by remember { mutableStateOf(false) }
     var showFiles by remember { mutableStateOf(false) }
     var showQuotaDetails by remember { mutableStateOf(false) }
+    var skillReplyInput by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         if (quota == null) vm.refreshQuotaDashboard(forceDiscover = false)
@@ -125,7 +146,7 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
         modifier = Modifier.fillMaxSize().padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. En-tête + indicateur
+        // 1. En-tête
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Outils (${filtered.size}/${skills.size})", style = MaterialTheme.typography.titleMedium)
@@ -152,42 +173,131 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
             }
         }
 
-        // 3. Résultat d'exécution avec Copier / Quitter / Sauver
-        toolRes?.let { res ->
+        // 3. Espace Interactif du Skill Actif (multi-tours + presets + Copier / Sauver / Quitter)
+        if (toolRes != null || toolConv.isNotEmpty()) {
             item {
+                val lastRes = toolRes ?: toolConv.last()
+                val convScroll = rememberScrollState()
+                LaunchedEffect(toolConv.size, busy) {
+                    convScroll.animateScrollTo(convScroll.maxValue)
+                }
+
                 Card(
                     Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
                 ) {
-                    Column(Modifier.padding(10.dp)) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "${res.title}${if (res.meta.isNotBlank()) " (${res.meta})" else ""}",
+                                "${activeDirSkill?.name ?: lastRes.title}${if (lastRes.meta.isNotBlank()) " (${lastRes.meta})" else ""}",
                                 style = MaterialTheme.typography.labelLarge,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Row {
-                                IconButton(onClick = { vm.copyText(ctx, res.title, res.body) }, modifier = Modifier.size(30.dp)) {
+                                IconButton(onClick = { vm.copyText(ctx, lastRes.title, lastRes.body) }, modifier = Modifier.size(30.dp)) {
                                     Icon(Icons.Default.ContentCopy, "Copier", Modifier.size(16.dp))
                                 }
-                                IconButton(onClick = { vm.saveEntryAsFile(res) }, modifier = Modifier.size(30.dp)) {
+                                IconButton(onClick = { vm.saveEntryAsFile(lastRes) }, modifier = Modifier.size(30.dp)) {
                                     Icon(Icons.Default.Download, "Sauver", Modifier.size(16.dp))
                                 }
-                                IconButton(onClick = { vm.exitActiveSkill() }, modifier = Modifier.size(30.dp)) {
+                                IconButton(onClick = { skillReplyInput = ""; vm.exitActiveSkill() }, modifier = Modifier.size(30.dp)) {
                                     Icon(Icons.Default.Close, "Quitter", Modifier.size(18.dp))
                                 }
                             }
                         }
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                        Box(Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
-                            SelectionContainer {
-                                Text(res.body.take(8000), style = MaterialTheme.typography.bodySmall)
+
+                        HorizontalDivider()
+
+                        Box(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(convScroll)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                toolConv.forEach { turn ->
+                                    Card(
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = if (turn.isUser) MaterialTheme.colorScheme.primaryContainer
+                                            else MaterialTheme.colorScheme.surface
+                                        )
+                                    ) {
+                                        Column(Modifier.padding(8.dp)) {
+                                            Text(turn.title, style = MaterialTheme.typography.labelSmall)
+                                            SelectionContainer {
+                                                Text(
+                                                    text = markdownToStyledText(turn.body.take(8000)),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontFamily = if ("```" in turn.body) FontFamily.Monospace else FontFamily.Default
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { vm.exitActiveSkill() }) { Text("Quitter / Fermer le skill") }
+
+                        // Raccourcis de réponse rapide selon le skill actif
+                        val presets = when (activeDirSkill?.id) {
+                            "polyglot_coder" -> listOf(
+                                "C POSIX Linux" to "C POSIX | Cible: Linux ARM64 | Objectif: ",
+                                "C Embarqué STM32" to "C POSIX | Cible: STM32 | Serial: STM32F407VG | Objectif: ",
+                                "Python Script" to "Python | Cible: Linux/Termux | Objectif: ",
+                                "Ajouter tests" to "Ajoute des tests unitaires complets et vérifie les cas limites."
+                            )
+                            "elephant_goldfish" -> listOf(
+                                "Durcir la spec" to "Approfondis les cas d'erreur, contraintes mémoire et sécurité.",
+                                "Plan de code" to "Transforme maintenant cette Spec Finale Durcie en plan d'implémentation étape par étape."
+                            )
+                            "medical_fts_lookup" -> listOf(
+                                "Traitements" to "Détaille les traitements et contre-indications documentés.",
+                                "Diagnostic diff." to "Compare avec les diagnostics différentiels principaux."
+                            )
+                            else -> listOf(
+                                "Approfondir" to "Approfondis avec un exemple concret et vérifiable.",
+                                "Résumer" to "Résume l'essentiel en 5 points d'action."
+                            )
+                        }
+
+                        if (activeDirSkill != null) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(presets) { (label, template) ->
+                                    AssistChip(
+                                        onClick = {
+                                            if (template.endsWith(": ")) skillReplyInput = template
+                                            else vm.replyInDirectorySkill(template)
+                                        },
+                                        enabled = !busy,
+                                        label = { Text(label) }
+                                    )
+                                }
+                            }
+
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(
+                                    value = skillReplyInput,
+                                    onValueChange = { skillReplyInput = it },
+                                    modifier = Modifier.weight(1f),
+                                    placeholder = { Text("Répondre à ${activeDirSkill!!.name}...") },
+                                    maxLines = 3
+                                )
+                                Button(
+                                    onClick = {
+                                        val txt = skillReplyInput
+                                        skillReplyInput = ""
+                                        vm.replyInDirectorySkill(txt)
+                                    },
+                                    enabled = !busy && skillReplyInput.isNotBlank()
+                                ) { Text("Envoyer") }
+                            }
+                        }
+
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            activeDirSkill?.let { sk ->
+                                TextButton(onClick = { vm.activateSkillInChat(sk); onOpenAssistant() }) {
+                                    Text("Basculer vers Laya")
+                                }
+                            } ?: Spacer(Modifier.width(1.dp))
+                            TextButton(onClick = { skillReplyInput = ""; vm.exitActiveSkill() }) {
+                                Text("Quitter le skill ✕")
+                            }
                         }
                     }
                 }

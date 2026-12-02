@@ -69,6 +69,19 @@ class OfflineVaultReader {
         AND LOWER(COALESCE("Nature_element",'')) NOT LIKE '%plante%'
     """.trimIndent()
 
+    private fun expandClinicalSynonyms(raw: String): String {
+        val low = raw.lowercase()
+        val extra = mutableListOf(raw)
+        if ("mal de tete" in low || "mal de tête" in low || "maux de tete" in low) extra += "céphalée migraine"
+        if ("mal au ventre" in low || "mal de ventre" in low) extra += "abdominal épigastrique nausée"
+        if ("mal au dos" in low) extra += "lombaire rachis dorsalgie"
+        if ("essoufflement" in low || "souffle court" in low) extra += "dyspnée respiratoire"
+        if ("coeur" in low || "cœur" in low) extra += "cardiaque thoracique"
+        if ("fievre" in low || "fièvre" in low) extra += "fébrile hyperthermie"
+        if ("fatigue" in low) extra += "asthénie épuisement"
+        return extra.joinToString(" ")
+    }
+
     fun tokenizeFts(raw: String, minLen: Int = 3, maxTokens: Int = 8): List<String> =
         raw.trim().lowercase()
             .replace(Regex("[^a-z0-9à-ÿ]+"), " ")
@@ -144,7 +157,8 @@ class OfflineVaultReader {
     suspend fun searchBySymptoms(dbPath: String, symptomsQuery: String, limit: Int = 40): Result<List<MedicalRecord>> = withContext(Dispatchers.IO) {
         val file = File(dbPath)
         if (!file.exists() || !file.canRead()) return@withContext Result.failure(IllegalStateException("Base SQLite inaccessible : $dbPath"))
-        val tokens = tokenizeFts(symptomsQuery, minLen = 3, maxTokens = 8)
+        val expandedQuery = expandClinicalSynonyms(symptomsQuery)
+        val tokens = tokenizeFts(expandedQuery, minLen = 3, maxTokens = 10)
         if (tokens.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Décris au moins un symptôme (min 3 lettres)."))
 
         runCatching {

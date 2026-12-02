@@ -109,6 +109,12 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _toolResult = MutableStateFlow<ChatEntry?>(null)
     val toolResult: StateFlow<ChatEntry?> = _toolResult.asStateFlow()
 
+    private val _activeDirectorySkill = MutableStateFlow<SkillEntity?>(null)
+    val activeDirectorySkill: StateFlow<SkillEntity?> = _activeDirectorySkill.asStateFlow()
+
+    private val _toolConversation = MutableStateFlow<List<ChatEntry>>(emptyList())
+    val toolConversation: StateFlow<List<ChatEntry>> = _toolConversation.asStateFlow()
+
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
@@ -213,11 +219,13 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         if (_busy.value) activeTaskJob?.cancel()
         _busy.value = false
         _activeSkill.value = null
+        _activeDirectorySkill.value = null
+        _toolConversation.value = emptyList()
         _toolResult.value = null
         _statusMessage.value = if (prev != null) "Sorti du skill « $prev »." else "Skill fermé."
     }
 
-    fun clearToolResult() { _toolResult.value = null }
+    fun clearToolResult() { _toolResult.value = null; _activeDirectorySkill.value = null; _toolConversation.value = emptyList() }
 
     fun togglePinSkill(skillId: String) {
         _pinnedSkillIds.value = c.vault.togglePinnedSkill(skillId)
@@ -441,14 +449,52 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         activeTaskJob?.cancel()
         activeTaskJob = viewModelScope.launch {
             _busy.value = true
+            val skillEntity = c.db.skillDao().getById(skillId)
+            _activeDirectorySkill.value = skillEntity
+            val initialTurns = if (arg.isNotBlank()) listOf(ChatEntry(true, "Toi", arg)) else emptyList()
+            _toolConversation.value = initialTurns
             val res = c.skillRegistry.executeSkillById(skillId, arg, c.skillContext)
             if (res is SkillResult.Error) c.logger.error("Tool:$skillId", res.message)
-            _toolResult.value = when (res) {
+            val reply = when (res) {
                 is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty())
                 is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}")
                 is SkillResult.Error -> ChatEntry(false, "Erreur", res.message)
             }
+            _toolResult.value = reply
+            _toolConversation.value = (initialTurns + reply).takeLast(20)
             if (skillId == "gemini_quota_diag") refreshQuotaDashboard(forceDiscover = false)
+            _folderStats.value = c.storageGuard.inspectSubfolders(); _busy.value = false
+        }
+    }
+
+    fun replyInDirectorySkill(replyText: String) {
+        val sk = _activeDirectorySkill.value ?: return
+        val clean = replyText.trim()
+        if (clean.isBlank() || _busy.value) return
+        activeTaskJob?.cancel()
+        activeTaskJob = viewModelScope.launch {
+            _busy.value = true
+            val prevTurns = _toolConversation.value
+            val lastAssistant = prevTurns.lastOrNull { !it.isUser }
+            val wasQuestionnaire = lastAssistant?.title?.contains("Cadrage requis", true) == true ||
+                lastAssistant?.title?.contains("Questions Cible", true) == true ||
+                lastAssistant?.body?.contains("Avant de coder, réponds", true) == true
+            val effectiveInput = if (wasQuestionnaire || prevTurns.isEmpty()) {
+                val firstUser = prevTurns.firstOrNull { it.isUser }?.body.orEmpty()
+                if (firstUser.isNotBlank() && firstUser !in clean) "$firstUser | $clean" else clean
+            } else {
+                "Contexte précédent (${lastAssistant?.title ?: sk.name}) :\n${lastAssistant?.body?.take(5000).orEmpty()}\n\nNouvelle demande / précision utilisateur :\n$clean"
+            }
+            _toolConversation.update { (it + ChatEntry(true, "Toi", clean)).takeLast(20) }
+            val res = c.skillRegistry.executeSkillById(sk.id, effectiveInput, c.skillContext)
+            if (res is SkillResult.Error) c.logger.error("Tool:${sk.id}", res.message)
+            val reply = when (res) {
+                is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty())
+                is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}")
+                is SkillResult.Error -> ChatEntry(false, "Erreur", res.message)
+            }
+            _toolResult.value = reply
+            _toolConversation.update { (it + reply).takeLast(20) }
             _folderStats.value = c.storageGuard.inspectSubfolders(); _busy.value = false
         }
     }

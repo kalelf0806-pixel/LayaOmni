@@ -118,7 +118,7 @@ ${job.summary}
             company = cleanCompany,
             role = targetRole,
             subject = cleanTypo(d.subject).ifBlank {
-                if (isEn) "Application for $targetRole" else "Candidature au poste de $targetRole"
+                if (isEn) "Application for $targetRole" else formatCandidatureSubject(targetRole)
             },
             salutation = cleanTypo(d.salutation).ifBlank {
                 if (isEn) "Dear Hiring Manager," else "Madame, Monsieur,"
@@ -158,6 +158,11 @@ ${job.summary}
         )
     }
 
+    private fun formatCandidatureSubject(role: String): String {
+        val startsVowel = Regex("^[AEIOUYHÉÈÊÀÂÎÏÔÙÛaeiouyh]").containsMatchIn(role.trim())
+        return if (startsVowel) "Candidature au poste d'${role.trim()}" else "Candidature au poste de ${role.trim()}"
+    }
+
     private fun cleanTypo(raw: String): String {
         var s = raw
             .replace(Regex("\\s{2,}"), " ")
@@ -170,7 +175,8 @@ ${job.summary}
             Regex("\\bsql\\b", RegexOption.IGNORE_CASE) to "SQL",
             Regex("\\bmlops\\b", RegexOption.IGNORE_CASE) to "MLOps",
             Regex("\\bci/cd\\b", RegexOption.IGNORE_CASE) to "CI/CD",
-            Regex("\\brqth\\b", RegexOption.IGNORE_CASE) to "RQTH"
+            Regex("\\brqth\\b", RegexOption.IGNORE_CASE) to "RQTH",
+            Regex("\\bia\\b", RegexOption.IGNORE_CASE) to "IA"
         )
         for ((rx, rep) in acronyms) s = rx.replace(s, rep)
         return s
