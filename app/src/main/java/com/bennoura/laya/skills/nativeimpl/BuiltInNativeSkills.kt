@@ -10,14 +10,20 @@ import com.bennoura.laya.core.ai.LocalGemmaEngine
 import com.bennoura.laya.core.db.*
 import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.voice.VoiceBriefingEngine
+import com.bennoura.laya.skills.coder.PolyglotCoderEngine
 import com.bennoura.laya.skills.core.*
 import com.bennoura.laya.skills.outlook.OutlookImapEngine
+import com.bennoura.laya.skills.science.MedicalAkinatorEngine
 import com.bennoura.laya.skills.science.SciencePipelineEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.jsoup.Jsoup
+import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URLEncoder
@@ -66,14 +72,134 @@ class ScienceResearchNativeSkill(private val science: SciencePipelineEngine) : N
     }
 }
 
-class MedicalFtsNativeSkill(private val vault: SecretVault, private val reader: OfflineVaultReader) : NativeSkill {
+class MedicalFtsNativeSkill(private val akinator: MedicalAkinatorEngine) : NativeSkill {
     override val id = "medical_fts_lookup"
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult {
         if (input.isBlank()) return SkillResult.Error("Indique une pathologie ou des symptômes.")
-        val medPath = listOf(vault.getMedicalDbPath(), "/storage/emulated/0/Download/BDDs/medical_fts.db", "/storage/emulated/0/Download/medical_fts.db").firstOrNull { java.io.File(it).exists() } ?: vault.getMedicalDbPath()
-        val raw = reader.searchDatabase(medPath, input, 4).getOrElse { return SkillResult.Error(it.message ?: "Erreur base médicale") }
-        return ctx.aiRouter.generate("Outil documentaire médical hors-ligne uniquement. Synthétise ces fiches pour '$input' et rappelle de consulter un médecin :\n\n$raw", mode = AiMode.OFFLINE_LOCAL)
-            .fold({ SkillResult.Markdown("Base Médicale (Hors-ligne)", it.text, it.modelUsed) }, { SkillResult.Markdown("Fiches brutes (medical_fts.db)", raw) })
+        val recs = akinator.searchByDiseaseName(input, 3).getOrElse { return SkillResult.Error(it.message ?: "Erreur base médicale") }
+        if (recs.isEmpty()) return SkillResult.Markdown("Base Médicale", "Aucune pathologie trouvée pour '$input'.")
+        val top = recs.first()
+        return akinator.explainRecordWithAi(top, input).fold(
+            { SkillResult.Markdown("Fiche Médicale : ${top.nom}", it) },
+            { SkillResult.Markdown("Fiche brute (${top.nom})", top.toDetailedMarkdown()) }
+        )
+    }
+}
+
+class PolyglotCoderNativeSkill(private val coder: PolyglotCoderEngine) : NativeSkill {
+    override val id = "polyglot_coder"
+    override suspend fun execute(input: String, ctx: SkillContext): SkillResult =
+        coder.run(input).fold(
+            onSuccess = { res ->
+                val filesNote = if (res.outputFiles.isNotEmpty()) "\n\n📁 Fichiers créés : ${res.outputFiles.joinToString { it.name }}" else ""
+                SkillResult.Markdown(res.title, res.markdown + filesNote, res.modelUsed)
+            },
+            onFailure = { SkillResult.Error(it.message ?: "Erreur Codeur Polyglotte") }
+        )
+}
+
+/**
+ * Implémentation authentique du Google Elephant-Goldfish Model (EGM) :
+ * 1) L'Éléphant (session complète) rédige la spécification d'architecture.
+ * 2) Des reviewers Goldfish STATELESS (history = emptyList(), mémoire vierge) auditent la spec à froid.
+ * 3) L'Éléphant résout les failles et exporte la Spec Durcie v1.0 dans Download/LayaOmni/Skills/.
+ */
+class ElephantGoldfishNativeSkill : NativeSkill {
+    override val id = "elephant_goldfish"
+    override suspend fun execute(input: String, ctx: SkillContext): SkillResult {
+        if (input.isBlank()) {
+            return SkillResult.Markdown(
+                "Elephant-Goldfish Model (EGM)",
+                "Décris ton projet, architecture ou problème à spécifier.\n\n**Comment fonctionne EGM :**\n1. **Phase Éléphant** : rédige la Spécification Technique / RFC complète.\n2. **Phase Goldfish (Mémoire Zéro)** : 3 sous-agents indépendants *stateless* (sans aucun historique) auditent la spec à froid (Compréhension, Edge Cases, Hypothèses cachées) et refusent de flatter.\n3. **Résolution** : produit la Spec Finale Durcie prête à coder dans `Download/LayaOmni/Skills/`."
+            )
+        }
+
+        // Phase 1 : Éléphant rédige le draft de spécification
+        val elephantPrompt = """
+[MODE ÉLÉPHANT — ARCHITECTE PRINCIPAL]
+Ne génère PAS de code final. Rédige une Spécification Technique / RFC autonome, rigoureuse et complète pour :
+"$input"
+
+Sections obligatoires :
+1. Objectif & Périmètre (In / Out of Scope)
+2. Architecture, Contrats & Interfaces exactes
+3. Flux de données & États
+4. Contraintes matérielles, performance, sécurité & erreurs attendues
+5. Critères d'acceptation vérifiables
+""".trimIndent()
+
+        val draftRes = ctx.aiRouter.generate(
+            elephantPrompt,
+            mode = AiMode.HIGH_QUALITY,
+            temperature = 0.2,
+            history = emptyList(),
+            keepLocalConversation = false
+        ).getOrElse { return SkillResult.Error("Phase Éléphant échouée : ${it.message}") }
+
+        val specDraft = draftRes.text
+
+        // Phase 2 : 3 Reviewers Goldfish strictement stateless (mémoire zéro)
+        val lenses = listOf(
+            "Goldfish #1 — Test de Compréhension Pure" to "Tu es un agent Goldfish sans aucune mémoire préalable du projet. Lis uniquement cette spécification. Reformule comment tu l'implémenterais, puis liste CHAQUE ambiguïté, terme non défini ou décision manquante qui t'empêcherait de coder sans deviner.",
+            "Goldfish #2 — Chasseur d'Edge Cases & Défaillances" to "Tu es un agent Goldfish adversarial sans historique. Ne flatte pas l'auteur. Liste tous les cas limites, pannes réseau/disque/RAM, conditions de course et entrées malformées non couverts par cette spécification.",
+            "Goldfish #3 — Audit Hypothèses Cachées & Sécurité" to "Tu es un auditeur Goldfish mémoire-zéro. Identifie toutes les hypothèses implicites non vérifiées, dépendances cachées, risques sécurité/permissions et incohérences internes."
+        )
+
+        val critiques = coroutineScope {
+            lenses.map { (title, sys) ->
+                async {
+                    val res = ctx.aiRouter.generate(
+                        prompt = "SPÉCIFICATION À AUDITER À FROID :\n\n${specDraft.take(16_000)}",
+                        systemInstruction = sys,
+                        mode = AiMode.FAST_ECONOMY,
+                        temperature = 0.1,
+                        history = emptyList(),
+                        keepLocalConversation = false
+                    )
+                    title to res.fold({ it.text }, { "Audit indisponible : ${it.message}" })
+                }
+            }.awaitAll()
+        }
+
+        // Phase 3 : Résolution par l'Éléphant -> Spec Durcie v1.0
+        val critiquesText = critiques.joinToString("\n\n") { "### ${it.first}\n${it.second}" }
+        val resolvePrompt = """
+[MODE ÉLÉPHANT — RÉSOLUTION FINALE]
+Voici ta spécification initiale et les audits indépendants de 3 Goldfish sans mémoire :
+Intègre toutes les failles valides, lève chaque ambiguïté et produis la **Spécification Finale Durcie v1.0** prête pour implémentation (avec section 'Décisions & Failles résolues').
+
+SPEC INITIALE :
+${specDraft.take(12_000)}
+
+CRITIQUES GOLDFISH :
+${critiquesText.take(12_000)}
+""".trimIndent()
+
+        val finalSpec = ctx.aiRouter.generate(
+            resolvePrompt,
+            mode = AiMode.HIGH_QUALITY,
+            temperature = 0.15,
+            history = emptyList(),
+            keepLocalConversation = false
+        ).getOrElse { return SkillResult.Error("Résolution Éléphant échouée : ${it.message}") }
+
+        val fullReport = buildString {
+            append("# Elephant-Goldfish Spec — ${input.take(55)}\n\n")
+            append("## 1. Spécification Finale Durcie (Éléphant v1.0)\n")
+            append(finalSpec.text).append("\n\n---\n")
+            append("## 2. Rapports Bruts des 3 Goldfish (Stateless)\n")
+            append(critiquesText)
+        }
+
+        val slug = input.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').take(28).ifBlank { "spec" }
+        val outFile = File(ctx.storageGuard.skillsDir, "EGM_${slug}_${System.currentTimeMillis() / 1000}.md")
+        outFile.writeText(fullReport, Charsets.UTF_8)
+
+        return SkillResult.Markdown(
+            "Elephant-Goldfish Model (EGM)",
+            "$fullReport\n\n📁 Sauvegardé : Download/LayaOmni/Skills/${outFile.name}",
+            finalSpec.modelUsed
+        )
     }
 }
 
@@ -147,7 +273,7 @@ class GeminiQuotaDiagNativeSkill(private val vault: SecretVault, private val dis
         keys.forEachIndexed { idx, k ->
             val models = discovery.discoverGeminiModels(k, preferQuality = false, forceRefresh = true)
             sb.append("### Clé #${idx + 1} (${models.size} modèles live - 0 token)\n")
-            models.take(8).forEach { sb.append("- **${it.id}** | in:${it.inputLimit} out:${it.outputLimit}\n") }
+            models.take(8).forEach { sb.append("- **${it.id}** | RPD:${it.rpdLimit} in:${it.inputLimit} out:${it.outputLimit}\n") }
             sb.append("\n")
         }
         if (discovery.liveAudioModels.isNotEmpty()) sb.append("### API Live (Illimités)\n" + discovery.liveAudioModels.joinToString(", "))

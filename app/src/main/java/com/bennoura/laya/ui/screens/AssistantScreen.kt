@@ -7,8 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -19,10 +19,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.ui.LayaViewModel
+import kotlinx.coroutines.launch
 
 private sealed interface MsgPart {
     data class Plain(val text: String) : MsgPart
@@ -67,19 +69,30 @@ fun AssistantScreen(vm: LayaViewModel) {
     val busy by vm.busy.collectAsState()
     val execMode by vm.execMode.collectAsState()
     val hw by vm.hwReport.collectAsState()
-    val att by vm.pendingAttachment.collectAsState()
+    val atts by vm.pendingAttachments.collectAsState()
+    val activeSkill by vm.activeSkill.collectAsState()
     val recVoice by vm.isRecordingVoice.collectAsState()
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
 
     var input by remember { mutableStateOf("") }
     var showSaved by remember { mutableStateOf(false) }
     var editingIdx by remember { mutableStateOf<Int?>(null) }
     var editingText by remember { mutableStateOf("") }
 
-    val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::attachUri) }
-    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.toggleVoicePushToTalk() }
+    val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.attachUris(uris)
+    }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.toggleVoicePushToTalk()
+    }
 
-    Column(Modifier.fillMaxSize().padding(10.dp)) {
+    LaunchedEffect(chat.size) {
+        if (chat.isNotEmpty()) listState.animateScrollToItem(chat.lastIndex)
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("RAM: ${hw.availRamMb}Mo • ${hw.thermalStatusLabel}", style = MaterialTheme.typography.labelSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -106,59 +119,91 @@ fun AssistantScreen(vm: LayaViewModel) {
             }
         }
 
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
+        activeSkill?.let { sk ->
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Skill actif : ${sk.name}", style = MaterialTheme.typography.labelLarge)
+                        Text("Envoie ta réponse/demande ci-dessous ou quitte le skill.", style = MaterialTheme.typography.labelSmall)
+                    }
+                    FilledTonalButton(
+                        onClick = { vm.exitActiveSkill() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                    ) {
+                        Icon(Icons.Default.Close, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Quitter")
+                    }
+                }
+            }
+        }
 
-        LazyColumn(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(chat) { index, item ->
-                Card(colors = CardDefaults.cardColors(containerColor = if (item.isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
-                    Column(Modifier.padding(10.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.title, style = MaterialTheme.typography.labelLarge)
-                            if (item.isUser && !busy) {
-                                if (editingIdx == index) {
-                                    Row {
-                                        IconButton(onClick = {
-                                            val txt = editingText
-                                            editingIdx = null
-                                            vm.editMessageAndRegenerate(index, txt)
-                                        }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Check, "Valider", Modifier.size(18.dp)) }
-                                        IconButton(onClick = { editingIdx = null }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Close, "Annuler", Modifier.size(18.dp)) }
-                                    }
-                                } else {
-                                    IconButton(onClick = { editingIdx = index; editingText = item.body }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Default.Edit, "Modifier requête", Modifier.size(16.dp))
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 3.dp))
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(chat) { index, item ->
+                    Card(colors = CardDefaults.cardColors(containerColor = if (item.isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(10.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(item.title, style = MaterialTheme.typography.labelLarge)
+                                if (item.isUser && !busy) {
+                                    if (editingIdx == index) {
+                                        Row {
+                                            IconButton(onClick = {
+                                                val txt = editingText
+                                                editingIdx = null
+                                                vm.editMessageAndRegenerate(index, txt)
+                                            }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Check, "Valider", Modifier.size(18.dp)) }
+                                            IconButton(onClick = { editingIdx = null }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Close, "Annuler", Modifier.size(18.dp)) }
+                                        }
+                                    } else {
+                                        IconButton(onClick = { editingIdx = index; editingText = item.body }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Default.Edit, "Modifier requête", Modifier.size(16.dp))
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if (item.meta.isNotBlank()) Text("Moteur : ${item.meta}", style = MaterialTheme.typography.labelSmall)
-                        Spacer(Modifier.height(4.dp))
+                            if (item.meta.isNotBlank()) Text("Moteur : ${item.meta}", style = MaterialTheme.typography.labelSmall)
+                            Spacer(Modifier.height(4.dp))
 
-                        if (editingIdx == index) {
-                            OutlinedTextField(editingText, { editingText = it }, Modifier.fillMaxWidth(), maxLines = 4)
-                        } else {
-                            val parts = remember(item.body) { splitMessageParts(item.body) }
-                            parts.forEach { part ->
-                                when (part) {
-                                    is MsgPart.Plain -> SelectionContainer {
-                                        Text(part.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
-                                    }
-                                    is MsgPart.Code -> {
-                                        var collapsed by remember { mutableStateOf(false) }
-                                        Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                                            Column {
-                                                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                    Text("<> ${part.lang}", style = MaterialTheme.typography.labelMedium)
-                                                    Row {
-                                                        IconButton(onClick = { vm.saveCodeBlock(part.lang, part.code) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Download, "Télécharger", Modifier.size(18.dp)) }
-                                                        IconButton(onClick = { vm.copyText(ctx, part.lang, part.code) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.ContentCopy, "Copier", Modifier.size(18.dp)) }
-                                                        IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(32.dp)) { Icon(if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, "Réduire", Modifier.size(18.dp)) }
+                            if (editingIdx == index) {
+                                OutlinedTextField(editingText, { editingText = it }, Modifier.fillMaxWidth(), maxLines = 4)
+                            } else {
+                                val parts = remember(item.body) { splitMessageParts(item.body) }
+                                parts.forEach { part ->
+                                    when (part) {
+                                        is MsgPart.Plain -> SelectionContainer {
+                                            Text(part.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
+                                        }
+                                        is MsgPart.Code -> {
+                                            var collapsed by remember { mutableStateOf(false) }
+                                            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                                Column {
+                                                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                        Text("<> ${part.lang}", style = MaterialTheme.typography.labelMedium)
+                                                        Row {
+                                                            IconButton(onClick = { vm.saveCodeBlock(part.lang, part.code) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Download, "Télécharger", Modifier.size(18.dp)) }
+                                                            IconButton(onClick = { vm.copyText(ctx, part.lang, part.code) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.ContentCopy, "Copier", Modifier.size(18.dp)) }
+                                                            IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(32.dp)) { Icon(if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, "Réduire", Modifier.size(18.dp)) }
+                                                        }
                                                     }
-                                                }
-                                                if (!collapsed) {
-                                                    HorizontalDivider()
-                                                    SelectionContainer {
-                                                        Text(part.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                                                    if (!collapsed) {
+                                                        HorizontalDivider()
+                                                        SelectionContainer {
+                                                            Text(part.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                                                        }
                                                     }
                                                 }
                                             }
@@ -170,14 +215,89 @@ fun AssistantScreen(vm: LayaViewModel) {
                     }
                 }
             }
+
+            if (listState.canScrollForward && chat.isNotEmpty()) {
+                SmallFloatingActionButton(
+                    onClick = { scope.launch { listState.animateScrollToItem(chat.lastIndex) } },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                ) {
+                    Icon(Icons.Default.KeyboardArrowDown, "Aller en bas")
+                }
+            }
         }
 
-        att?.let { p -> AssistChip(onClick = { vm.clearPendingAttachment() }, label = { Text("📎 ${p.displayName} (×)") }) }
+        if (atts.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Pièces jointes (${atts.size}/10) • Glisser ↔", style = MaterialTheme.typography.labelSmall)
+                    TextButton(onClick = { vm.clearAllPendingAttachments() }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                        Text("Tout retirer", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                ) {
+                    itemsIndexed(atts, key = { _, a -> a.id }) { idx, p ->
+                        Card(
+                            modifier = Modifier.width(156.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                        ) {
+                            Row(
+                                Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp, end = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val icon = when {
+                                    p.mimeType.startsWith("image/") -> Icons.Default.Image
+                                    p.mimeType.startsWith("audio/") -> Icons.Default.Audiotrack
+                                    p.mimeType.startsWith("video/") -> Icons.Default.VideoFile
+                                    p.displayName.endsWith(".pdf", true) -> Icons.Default.PictureAsPdf
+                                    else -> Icons.Default.Description
+                                }
+                                Icon(icon, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(p.displayName, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                                IconButton(onClick = { vm.removePendingAttachment(idx) }, modifier = Modifier.size(24.dp)) {
+                                    Icon(Icons.Default.Close, "Retirer", Modifier.size(14.dp))
+                                }
+                            }
+                        }
+                    }
+                    if (atts.size < 10) {
+                        item {
+                            OutlinedCard(
+                                onClick = { attachPicker.launch(arrayOf("*/*")) },
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Add, null, Modifier.size(16.dp))
+                                    Text("Ajouter", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) { Icon(Icons.Default.AttachFile, "Pièce jointe") }
-            OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("Message multimodal...") }, maxLines = 3)
-            Button(onClick = { val q = input; input = ""; vm.sendChatMessage(q) }, enabled = !busy && (input.isNotBlank() || att != null)) { Text("Go") }
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) {
+                BadgedBox(badge = { if (atts.isNotEmpty()) Badge { Text("${atts.size}") } }) {
+                    Icon(Icons.Default.AttachFile, "Joindre (max 10)")
+                }
+            }
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text(if (activeSkill != null) "Répondre à ${activeSkill!!.name}..." else "Message multimodal...") },
+                maxLines = 3
+            )
+            if (busy) {
+                IconButton(onClick = { vm.emergencyStopAll() }) { Icon(Icons.Default.Stop, "Stopper") }
+            } else {
+                Button(onClick = { val q = input; input = ""; vm.sendChatMessage(q) }, enabled = input.isNotBlank() || atts.isNotEmpty()) { Text("Go") }
+            }
         }
     }
 
@@ -187,7 +307,7 @@ fun AssistantScreen(vm: LayaViewModel) {
             title = { Text("Discussions sauvegardées") },
             text = {
                 LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(savedChats, key = { it.id }) { sc ->
+                    itemsIndexed(savedChats, key = { _, sc -> sc.id }) { _, sc ->
                         Card(onClick = { showSaved = false; vm.openFile(ctx, sc.filePath, "text/markdown") }, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(8.dp)) {
                                 Text(sc.title, style = MaterialTheme.typography.titleSmall)

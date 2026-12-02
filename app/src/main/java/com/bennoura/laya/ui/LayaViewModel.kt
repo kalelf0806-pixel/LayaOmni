@@ -17,14 +17,49 @@ import com.bennoura.laya.core.security.*
 import com.bennoura.laya.core.storage.FolderStats
 import com.bennoura.laya.skills.core.SkillResult
 import com.bennoura.laya.skills.outlook.DeviceAuthChallenge
+import com.bennoura.laya.skills.science.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.io.File
 import java.io.FileOutputStream
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 data class ChatEntry(val isUser: Boolean, val title: String, val body: String, val meta: String = "")
-data class PendingAttachment(val displayName: String, val file: File?, val mimeType: String, val extractedText: String? = null)
+data class PendingAttachment(val id: String = UUID.randomUUID().toString(), val displayName: String, val file: File?, val mimeType: String, val extractedText: String? = null)
+
+data class QuotaModelRow(
+    val id: String,
+    val usedToday: Int,
+    val rpdLimit: Int,
+    val remaining: Int,
+    val blocked: Boolean,
+    val cooldownSec: Int
+)
+
+data class QuotaKeySummary(
+    val keyIndex: Int,
+    val totalModels: Int,
+    val activeModels: Int,
+    val geminiRemainingRpd: Int,
+    val geminiTotalRpd: Int,
+    val gemmaRemainingRpd: Int,
+    val gemmaTotalRpd: Int,
+    val blockedCount: Int,
+    val cooldownCount: Int,
+    val models: List<QuotaModelRow>
+)
+
+data class QuotaDashboardState(
+    val pacificDay: String,
+    val nextResetEpochMs: Long,
+    val nextResetParisLabel: String,
+    val keys: List<QuotaKeySummary>,
+    val liveAudioModels: List<String>,
+    val loading: Boolean = false
+)
 
 class LayaViewModel(private val c: AppContainer, private val appContext: Context) : ViewModel() {
     val jobs: StateFlow<List<JobEntity>> = c.db.jobDao().observeActiveJobs().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -59,8 +94,17 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _chat = MutableStateFlow<List<ChatEntry>>(emptyList())
     val chat: StateFlow<List<ChatEntry>> = _chat.asStateFlow()
 
-    private val _pendingAttachment = MutableStateFlow<PendingAttachment?>(null)
-    val pendingAttachment: StateFlow<PendingAttachment?> = _pendingAttachment.asStateFlow()
+    private val _pendingAttachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
+    val pendingAttachments: StateFlow<List<PendingAttachment>> = _pendingAttachments.asStateFlow()
+
+    private val _activeSkill = MutableStateFlow<SkillEntity?>(null)
+    val activeSkill: StateFlow<SkillEntity?> = _activeSkill.asStateFlow()
+
+    private val _pinnedSkillIds = MutableStateFlow(c.vault.getPinnedSkillIds())
+    val pinnedSkillIds: StateFlow<Set<String>> = _pinnedSkillIds.asStateFlow()
+
+    private val _quotaDashboard = MutableStateFlow<QuotaDashboardState?>(null)
+    val quotaDashboard: StateFlow<QuotaDashboardState?> = _quotaDashboard.asStateFlow()
 
     private val _toolResult = MutableStateFlow<ChatEntry?>(null)
     val toolResult: StateFlow<ChatEntry?> = _toolResult.asStateFlow()
@@ -89,6 +133,22 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _debugLogs = MutableStateFlow(c.logger.readTail())
     val debugLogs: StateFlow<String> = _debugLogs.asStateFlow()
 
+    // Science multi-fichiers & Médical Akinator
+    private val _scienceLocalFiles = MutableStateFlow<List<LocalSourceDoc>>(emptyList())
+    val scienceLocalFiles: StateFlow<List<LocalSourceDoc>> = _scienceLocalFiles.asStateFlow()
+
+    private val _medicalSearchResults = MutableStateFlow<List<MedicalRecord>>(emptyList())
+    val medicalSearchResults: StateFlow<List<MedicalRecord>> = _medicalSearchResults.asStateFlow()
+
+    private val _selectedMedicalRecord = MutableStateFlow<MedicalRecord?>(null)
+    val selectedMedicalRecord: StateFlow<MedicalRecord?> = _selectedMedicalRecord.asStateFlow()
+
+    private val _akinatorSession = MutableStateFlow<AkinatorSession?>(null)
+    val akinatorSession: StateFlow<AkinatorSession?> = _akinatorSession.asStateFlow()
+
+    private val _medicalAiExplanation = MutableStateFlow<String?>(null)
+    val medicalAiExplanation: StateFlow<String?> = _medicalAiExplanation.asStateFlow()
+
     private var activeTaskJob: Job? = null
 
     fun getVaultSnapshot() = c.vault
@@ -103,6 +163,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _execMode.value = c.vault.getExecutionMode()
             _themeMode.value = c.vault.getThemeMode()
             _llmConfig.value = c.vault.getLocalLlmConfig()
+            _pinnedSkillIds.value = c.vault.getPinnedSkillIds()
             _outlookConnected.value = c.outlookImap.isConnected()
             if (changed) {
                 c.vault.syncToConfigTxt()
@@ -137,8 +198,87 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     }
 
     fun newConversation() {
-        _chat.value = emptyList(); clearPendingAttachment(); c.localGemma.resetConversation()
+        _chat.value = emptyList(); clearAllPendingAttachments(); c.localGemma.resetConversation()
+        _activeSkill.value = null
         _statusMessage.value = "Nouvelle discussion démarrée."
+    }
+
+    fun activateSkillInChat(skill: SkillEntity) {
+        _activeSkill.value = skill
+        _statusMessage.value = "Skill actif : ${skill.name}. Envoie ta demande ou appuie sur Quitter."
+    }
+
+    fun exitActiveSkill() {
+        val prev = _activeSkill.value?.name
+        if (_busy.value) activeTaskJob?.cancel()
+        _busy.value = false
+        _activeSkill.value = null
+        _toolResult.value = null
+        _statusMessage.value = if (prev != null) "Sorti du skill « $prev »." else "Skill fermé."
+    }
+
+    fun clearToolResult() { _toolResult.value = null }
+
+    fun togglePinSkill(skillId: String) {
+        _pinnedSkillIds.value = c.vault.togglePinnedSkill(skillId)
+    }
+
+    fun refreshQuotaDashboard(forceDiscover: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pacificZone = ZoneId.of("America/Los_Angeles")
+            val parisZone = ZoneId.of("Europe/Paris")
+            val nowPt = ZonedDateTime.now(pacificZone)
+            val nextMidnightPt = nowPt.toLocalDate().plusDays(1).atStartOfDay(pacificZone)
+            val nextResetParis = nextMidnightPt.withZoneSameInstant(parisZone)
+            val parisLabel = nextResetParis.format(DateTimeFormatter.ofPattern("HH'h'mm")) + " Paris"
+            val nextEpoch = nextMidnightPt.toInstant().toEpochMilli()
+            val ptDay = c.aiRouter.pacificDay()
+
+            _quotaDashboard.update { cur ->
+                cur?.copy(loading = true, pacificDay = ptDay, nextResetEpochMs = nextEpoch, nextResetParisLabel = parisLabel)
+                    ?: QuotaDashboardState(ptDay, nextEpoch, parisLabel, emptyList(), emptyList(), loading = true)
+            }
+
+            val keys = c.vault.getGeminiApiKeys()
+            val states = c.db.aiQuotaDao().getAllStates().associateBy { it.modelKey }
+            val nowMs = System.currentTimeMillis()
+
+            val summaries = keys.mapIndexed { idx, apiKey ->
+                val discovered = c.discovery.discoverGeminiModels(apiKey, preferQuality = false, forceRefresh = forceDiscover)
+                val hash = c.aiRouter.keyHash8(apiKey)
+                val rows = discovered.map { spec ->
+                    val st = states["$hash|${spec.id}"]?.takeIf { it.pacificDay == ptDay }
+                    val used = st?.dailyCount ?: 0
+                    val blocked = st?.dailyBlocked == true
+                    val cdSec = (((st?.cooldownUntilMs ?: 0L) - nowMs) / 1000L).coerceAtLeast(0L).toInt()
+                    val rem = if (blocked) 0 else (spec.rpdLimit - used).coerceAtLeast(0)
+                    QuotaModelRow(spec.id, used, spec.rpdLimit, rem, blocked, cdSec)
+                }
+                val geminiRows = rows.filter { "gemma" !in it.id.lowercase() }
+                val gemmaRows = rows.filter { "gemma" in it.id.lowercase() }
+                QuotaKeySummary(
+                    keyIndex = idx + 1,
+                    totalModels = rows.size,
+                    activeModels = rows.count { !it.blocked && it.remaining > 0 },
+                    geminiRemainingRpd = geminiRows.sumOf { it.remaining },
+                    geminiTotalRpd = geminiRows.sumOf { it.rpdLimit },
+                    gemmaRemainingRpd = gemmaRows.sumOf { it.remaining },
+                    gemmaTotalRpd = gemmaRows.sumOf { it.rpdLimit },
+                    blockedCount = rows.count { it.blocked },
+                    cooldownCount = rows.count { it.cooldownSec > 0 },
+                    models = rows
+                )
+            }
+
+            _quotaDashboard.value = QuotaDashboardState(
+                pacificDay = ptDay,
+                nextResetEpochMs = nextEpoch,
+                nextResetParisLabel = parisLabel,
+                keys = summaries,
+                liveAudioModels = c.discovery.liveAudioModels,
+                loading = false
+            )
+        }
     }
 
     fun saveConversationToDb() {
@@ -155,49 +295,78 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         }
     }
 
-    fun attachUri(uri: Uri) {
+    fun attachUri(uri: Uri) = attachUris(listOf(uri))
+
+    fun attachUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             val cr = appContext.contentResolver
-            val mime = cr.getType(uri) ?: "application/octet-stream"
-            val name = cr.query(uri, null, null, null, null)?.use { cur ->
-                val idx = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (cur.moveToFirst() && idx >= 0) cur.getString(idx) else "fichier"
-            } ?: "fichier"
+            val added = mutableListOf<PendingAttachment>()
+            val currentCount = _pendingAttachments.value.size
+            val slotsLeft = (10 - currentCount).coerceAtLeast(0)
+            if (slotsLeft == 0) {
+                _statusMessage.value = "Maximum 10 pièces jointes atteint."
+                return@launch
+            }
+            for (uri in uris.take(slotsLeft)) {
+                val mime = cr.getType(uri) ?: "application/octet-stream"
+                val name = cr.query(uri, null, null, null, null)?.use { cur ->
+                    val idx = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (cur.moveToFirst() && idx >= 0) cur.getString(idx) else "fichier"
+                } ?: "fichier"
 
-            runCatching {
-                when {
-                    mime == "application/pdf" || name.endsWith(".pdf", true) -> {
-                        val txt = cr.openInputStream(uri)?.use { c.pdfRenderer.extractTextFromPdfStream(it) }.orEmpty()
-                        _pendingAttachment.value = PendingAttachment(name, null, "text/plain", txt.take(16_000))
+                runCatching {
+                    val att = when {
+                        mime == "application/pdf" || name.endsWith(".pdf", true) -> {
+                            val txt = cr.openInputStream(uri)?.use { c.pdfRenderer.extractTextFromPdfStream(it) }.orEmpty()
+                            PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = txt.take(16_000))
+                        }
+                        mime.startsWith("text/") || listOf(".txt", ".md", ".json", ".py", ".kt", ".c", ".h", ".cpp", ".sh", ".csv", ".sql", ".xml", ".yaml", ".yml").any { name.endsWith(it, true) } -> {
+                            val txt = cr.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+                            PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = txt.take(16_000))
+                        }
+                        mime.startsWith("video/") -> {
+                            val tmpVid = File(c.storageGuard.tempDir, "vid_${System.currentTimeMillis()}_${added.size}.mp4")
+                            cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmpVid).use { inp.copyTo(it) } }
+                            if (c.vault.getExecutionMode() == ExecutionMode.LOCAL_ONLY || tmpVid.length() > 13_000_000L) {
+                                val mmr = MediaMetadataRetriever()
+                                val bmp = try { mmr.setDataSource(tmpVid.absolutePath); mmr.getFrameAtTime(1_000_000L) } finally { runCatching { mmr.release() }; tmpVid.delete() }
+                                val frame = File(c.storageGuard.tempDir, "frame_${System.currentTimeMillis()}_${added.size}.jpg")
+                                bmp?.let { FileOutputStream(frame).use { out -> it.compress(Bitmap.CompressFormat.JPEG, 85, out) }; it.recycle() }
+                                PendingAttachment(displayName = "$name (image)", file = frame, mimeType = "image/jpeg")
+                            } else PendingAttachment(displayName = name, file = tmpVid, mimeType = mime)
+                        }
+                        else -> {
+                            val tmp = File(c.storageGuard.tempDir, "att_${System.currentTimeMillis()}_${added.size}.${name.substringAfterLast('.', "bin")}")
+                            cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmp).use { inp.copyTo(it) } }
+                            PendingAttachment(displayName = name, file = tmp, mimeType = mime)
+                        }
                     }
-                    mime.startsWith("text/") || name.endsWith(".txt", true) || name.endsWith(".md", true) || name.endsWith(".json", true) || name.endsWith(".py", true) || name.endsWith(".kt", true) -> {
-                        val txt = cr.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-                        _pendingAttachment.value = PendingAttachment(name, null, "text/plain", txt.take(16_000))
-                    }
-                    mime.startsWith("video/") -> {
-                        val tmpVid = File(c.storageGuard.tempDir, "vid_${System.currentTimeMillis()}.mp4")
-                        cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmpVid).use { inp.copyTo(it) } }
-                        if (c.vault.getExecutionMode() == ExecutionMode.LOCAL_ONLY || tmpVid.length() > 13_000_000L) {
-                            val mmr = MediaMetadataRetriever()
-                            val bmp = try { mmr.setDataSource(tmpVid.absolutePath); mmr.getFrameAtTime(1_000_000L) } finally { runCatching { mmr.release() }; tmpVid.delete() }
-                            val frame = File(c.storageGuard.tempDir, "frame_${System.currentTimeMillis()}.jpg")
-                            bmp?.let { FileOutputStream(frame).use { out -> it.compress(Bitmap.CompressFormat.JPEG, 85, out) }; it.recycle() }
-                            _pendingAttachment.value = PendingAttachment("$name (image clé)", frame, "image/jpeg")
-                        } else _pendingAttachment.value = PendingAttachment(name, tmpVid, mime)
-                    }
-                    else -> {
-                        val tmp = File(c.storageGuard.tempDir, "att_${System.currentTimeMillis()}.${name.substringAfterLast('.', "bin")}")
-                        cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmp).use { inp.copyTo(it) } }
-                        _pendingAttachment.value = PendingAttachment(name, tmp, mime)
-                    }
+                    added += att
+                }.onFailure {
+                    c.logger.error("Attach", "Erreur pièce jointe $name", it)
+                    _statusMessage.value = "Erreur pièce jointe ($name) : ${it.message}"
                 }
-            }.onFailure { c.logger.error("Attach", "Erreur pièce jointe", it); _statusMessage.value = "Erreur pièce jointe : ${it.message}" }
+            }
+            if (added.isNotEmpty()) {
+                _pendingAttachments.update { (it + added).take(10) }
+                if (uris.size > slotsLeft) _statusMessage.value = "Limité à 10 pièces jointes max (${added.size} ajoutée(s))."
+            }
         }
     }
 
-    fun clearPendingAttachment() { _pendingAttachment.value?.file?.delete(); _pendingAttachment.value = null }
+    fun removePendingAttachment(index: Int) {
+        _pendingAttachments.update { list ->
+            list.getOrNull(index)?.file?.delete()
+            list.filterIndexed { i, _ -> i != index }
+        }
+    }
 
-    /** Speak-to-Speak direct via enregistrement WAV -> IA (Gemini ou Gemma 4 Audio) -> Lecture TTS */
+    fun clearAllPendingAttachments() {
+        _pendingAttachments.value.forEach { it.file?.delete() }
+        _pendingAttachments.value = emptyList()
+    }
+
     fun toggleVoicePushToTalk() {
         if (_busy.value) return
         if (!_isRecordingVoice.value) {
@@ -210,40 +379,58 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             val wav = c.wavRecorder.stop()
             _isRecordingVoice.value = false
             if (wav == null) { _statusMessage.value = "Audio trop court ou vide."; return }
-            _pendingAttachment.value = PendingAttachment("Message vocal", wav, "audio/wav")
+            _pendingAttachments.update { (it + PendingAttachment(displayName = "Message vocal", file = wav, mimeType = "audio/wav")).take(10) }
             sendChatMessage("Écoute cet enregistrement vocal et réponds directement à l'utilisateur en français de façon concise et naturelle.", autoSpeakReply = true)
         }
     }
 
     fun sendChatMessage(query: String, autoSpeakReply: Boolean = false) {
-        val att = _pendingAttachment.value
-        if ((query.isBlank() && att == null) || _busy.value) return
+        val atts = _pendingAttachments.value
+        val curSkill = _activeSkill.value
+        if ((query.isBlank() && atts.isEmpty()) || _busy.value) return
         activeTaskJob?.cancel()
         activeTaskJob = viewModelScope.launch {
             _busy.value = true
-            val labelText = buildString { if (att != null) append("[Pièce jointe: ${att.displayName}]\n"); append(query) }.trim()
+            val labelText = buildString {
+                if (atts.isNotEmpty()) append("[${atts.size} pièce(s) jointe(s): ${atts.joinToString { it.displayName }}]\n")
+                append(query)
+            }.trim()
             val history = _chat.value.map { ChatMessageTurn(if (it.isUser) "user" else "model", it.body) }
-            _chat.update { (it + ChatEntry(true, "Toi", labelText)).takeLast(40) }
+            _chat.update { (it + ChatEntry(true, if (curSkill != null) "Toi → ${curSkill.name}" else "Toi", labelText)).takeLast(40) }
 
             val effectivePrompt = buildString {
-                if (!att?.extractedText.isNullOrBlank()) append("Contenu du fichier '${att!!.displayName}' :\n${att.extractedText}\n\n")
-                append(query.ifBlank { "Analyse cette pièce jointe de manière précise et structurée." })
+                atts.filter { !it.extractedText.isNullOrBlank() }.forEachIndexed { idx, a ->
+                    append("=== FICHIER ${idx + 1}: '${a.displayName}' ===\n${a.extractedText}\n\n")
+                }
+                append(query.ifBlank { "Analyse ces pièces jointes de manière précise et structurée." })
             }
-            val media = att?.file?.let { listOf(MultimodalMedia(it, att.mimeType)) } ?: emptyList()
-            val res = c.aiRouter.generate(
-                prompt = effectivePrompt,
-                systemInstruction = "Tu es LayaOmni, assistant expert polyvalent. Conserve le fil de la discussion et réponds clairement.",
-                mode = AiMode.FAST_ECONOMY, allowLocalFallback = true,
-                history = history, media = media, keepLocalConversation = true
-            )
-            att?.file?.delete(); _pendingAttachment.value = null
+            val media = atts.mapNotNull { a -> a.file?.let { MultimodalMedia(it, a.mimeType) } }
 
-            res.onSuccess { r ->
-                _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed)).takeLast(40) }
-                if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900))
-            }.onFailure { e ->
-                c.logger.error("Chat", "Erreur génération", e)
-                _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) }
+            if (curSkill != null) {
+                val res = c.skillRegistry.executeSkillById(curSkill.id, effectivePrompt, c.skillContext)
+                atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
+                val reply = when (res) {
+                    is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty())
+                    is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}")
+                    is SkillResult.Error -> ChatEntry(false, "Erreur (${curSkill.name})", res.message)
+                }
+                _chat.update { (it + reply).takeLast(40) }
+                if (autoSpeakReply && res is SkillResult.Markdown) c.voiceEngine.speakFrench(res.content.take(900))
+            } else {
+                val res = c.aiRouter.generate(
+                    prompt = effectivePrompt,
+                    systemInstruction = "Tu es LayaOmni, assistant expert polyvalent. Conserve le fil de la discussion et réponds clairement.",
+                    mode = AiMode.FAST_ECONOMY, allowLocalFallback = true,
+                    history = history, media = media, keepLocalConversation = true
+                )
+                atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
+                res.onSuccess { r ->
+                    _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed)).takeLast(40) }
+                    if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900))
+                }.onFailure { e ->
+                    c.logger.error("Chat", "Erreur génération", e)
+                    _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) }
+                }
             }
             _hwReport.value = c.hardwareProfiler.inspect(); _busy.value = false
         }
@@ -261,6 +448,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                 is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}")
                 is SkillResult.Error -> ChatEntry(false, "Erreur", res.message)
             }
+            if (skillId == "gemini_quota_diag") refreshQuotaDashboard(forceDiscover = false)
             _folderStats.value = c.storageGuard.inspectSubfolders(); _busy.value = false
         }
     }
@@ -325,8 +513,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             } else {
                 _statusMessage.value = "Radar terminé : $found nouvelle(s) offre(s)."
             }
-            _progressText.value = null
-            _busy.value = false
+            _progressText.value = null; _busy.value = false
         }
     }
 
@@ -341,8 +528,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                 _progressText.value = "Génération PDF ${idx + 1}/${pending.size} : ${j.title.take(35)}..."
                 c.appGenerator.generateForJob(j.uid).onSuccess { ok++ }.onFailure { c.logger.error("BatchPDF", j.title, it) }
             }
-            _progressText.value = null
-            _folderStats.value = c.storageGuard.inspectSubfolders()
+            _progressText.value = null; _folderStats.value = c.storageGuard.inspectSubfolders()
             _statusMessage.value = "$ok/${pending.size} dossier(s) CV+LM PDF générés !"
             _busy.value = false
         }
@@ -350,7 +536,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun saveCodeBlock(lang: String, code: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val ext = when (lang.lowercase()) { "python", "py" -> "py"; "sh", "bash" -> "sh"; "kotlin", "kt" -> "kt"; "json" -> "json"; "sql" -> "sql"; else -> "txt" }
+            val ext = when (lang.lowercase()) { "python", "py" -> "py"; "sh", "bash" -> "sh"; "kotlin", "kt" -> "kt"; "json" -> "json"; "sql" -> "sql"; "c" -> "c"; "cpp" -> "cpp"; else -> "txt" }
             val file = File(c.storageGuard.chatDir, "script_${System.currentTimeMillis() / 1000}.$ext")
             file.writeText(code, Charsets.UTF_8)
             _folderStats.value = c.storageGuard.inspectSubfolders()
@@ -360,31 +546,141 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun saveEntryAsFile(entry: ChatEntry) {
         viewModelScope.launch(Dispatchers.IO) {
-            val fence = "```"
-            val sIdx = entry.body.indexOf(fence)
-            val eIdx = if (sIdx >= 0) entry.body.indexOf(fence, sIdx + 3) else -1
-            val (ext, content) = if (sIdx >= 0 && eIdx > sIdx) {
-                val inner = entry.body.substring(sIdx + 3, eIdx)
-                val nl = inner.indexOf('\n')
-                val lang = if (nl > 0) inner.substring(0, nl).trim().lowercase() else ""
-                val code = if (nl >= 0) inner.substring(nl + 1) else inner
-                val e = when (lang) { "python", "py" -> "py"; "sh", "bash" -> "sh"; "kotlin", "kt" -> "kt"; "json" -> "json"; else -> "txt" }
-                e to code
-            } else {
-                "md" to "# ${entry.title}\n\n${entry.body}\n"
-            }
-            val file = File(c.storageGuard.chatDir, "laya_${System.currentTimeMillis() / 1000}.$ext")
-            file.writeText(content, Charsets.UTF_8)
+            val file = File(c.storageGuard.chatDir, "laya_${System.currentTimeMillis() / 1000}.md")
+            file.writeText("# ${entry.title}\n\n${entry.body}\n", Charsets.UTF_8)
             _folderStats.value = c.storageGuard.inspectSubfolders()
             _statusMessage.value = "Enregistré : Download/LayaOmni/Chat/${file.name}"
         }
     }
 
-    suspend fun searchMedicalRaw(query: String): String {
-        val medPath = listOf(c.vault.getMedicalDbPath(), "/storage/emulated/0/Download/BDDs/medical_fts.db", "/storage/emulated/0/Download/medical_fts.db")
-            .firstOrNull { File(it).exists() } ?: c.vault.getMedicalDbPath()
-        return c.offlineReader.searchDatabase(medPath, query, limit = 5).getOrElse { "Erreur : ${it.localizedMessage}" }
+    // === MEDICAL BIDIRECTIONNEL & AKINATOR ===
+    fun searchMedicalByDisease(query: String) {
+        if (query.isBlank()) return
+        viewModelScope.launch {
+            _busy.value = true; _medicalAiExplanation.value = null
+            c.medicalAkinator.searchByDiseaseName(query, 12)
+                .onSuccess { list ->
+                    _medicalSearchResults.value = list
+                    _selectedMedicalRecord.value = list.firstOrNull()
+                    if (list.isEmpty()) _statusMessage.value = "Aucune pathologie trouvée pour '$query'."
+                }
+                .onFailure { _statusMessage.value = "Erreur base médicale : ${it.message}" }
+            _busy.value = false
+        }
     }
+
+    fun selectMedicalRecord(rec: MedicalRecord?) {
+        _selectedMedicalRecord.value = rec
+        _medicalAiExplanation.value = null
+    }
+
+    fun startMedicalAkinator(symptoms: String) {
+        if (symptoms.isBlank()) return
+        viewModelScope.launch {
+            _busy.value = true; _medicalAiExplanation.value = null; _selectedMedicalRecord.value = null
+            c.medicalAkinator.startAkinator(symptoms)
+                .onSuccess { _akinatorSession.value = it }
+                .onFailure { _statusMessage.value = it.message ?: "Aucun candidat trouvé." }
+            _busy.value = false
+        }
+    }
+
+    fun answerMedicalAkinator(answer: AkinatorAnswer) {
+        val cur = _akinatorSession.value ?: return
+        _akinatorSession.value = c.medicalAkinator.answerQuestion(cur, answer)
+    }
+
+    fun resetMedicalAkinator() {
+        _akinatorSession.value = null
+        _medicalAiExplanation.value = null
+    }
+
+    fun explainMedicalRecord(rec: MedicalRecord, symptomContext: String = "") {
+        if (_busy.value) return
+        activeTaskJob = viewModelScope.launch {
+            _busy.value = true
+            c.medicalAkinator.explainRecordWithAi(rec, symptomContext)
+                .onSuccess { _medicalAiExplanation.value = it }
+                .onFailure { _statusMessage.value = "Erreur explication IA : ${it.message}" }
+            _busy.value = false
+        }
+    }
+
+    fun exportMedicalPdf(context: Context, title: String, rec: MedicalRecord?, session: AkinatorSession? = null) {
+        viewModelScope.launch {
+            _busy.value = true
+            runCatching {
+                c.medicalAkinator.exportToPdf(title, rec, session, _medicalAiExplanation.value)
+            }.onSuccess { file ->
+                _folderStats.value = c.storageGuard.inspectSubfolders()
+                _statusMessage.value = "PDF médical exporté : ${file.name}"
+                openFile(context, file.absolutePath, "application/pdf")
+            }.onFailure {
+                _statusMessage.value = "Erreur export PDF médical : ${it.message}"
+            }
+            _busy.value = false
+        }
+    }
+
+    suspend fun searchMedicalRaw(query: String): String =
+        c.offlineReader.searchDatabase(c.medicalAkinator.resolveDbPath(), query, limit = 5)
+            .getOrElse { "Erreur : ${it.localizedMessage}" }
+
+    // === SCIENCE MULTI-FICHIERS & MULTI-BASES ===
+    fun addScienceFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val cr = appContext.contentResolver
+            val docs = mutableListOf<LocalSourceDoc>()
+            for (uri in uris) {
+                val mime = cr.getType(uri) ?: ""
+                val name = cr.query(uri, null, null, null, null)?.use { cur ->
+                    val idx = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (cur.moveToFirst() && idx >= 0) cur.getString(idx) else "doc"
+                } ?: "doc"
+                runCatching {
+                    val txt = if (mime == "application/pdf" || name.endsWith(".pdf", true)) {
+                        cr.openInputStream(uri)?.use { c.pdfRenderer.extractTextFromPdfStream(it) }.orEmpty()
+                    } else {
+                        cr.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+                    }
+                    if (txt.isNotBlank()) docs += LocalSourceDoc(name, txt.take(12_000))
+                }.onFailure { _statusMessage.value = "Erreur lecture $name : ${it.message}" }
+            }
+            if (docs.isNotEmpty()) {
+                _scienceLocalFiles.update { cur ->
+                    val byName = cur.associateBy { it.name }.toMutableMap()
+                    docs.forEach { byName[it.name] = it }
+                    byName.values.toList()
+                }
+                _statusMessage.value = "${docs.size} fichier(s) ajouté(s) au Labo Science."
+            }
+        }
+    }
+
+    fun removeScienceFile(index: Int) {
+        _scienceLocalFiles.update { list -> list.filterIndexed { i, _ -> i != index } }
+    }
+
+    fun clearScienceFiles() { _scienceLocalFiles.value = emptyList() }
+
+    fun runMultiScienceResearch(query: String, deliverables: List<String>, sources: List<String>) {
+        val localDocs = _scienceLocalFiles.value
+        if ((query.isBlank() && localDocs.isEmpty()) || _busy.value) return
+        activeTaskJob = viewModelScope.launch {
+            _busy.value = true
+            c.scienceEngine.runMultiResearch(query, deliverables, sources, localDocs) { _progressText.value = it }
+                .onSuccess { reps ->
+                    _folderStats.value = c.storageGuard.inspectSubfolders()
+                    _statusMessage.value = "${reps.size} livrable(s) généré(s) (${reps.firstOrNull()?.docCount ?: 0} sources) dans Science/ !"
+                }
+                .onFailure { c.logger.error("Science", "Échec recherche", it); _statusMessage.value = "Erreur Science : ${it.message}" }
+            _progressText.value = null; _busy.value = false
+        }
+    }
+
+    fun runScienceResearch(query: String, deliverableType: String) =
+        runMultiScienceResearch(query, listOf(deliverableType), SciencePipelineEngine.ALL_SOURCES)
 
     fun scanJobs(extraQuery: String = "") {
         if (_busy.value) return
@@ -457,17 +753,6 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     fun archiveMailDraft(id: String) { viewModelScope.launch { c.db.mailEventDao().archive(id) } }
     fun speakBriefing() { viewModelScope.launch { c.skillRegistry.executeSkillById("voice_briefing", "", c.skillContext) } }
     fun speakLastAnswer() { _chat.value.lastOrNull { !it.isUser }?.let { c.voiceEngine.speakFrench(it.body.take(1000)) } }
-
-    fun runScienceResearch(query: String, deliverableType: String) {
-        if (query.isBlank() || _busy.value) return
-        activeTaskJob = viewModelScope.launch {
-            _busy.value = true
-            c.scienceEngine.runResearch(query, deliverableType) { _progressText.value = it }
-                .onSuccess { c.logger.info("Science", "OK: ${it.pdfPath}"); _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "Livrable prêt (${it.docCount} docs) dans Science/ !" }
-                .onFailure { c.logger.error("Science", "Échec recherche", it); _statusMessage.value = "Erreur Science : ${it.message}" }
-            _progressText.value = null; _busy.value = false
-        }
-    }
 
     fun deleteScienceReport(report: ScienceReportEntity) {
         viewModelScope.launch(Dispatchers.IO) {

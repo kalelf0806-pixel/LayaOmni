@@ -8,6 +8,10 @@ object SkillCatalogSeeder {
         SkillEntity(id = id, name = name, domain = dom, description = desc, keywords = kw, isNative = native, offlineCapable = offline)
 
     suspend fun seedIfEmpty(dao: SkillDao) {
+        dao.insertIgnore(listOf(
+            s("polyglot_coder", "Codeur Polyglotte & Hardware GitHub", "Développement & Code", "Navigue dans les dépôts GitHub (EduPOSIX, learn-c, Rust, Python...), cherche les composants via Serial Number, teste et prépare la compilation cible.", "coder|c|posix|github|serial|hardware|compiler|script", native = true),
+            s("elephant_goldfish", "Google Elephant-Goldfish (EGM)", "Méta-Skills & IA", "Éléphant rédige la spec complète, 3 Goldfish sans mémoire l'auditent à froid sans flatterie avant de durcir et valider.", "elephant|goldfish|egm|spec|audit|architecture", native = true)
+        ))
         if (dao.count() >= 200) return
         val catalog = listOf(
             // === 12 SKILLS NATIFS KOTLIN ===

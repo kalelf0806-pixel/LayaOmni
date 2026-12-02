@@ -43,17 +43,32 @@ class CareerApplicationGenerator(
 
         val prompt = """
 Expert recrutement technique, ATS (Workday/Greenhouse/Taleo) et rédaction executive.
-Détecte la langue de l'offre (FR ou EN) et rédige tout dans cette langue.
+Détecte la langue de l'OFFRE (FR ou EN) et rédige tout sans aucune faute d'orthographe, de grammaire ou de typographie dans cette langue.
+
 RÈGLES ATS & VÉRACITÉ STRICTES :
-1. Appuie-toi UNIQUEMENT sur le CORPUS CARRIÈRE. N'invente rien.
+1. Appuie-toi UNIQUEMENT sur le CORPUS CARRIÈRE et les INFORMATIONS CANDIDAT. N'invente aucune expérience, entreprise, diplôme ou certification absents du corpus.
 2. "role" et "cv.headline" DOIVENT être EXACTEMENT "$targetRole".
-3. Réutilise les mots-clés exacts de l'OFFRE (présents dans le corpus) dans "cv.summary", "cv.highlights", "cv.skills_groups" et "cv.experiences".
-4. Dans la lettre : fournis exactement 4 objets dans "bullets" (le champ "lead" sans ":" final). Dans "signoff", écris uniquement la formule de politesse sans répéter le nom. Ne cite jamais un job board.
-5. Inclus 4 expériences dans "cv.experiences" (3 réalisations chacune), et au moins 2 entrées dans "cv.education" (Master 2 + Certification PSM I). Garde les sigles en majuscules propres (Python, IA, SQL, MLOps).
+3. Adapte précisément la lettre et le CV à l'ENTREPRISE ("${job.company}"), au LIEU ("${job.location}"), au POSTE ("$targetRole") et aux EXIGENCES de l'OFFRE : réutilise les mots-clés exacts de l'OFFRE (présents dans le corpus) dans "cv.summary", "cv.highlights", "cv.skills_groups", "cv.experiences" et la lettre.
+4. Lettre de motivation :
+   - "salutation" : "Madame, Monsieur," (FR) ou "Dear Hiring Manager," (EN).
+   - "opening" : accroche personnalisée mentionnant l'entreprise et le poste exact.
+   - "tech_paragraph" & "leadership_paragraph" : relient directement les réalisations vérifiables du corpus aux besoins de la fiche de poste.
+   - "bullets" : exactement 4 apports clés ("lead" court sans ":" final, "detail" chiffré/concret).
+   - "closing" : phrase de disponibilité et proposition d'entretien.
+   - "signoff" : uniquement la formule de politesse ("Bien cordialement," en FR ou "Sincerely," en EN) SANS répéter le nom du candidat. Ne cite jamais un job board.
+5. CV :
+   - 4 expériences pertinentes dans "cv.experiences" (3 réalisations percutantes chacune, alignées sur l'offre).
+   - Dans "cv.education", inclus fidèlement les diplômes et certifications présents dans le CORPUS CARRIÈRE (ex: Master 2, ITIL, PSM I, etc., uniquement ceux présents dans le corpus).
+   - Garde les sigles propres (Python, IA, SQL, MLOps, ITIL, PSM I, CI/CD, RAG, RQTH).
 6. Réponds STRICTEMENT en JSON valide (guillemets doubles partout, aucune virgule en trop).
 
 Schéma JSON :
-{"lang":"FR","company":"","role":"$targetRole","subject":"Candidature au poste de $targetRole","salutation":"","opening":"","tech_paragraph":"","leadership_paragraph":"","bullets":[{"lead":"","detail":""}],"closing":"","signoff":"","cv":{"headline":"$targetRole","summary":"","highlights":["","","",""],"experiences":[{"role":"","company":"","period":"","bullets":["","",""]}],"skills_groups":[{"category":"","items":""}],"education":[""],"languages":""}}
+{"lang":"FR","company":"","role":"$targetRole","subject":"Candidature au poste de $targetRole","salutation":"Madame, Monsieur,","opening":"","tech_paragraph":"","leadership_paragraph":"","bullets":[{"lead":"","detail":""}],"closing":"","signoff":"Bien cordialement,","cv":{"headline":"$targetRole","summary":"","highlights":["","","",""],"experiences":[{"role":"","company":"","period":"","bullets":["","",""]}],"skills_groups":[{"category":"","items":""}],"education":[""],"languages":""}}
+
+INFORMATIONS CANDIDAT :
+Nom : ${profile.fullName}
+Coordonnées : ${profile.contactLine} | ${profile.address}
+Statut / Mobilité : ${profile.availabilityBadge}
 
 CORPUS CARRIÈRE :
 ${profile.corpusText}
@@ -81,26 +96,84 @@ ${job.summary}
             c.isNotBlank() && !Regex("^(free[- ]?work|hello[- ]?work|arbeitnow|france\\s*travail|linkedin|super\\s*recruteur)$", RegexOption.IGNORE_CASE).matches(c.trim())
         }.orEmpty().trim()
 
-        val parsed = base.copy(
-            company = cleanCompany,
-            role = targetRole,
-            subject = base.subject.ifBlank { if (base.lang.equals("EN", true)) "Application for $targetRole" else "Candidature au poste de $targetRole" },
-            cv = base.cv.copy(headline = targetRole)
-        )
+        val isEn = base.lang.equals("EN", ignoreCase = true)
+        val parsed = sanitizeApplication(base, cleanCompany, targetRole, isEn)
 
         val slugRole = targetRole.replace(Regex("[^A-Za-zÀ-ÿ0-9]+"), "_").trim('_').take(36).ifBlank { "Poste" }
         val slugComp = cleanCompany.replace(Regex("[^A-Za-zÀ-ÿ0-9]+"), "_").trim('_').take(20)
         val folderName = listOf(slugRole, slugComp, job.uid.take(6)).filter { it.isNotBlank() }.joinToString("_")
         val outDir = File(storageGuard.candidaturesDir, folderName).apply { mkdirs() }
 
-        val isEn = parsed.lang.equals("EN", ignoreCase = true)
         val cvFile = File(outDir, "Ali_Bennoura_${slugRole}_${if (isEn) "Resume" else "CV"}.pdf")
         val clFile = File(outDir, "Ali_Bennoura_${slugRole}_${if (isEn) "CoverLetter" else "Lettre"}.pdf")
 
         pdfRenderer.renderBlocksToPdf(buildCvBlocks(profile, parsed, isEn), cvFile)
-        pdfRenderer.renderBlocksToPdf(buildLetterBlocks(profile, parsed, isEn), clFile)
+        pdfRenderer.renderBlocksToPdf(buildLetterBlocks(profile, job, parsed, isEn), clFile)
         jobDao.updateArtifacts(job.uid, JobStatus.PDF_READY, cvFile.absolutePath, clFile.absolutePath)
         return Result.success(cvFile to clFile)
+    }
+
+    private fun sanitizeApplication(d: GeneratedApplicationJson, cleanCompany: String, targetRole: String, isEn: Boolean): GeneratedApplicationJson {
+        return d.copy(
+            company = cleanCompany,
+            role = targetRole,
+            subject = cleanTypo(d.subject).ifBlank {
+                if (isEn) "Application for $targetRole" else "Candidature au poste de $targetRole"
+            },
+            salutation = cleanTypo(d.salutation).ifBlank {
+                if (isEn) "Dear Hiring Manager," else "Madame, Monsieur,"
+            }.let { if (it.endsWith(",") || it.endsWith(":")) it else "$it," },
+            opening = cleanTypo(d.opening),
+            tech_paragraph = cleanTypo(d.tech_paragraph),
+            leadership_paragraph = cleanTypo(d.leadership_paragraph),
+            bullets = d.bullets.map { b ->
+                LetterBullet(
+                    lead = cleanTypo(b.lead).trimEnd(':', ';', '-', ' '),
+                    detail = cleanTypo(b.detail)
+                )
+            },
+            closing = cleanTypo(d.closing).ifBlank {
+                if (isEn) "I would welcome the opportunity to discuss how my experience can contribute to your team."
+                else "Je me tiens à votre entière disposition pour un entretien afin d'échanger sur ma contribution à vos projets."
+            },
+            signoff = cleanTypo(d.signoff),
+            cv = d.cv.copy(
+                headline = targetRole,
+                summary = cleanTypo(d.cv.summary),
+                highlights = d.cv.highlights.map { cleanTypo(it) },
+                experiences = d.cv.experiences.map { e ->
+                    e.copy(
+                        role = cleanTypo(e.role),
+                        company = cleanTypo(e.company),
+                        period = cleanTypo(e.period),
+                        bullets = e.bullets.map { cleanTypo(it) }
+                    )
+                },
+                skills_groups = d.cv.skills_groups.map { g ->
+                    g.copy(category = cleanTypo(g.category).trimEnd(':', ' '), items = cleanTypo(g.items))
+                },
+                education = d.cv.education.map { cleanTypo(it) },
+                languages = cleanTypo(d.cv.languages)
+            )
+        )
+    }
+
+    private fun cleanTypo(raw: String): String {
+        var s = raw
+            .replace(Regex("\\s{2,}"), " ")
+            .replace(Regex("\\s+([,;\\.])"), "$1")
+            .replace(Regex(":\\s*:"), ":")
+            .trim()
+        val acronyms = mapOf(
+            Regex("\\bitil\\b", RegexOption.IGNORE_CASE) to "ITIL",
+            Regex("\\bpsm\\s*[1i]\\b", RegexOption.IGNORE_CASE) to "PSM I",
+            Regex("\\bsql\\b", RegexOption.IGNORE_CASE) to "SQL",
+            Regex("\\bmlops\\b", RegexOption.IGNORE_CASE) to "MLOps",
+            Regex("\\bci/cd\\b", RegexOption.IGNORE_CASE) to "CI/CD",
+            Regex("\\brqth\\b", RegexOption.IGNORE_CASE) to "RQTH"
+        )
+        for ((rx, rep) in acronyms) s = rx.replace(s, rep)
+        return s
     }
 
     private fun normalizeJobTitle(raw: String): String {
@@ -139,13 +212,22 @@ ${job.summary}
             e.bullets.take(4).filter { it.isNotBlank() }.forEach { add(PdfBlock.Bullet("", it)) }
         }
         add(PdfBlock.Section(if (isEn) "EDUCATION & CERTIFICATIONS" else "FORMATION & CERTIFICATIONS"))
-        d.cv.education.take(4).filter { it.isNotBlank() }.forEach { add(PdfBlock.Bullet("", it)) }
+        d.cv.education.take(5).filter { it.isNotBlank() }.forEach { add(PdfBlock.Bullet("", it)) }
         if (d.cv.languages.isNotBlank()) { add(PdfBlock.Section(if (isEn) "LANGUAGES" else "LANGUES")); add(PdfBlock.Paragraph(d.cv.languages)) }
     }
 
-    private fun buildLetterBlocks(profile: CareerProfileEntity, d: GeneratedApplicationJson, isEn: Boolean): List<PdfBlock> = buildList {
+    private fun buildLetterBlocks(profile: CareerProfileEntity, job: JobEntity, d: GeneratedApplicationJson, isEn: Boolean): List<PdfBlock> = buildList {
         val dateStr = SimpleDateFormat(if (isEn) "MMMM dd, yyyy" else "dd/MM/yyyy", if (isEn) Locale.ENGLISH else Locale.FRENCH).format(Date())
-        add(PdfBlock.Header(profile.fullName, "", "${profile.address}\n${profile.contactLine}", profile.availabilityBadge, "Paris, $dateStr${if (d.company.isNotBlank()) "\n${d.company}" else ""}"))
+        val rightDest = buildString {
+            append("Paris, ").append(dateStr)
+            if (d.company.isNotBlank()) {
+                append("\n").append(d.company)
+                if (job.location.isNotBlank() && !d.company.contains(job.location, ignoreCase = true)) {
+                    append(" — ").append(job.location.take(28))
+                }
+            }
+        }
+        add(PdfBlock.Header(profile.fullName, "", "${profile.address}\n${profile.contactLine}", profile.availabilityBadge, rightDest))
         if (d.subject.isNotBlank()) add(PdfBlock.HighlightBox(d.subject))
         if (d.salutation.isNotBlank()) add(PdfBlock.Paragraph(d.salutation))
         if (d.opening.isNotBlank()) add(PdfBlock.Paragraph(d.opening))
@@ -156,8 +238,17 @@ ${job.summary}
             d.bullets.take(4).filter { it.lead.isNotBlank() && it.detail.isNotBlank() }.forEach { add(PdfBlock.Bullet(it.lead, it.detail)) }
         }
         if (d.closing.isNotBlank()) add(PdfBlock.Paragraph(d.closing))
-        val cleanSign = d.signoff.replace(profile.fullName, "", ignoreCase = true).trim()
-        if (cleanSign.isNotBlank()) add(PdfBlock.Paragraph(cleanSign))
+
+        val rawSign = d.signoff
+            .replace(profile.fullName, "", ignoreCase = true)
+            .replace(Regex("^[-–—,:\\s]+"), "")
+            .trim()
+        val finalSignoff = when {
+            rawSign.isBlank() -> if (isEn) "Sincerely," else "Bien cordialement,"
+            rawSign.endsWith(",") || rawSign.endsWith(".") -> rawSign
+            else -> "$rawSign,"
+        }
+        add(PdfBlock.Paragraph(finalSignoff))
         add(PdfBlock.Paragraph("", boldPrefix = profile.fullName))
     }
 }

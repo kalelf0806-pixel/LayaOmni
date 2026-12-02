@@ -4,83 +4,359 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bennoura.laya.core.db.SkillEntity
 import com.bennoura.laya.ui.LayaViewModel
+import kotlinx.coroutines.delay
+
+private enum class SkillFilterMode(val label: String) {
+    ESSENTIALS("Essentiels"),
+    NATIVE("Natifs"),
+    FACTORY("Factory"),
+    FAVORITES("Favoris ⭐"),
+    ALL("Tous")
+}
+
+private data class QuickTile(
+    val title: String,
+    val subtitle: String,
+    val skill: SkillEntity? = null,
+    val specialAction: String? = null
+)
 
 @Composable
-fun DirectoryScreen(vm: LayaViewModel) {
+fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
     val skills by vm.allSkills.collectAsState()
+    val pinnedIds by vm.pinnedSkillIds.collectAsState()
+    val quota by vm.quotaDashboard.collectAsState()
     val toolRes by vm.toolResult.collectAsState()
     val folderStats by vm.folderStats.collectAsState()
     val busy by vm.busy.collectAsState()
+    val ctx = LocalContext.current
 
     var search by remember { mutableStateOf("") }
-    var selectedDomain by remember { mutableStateOf("Tous") }
+    var filterMode by remember { mutableStateOf(SkillFilterMode.ESSENTIALS) }
+    var expandedDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedSkill by remember { mutableStateOf<SkillEntity?>(null) }
     var showFactory by remember { mutableStateOf(false) }
     var showFiles by remember { mutableStateOf(false) }
+    var showQuotaDetails by remember { mutableStateOf(false) }
 
-    val domains = remember(skills) { listOf("Tous") + skills.map { it.domain }.distinct().sorted() }
-    val filtered = remember(skills, search, selectedDomain) {
-        val q = search.trim().lowercase()
-        skills.filter { s ->
-            (selectedDomain == "Tous" || s.domain == selectedDomain) &&
-                (q.isEmpty() || q in s.name.lowercase() || q in s.domain.lowercase() || q in s.description.lowercase() || q in s.keywords.lowercase())
+    LaunchedEffect(Unit) {
+        if (quota == null) vm.refreshQuotaDashboard(forceDiscover = false)
+    }
+
+    var nowTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(quota?.nextResetEpochMs) {
+        while (true) {
+            nowTick = System.currentTimeMillis()
+            delay(30_000L)
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(10.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Outils (${filtered.size})", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = { showFiles = !showFiles }) { Text("Dossiers") }
-                Button(onClick = { showFactory = true }, enabled = !busy) { Text("+ Factory") }
+    val immediateNoArgIds = remember {
+        setOf("gemini_quota_diag", "device_health", "storage_cleaner", "voice_briefing", "imap_sync", "job_radar")
+    }
+
+    val quickTiles = remember(skills, pinnedIds) {
+        val byId = skills.associateBy { it.id }
+        val pinnedTiles = pinnedIds.mapNotNull { id ->
+            byId[id]?.let { sk ->
+                val shortTitle = when (sk.id) {
+                    "gemini_quota_diag" -> "Quotas 0-Token"
+                    "device_health" -> "Santé RAM"
+                    "storage_cleaner" -> "Nettoyer"
+                    "polyglot_coder" -> "Codeur GitHub"
+                    "elephant_goldfish" -> "Elephant-Goldfish"
+                    "medical_fts_lookup" -> "Médical FTS"
+                    else -> sk.name
+                }
+                QuickTile(shortTitle, if (sk.id in immediateNoArgIds) "1 tap" else "Ouvrir", skill = sk)
             }
         }
+        pinnedTiles + listOf(
+            QuickTile("Dossiers", "Stockage Laya", specialAction = "FOLDERS"),
+            QuickTile("+ Skill Factory", "Créer outil IA", specialAction = "FACTORY")
+        )
+    }
 
+    val filtered = remember(skills, search, filterMode, pinnedIds) {
+        val q = search.trim().lowercase()
+        skills.filter { s ->
+            val matchText = q.isEmpty() || q in s.name.lowercase() || q in s.domain.lowercase() ||
+                q in s.description.lowercase() || q in s.keywords.lowercase()
+            val matchFilter = if (q.isNotEmpty()) {
+                true
+            } else when (filterMode) {
+                SkillFilterMode.ESSENTIALS -> s.isNative || s.isDynamic || s.id in pinnedIds
+                SkillFilterMode.NATIVE -> s.isNative
+                SkillFilterMode.FACTORY -> s.isDynamic
+                SkillFilterMode.FAVORITES -> s.id in pinnedIds
+                SkillFilterMode.ALL -> true
+            }
+            matchText && matchFilter
+        }
+    }
+
+    val groupedByDomain = remember(filtered) {
+        filtered.groupBy { it.domain }.entries.sortedBy { it.key }
+    }
+
+    fun launchSkillOrDialog(sk: SkillEntity) {
+        if (sk.id in immediateNoArgIds && sk.defaultArg.isBlank()) {
+            vm.runToolInDirectory(sk.id, "")
+        } else {
+            selectedSkill = sk
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // 1. En-tête + indicateur
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Outils (${filtered.size}/${skills.size})", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { showFiles = !showFiles }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Dossiers") }
+                    Button(onClick = { showFactory = true }, enabled = !busy, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("+ Factory") }
+                }
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+        }
+
+        // 2. Carte Dossiers (optionnelle)
         if (showFiles) {
-            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Column(Modifier.padding(10.dp)) {
-                    Text("Stockage Download/LayaOmni/", style = MaterialTheme.typography.labelLarge)
-                    folderStats.forEach { st ->
-                        Text("• ${st.name}/ : ${st.fileCount} fichier(s) (${"%.2f".format(st.sizeBytes / 1048576.0)} Mo)", style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = { vm.purgeRamAndTemp() }) { Text("Vider Temp/ & Libérer RAM") }
-                }
-            }
-        }
-
-        toolRes?.let { res ->
-            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-                Column(Modifier.padding(10.dp)) {
-                    Text("${res.title} ${if (res.meta.isNotBlank()) "(${res.meta})" else ""}", style = MaterialTheme.typography.labelLarge)
-                    Text(res.body.take(1500), style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
-        OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), label = { Text("Rechercher un outil...") }, singleLine = true)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-            items(domains) { dom -> FilterChip(selected = selectedDomain == dom, onClick = { selectedDomain = dom }, label = { Text(dom) }) }
-        }
-
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(filtered, key = { it.id }) { s ->
-                Card(onClick = { selectedSkill = s }, modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(Modifier.weight(1f)) {
-                            val badge = when { s.isNative -> "NATIF"; s.isDynamic -> "FACTORY"; else -> "IA" }
-                            Text("${s.name}  [$badge • ${s.domain}]", style = MaterialTheme.typography.titleSmall)
-                            Text(s.description, style = MaterialTheme.typography.bodySmall)
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text("Stockage Download/LayaOmni/", style = MaterialTheme.typography.labelLarge)
+                        folderStats.forEach { st ->
+                            Text("• ${st.name}/ : ${st.fileCount} fichier(s) (${"%.2f".format(st.sizeBytes / 1048576.0)} Mo)", style = MaterialTheme.typography.bodySmall)
                         }
-                        if (s.isDynamic) IconButton(onClick = { vm.deleteDynamicSkill(s.id) }) { Icon(Icons.Default.Delete, "Supprimer") }
+                        TextButton(onClick = { vm.purgeRamAndTemp() }) { Text("Vider Temp/ & Libérer RAM") }
+                    }
+                }
+            }
+        }
+
+        // 3. Résultat d'exécution avec Copier / Quitter / Sauver
+        toolRes?.let { res ->
+            item {
+                Card(
+                    Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Column(Modifier.padding(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${res.title}${if (res.meta.isNotBlank()) " (${res.meta})" else ""}",
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row {
+                                IconButton(onClick = { vm.copyText(ctx, res.title, res.body) }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Default.ContentCopy, "Copier", Modifier.size(16.dp))
+                                }
+                                IconButton(onClick = { vm.saveEntryAsFile(res) }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Default.Download, "Sauver", Modifier.size(16.dp))
+                                }
+                                IconButton(onClick = { vm.exitActiveSkill() }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Default.Close, "Quitter", Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        Box(Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
+                            SelectionContainer {
+                                Text(res.body.take(8000), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { vm.exitActiveSkill() }) { Text("Quitter / Fermer le skill") }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Carte Visuelle Quotas 0-Token
+        item {
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Quotas Gemini 0-Token", style = MaterialTheme.typography.titleSmall)
+                            val qState = quota
+                            if (qState != null) {
+                                val remMs = (qState.nextResetEpochMs - nowTick).coerceAtLeast(0L)
+                                val hrs = remMs / 3_600_000L
+                                val mins = (remMs % 3_600_000L) / 60_000L
+                                Text("Reset dans ${hrs}h ${"%02d".format(mins)}m (${qState.nextResetParisLabel}) • PT ${qState.pacificDay}", style = MaterialTheme.typography.labelSmall)
+                            } else {
+                                Text("Chargement des quotas...", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        Row {
+                            IconButton(onClick = { showQuotaDetails = !showQuotaDetails }, modifier = Modifier.size(32.dp)) {
+                                Icon(if (showQuotaDetails) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, "Détails", Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { vm.refreshQuotaDashboard(forceDiscover = true) }, enabled = quota?.loading != true, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.Refresh, "Actualiser 0-Token", Modifier.size(18.dp))
+                            }
+                        }
+                    }
+
+                    val qState = quota
+                    if (qState?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+                    if (qState != null && qState.keys.isEmpty() && !qState.loading) {
+                        Text("Aucune clé API Gemini configurée dans Système.", style = MaterialTheme.typography.bodySmall)
+                    } else if (qState != null) {
+                        qState.keys.forEach { k ->
+                            val ratio = if (k.geminiTotalRpd > 0) (k.geminiRemainingRpd.toFloat() / k.geminiTotalRpd.toFloat()).coerceIn(0f, 1f) else 0f
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Clé #${k.keyIndex} • ${k.activeModels}/${k.totalModels} modèles actifs", style = MaterialTheme.typography.labelMedium)
+                                    Text("Flash/Pro: ${k.geminiRemainingRpd}/${k.geminiTotalRpd} RPD", style = MaterialTheme.typography.labelSmall)
+                                }
+                                LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
+                                val extras = buildList {
+                                    if (k.gemmaTotalRpd > 0) add("Gemma API: ${k.gemmaRemainingRpd}/${k.gemmaTotalRpd}")
+                                    if (k.blockedCount > 0) add("${k.blockedCount} bloqué(s)")
+                                    if (k.cooldownCount > 0) add("${k.cooldownCount} cooldown")
+                                }.joinToString(" • ")
+                                if (extras.isNotBlank()) Text(extras, style = MaterialTheme.typography.labelSmall)
+
+                                if (showQuotaDetails) {
+                                    k.models.take(6).forEach { m ->
+                                        val stTag = when {
+                                            m.blocked -> "BLOQUÉ"
+                                            m.cooldownSec > 0 -> "CD ${m.cooldownSec}s"
+                                            else -> "${m.remaining}/${m.rpdLimit}"
+                                        }
+                                        Text("   • ${m.id} : $stTag", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                        if (qState.liveAudioModels.isNotEmpty()) {
+                            Text("API Live (Illimités) : ${qState.liveAudioModels.joinToString(", ")}", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Bloc Accès Rapide / Épinglés ⭐ (grille 2 colonnes)
+        item {
+            Text("Accès Rapide / Épinglés ⭐", style = MaterialTheme.typography.titleSmall)
+        }
+        items(quickTiles.chunked(2)) { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { tile ->
+                    FilledTonalButton(
+                        onClick = {
+                            when {
+                                tile.skill != null -> launchSkillOrDialog(tile.skill)
+                                tile.specialAction == "FOLDERS" -> showFiles = !showFiles
+                                tile.specialAction == "FACTORY" -> showFactory = true
+                            }
+                        },
+                        enabled = !busy || tile.specialAction == "FOLDERS",
+                        modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(tile.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                            Text(tile.subtitle, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+
+        // 6. Recherche + Filtres
+        item {
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Rechercher parmi ${skills.size} outils...") },
+                singleLine = true,
+                trailingIcon = {
+                    if (search.isNotEmpty()) IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Effacer") }
+                }
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                items(SkillFilterMode.entries) { m ->
+                    FilterChip(selected = filterMode == m, onClick = { filterMode = m }, label = { Text(m.label) })
+                }
+            }
+        }
+
+        // 7. Groupement par Domaines repliables
+        groupedByDomain.forEach { (domain, list) ->
+            val isExpanded = search.isNotBlank() || domain in expandedDomains
+            item(key = "hdr_$domain") {
+                ElevatedCard(
+                    onClick = {
+                        expandedDomains = if (domain in expandedDomains) expandedDomains - domain else expandedDomains + domain
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("$domain (${list.size})", style = MaterialTheme.typography.titleSmall)
+                        Icon(if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, "Replier")
+                    }
+                }
+            }
+            if (isExpanded) {
+                items(list, key = { it.id }) { s ->
+                    val isPinned = s.id in pinnedIds
+                    Card(onClick = { launchSkillOrDialog(s) }, modifier = Modifier.fillMaxWidth().padding(start = 6.dp)) {
+                        Row(Modifier.padding(10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                val badge = when { s.isNative -> "NATIF"; s.isDynamic -> "FACTORY"; else -> "IA" }
+                                Text("${s.name}  [$badge]", style = MaterialTheme.typography.titleSmall)
+                                Text(s.description, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Row {
+                                IconButton(onClick = { vm.togglePinSkill(s.id) }) {
+                                    Icon(
+                                        if (isPinned) Icons.Default.Star else Icons.Default.StarBorder,
+                                        "Épingler",
+                                        tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (s.isDynamic) {
+                                    IconButton(onClick = { vm.deleteDynamicSkill(s.id) }) { Icon(Icons.Default.Delete, "Supprimer") }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -88,7 +364,7 @@ fun DirectoryScreen(vm: LayaViewModel) {
     }
 
     selectedSkill?.let { skill ->
-        var arg by remember { mutableStateOf(skill.defaultArg) }
+        var arg by remember(skill.id) { mutableStateOf(skill.defaultArg) }
         AlertDialog(
             onDismissRequest = { selectedSkill = null },
             title = { Text(skill.name) },
@@ -96,10 +372,26 @@ fun DirectoryScreen(vm: LayaViewModel) {
                 Column {
                     Text(skill.description, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(arg, { arg = it }, label = { Text("Paramètre / entrée") })
+                    OutlinedTextField(arg, { arg = it }, label = { Text("Paramètre / entrée (optionnel)") }, maxLines = 4)
                 }
             },
-            confirmButton = { Button(onClick = { val sid = skill.id; selectedSkill = null; vm.runToolInDirectory(sid, arg) }) { Text("Exécuter ici") } },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = {
+                        val sk = skill
+                        val a = arg
+                        selectedSkill = null
+                        vm.activateSkillInChat(sk)
+                        onOpenAssistant()
+                        if (a.isNotBlank()) vm.sendChatMessage(a)
+                    }) { Text("Dans Laya") }
+                    Button(onClick = {
+                        val sid = skill.id
+                        selectedSkill = null
+                        vm.runToolInDirectory(sid, arg)
+                    }) { Text("Exécuter ici") }
+                }
+            },
             dismissButton = { TextButton(onClick = { selectedSkill = null }) { Text("Fermer") } }
         )
     }

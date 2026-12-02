@@ -27,7 +27,7 @@ import com.bennoura.laya.core.security.AppThemeMode
 import com.bennoura.laya.ui.screens.*
 
 class MainActivity : ComponentActivity() {
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val container = (application as LayaApplication).container
@@ -87,7 +87,13 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 ) { padding ->
-                    Column(Modifier.padding(padding).fillMaxSize()) {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(padding)
+                            .consumeWindowInsets(padding)
+                            .imePadding()
+                    ) {
                         if (!hasFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                             Card(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
@@ -102,12 +108,12 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        Box(Modifier.weight(1f)) {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
                             when (tab) {
                                 0 -> AssistantScreen(vm)
                                 1 -> CareerScreen(vm)
                                 2 -> ScienceScreen(vm)
-                                3 -> DirectoryScreen(vm)
+                                3 -> DirectoryScreen(vm, onOpenAssistant = { tab = 0 })
                                 4 -> SettingsScreen(vm)
                             }
                         }

@@ -10,9 +10,11 @@ import com.bennoura.laya.core.storage.*
 import com.bennoura.laya.core.voice.VoiceBriefingEngine
 import com.bennoura.laya.core.voice.WavAudioRecorder
 import com.bennoura.laya.skills.career.*
+import com.bennoura.laya.skills.coder.PolyglotCoderEngine
 import com.bennoura.laya.skills.core.*
 import com.bennoura.laya.skills.nativeimpl.*
 import com.bennoura.laya.skills.outlook.OutlookImapEngine
+import com.bennoura.laya.skills.science.MedicalAkinatorEngine
 import com.bennoura.laya.skills.science.SciencePipelineEngine
 import kotlinx.coroutines.*
 import okhttp3.ConnectionPool
@@ -23,7 +25,6 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Timeouts etendus (180s read / 210s total) pour syntheses Science et CV/LM longs
     val httpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
@@ -49,13 +50,24 @@ class AppContainer(context: Context) {
     val appGenerator = CareerApplicationGenerator(aiRouter, db.careerProfileDao(), db.jobDao(), pdfRenderer, storageGuard)
     val outlookImap = OutlookImapEngine(httpClient, vault, aiRouter, db.jobDao(), db.mailEventDao(), appGenerator)
     val scienceEngine = SciencePipelineEngine(httpClient, aiRouter, db.scienceReportDao(), pdfRenderer, storageGuard)
+    val medicalAkinator = MedicalAkinatorEngine(vault, offlineReader, aiRouter, pdfRenderer, storageGuard)
+    val polyglotCoder = PolyglotCoderEngine(httpClient, vault, aiRouter, storageGuard)
     val dynamicFactory = DynamicSkillFactory(aiRouter, db.skillDao())
 
     private val nativeSkills = listOf(
-        JobRadarNativeSkill(), ImapSyncNativeSkill(outlookImap), VoiceBriefingNativeSkill(db.jobDao(), db.mailEventDao(), voiceEngine),
-        ScienceResearchNativeSkill(scienceEngine), MedicalFtsNativeSkill(vault, offlineReader),
-        WebScrapeNativeSkill(), PingDiagNativeSkill(), WeatherNativeSkill(),
-        StorageCleanerNativeSkill(localGemma, voiceEngine), DeviceHealthNativeSkill(appContext), GeminiQuotaDiagNativeSkill(vault, discovery)
+        JobRadarNativeSkill(),
+        ImapSyncNativeSkill(outlookImap),
+        VoiceBriefingNativeSkill(db.jobDao(), db.mailEventDao(), voiceEngine),
+        ScienceResearchNativeSkill(scienceEngine),
+        MedicalFtsNativeSkill(medicalAkinator),
+        PolyglotCoderNativeSkill(polyglotCoder),
+        ElephantGoldfishNativeSkill(),
+        WebScrapeNativeSkill(),
+        PingDiagNativeSkill(),
+        WeatherNativeSkill(),
+        StorageCleanerNativeSkill(localGemma, voiceEngine),
+        DeviceHealthNativeSkill(appContext),
+        GeminiQuotaDiagNativeSkill(vault, discovery)
     )
 
     val skillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills)

@@ -20,6 +20,7 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 
 data class ScienceDoc(val id: String, val repo: String, val title: String, val summary: String, val url: String)
+data class LocalSourceDoc(val name: String, val text: String)
 
 class SciencePipelineEngine(
     private val http: OkHttpClient,
@@ -30,64 +31,114 @@ class SciencePipelineEngine(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun runResearch(rawQuery: String, deliverableType: String = "Synthese_Scientifique", onProgress: (String) -> Unit): Result<ScienceReportEntity> =
-        withContext(Dispatchers.IO) {
-            if (rawQuery.isBlank()) return@withContext Result.failure(IllegalArgumentException("Requête vide."))
-            try {
+    companion object {
+        val ALL_SOURCES = listOf("arXiv", "HAL", "Zenodo", "SemanticScholar", "CyberLeninka", "EuropePMC")
+        val ALL_DELIVERABLES = listOf("Synthese_Scientifique", "Brevet_PCT", "Norme_ISO", "ASD_STE100")
+    }
+
+    suspend fun runResearch(
+        rawQuery: String,
+        deliverableType: String = "Synthese_Scientifique",
+        onProgress: (String) -> Unit
+    ): Result<ScienceReportEntity> =
+        runMultiResearch(
+            rawQuery = rawQuery,
+            deliverableTypes = listOf(deliverableType),
+            selectedSources = ALL_SOURCES,
+            localFiles = emptyList(),
+            onProgress = onProgress
+        ).map { it.first() }
+
+    suspend fun runMultiResearch(
+        rawQuery: String,
+        deliverableTypes: List<String>,
+        selectedSources: List<String>,
+        localFiles: List<LocalSourceDoc>,
+        onProgress: (String) -> Unit
+    ): Result<List<ScienceReportEntity>> = withContext(Dispatchers.IO) {
+        val queryEff = rawQuery.trim().ifBlank {
+            if (localFiles.isNotEmpty()) "Analyse croisée de ${localFiles.size} document(s) locaux" else ""
+        }
+        if (queryEff.isBlank()) return@withContext Result.failure(IllegalArgumentException("Précise un sujet ou sélectionne au moins un fichier."))
+        val deliverables = deliverableTypes.ifEmpty { listOf("Synthese_Scientifique") }
+        val sources = selectedSources
+
+        try {
+            val harvestedDocs = mutableListOf<ScienceDoc>()
+            if (sources.isNotEmpty() && rawQuery.isNotBlank()) {
                 onProgress("1/3 Traduction multilingue (Gemini)...")
                 val trJson = aiRouter.generate(
                     "Traduis cette requête scientifique en anglais (en), français (fr) et russe (ru). JSON strict: {\"en\":\"...\",\"fr\":\"...\",\"ru\":\"...\"} pour : \"$rawQuery\"",
                     mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0, allowLocalFallback = false
-                ).getOrElse { return@withContext Result.failure(it) }
+                ).getOrNull()
 
-                val trObj = runCatching { json.parseToJsonElement(trJson.text).jsonObject }.getOrNull()
+                val trObj = trJson?.let { runCatching { json.parseToJsonElement(it.text).jsonObject }.getOrNull() }
                 val enQ = trObj?.get("en")?.jsonPrimitive?.content ?: rawQuery
                 val frQ = trObj?.get("fr")?.jsonPrimitive?.content ?: rawQuery
                 val ruQ = trObj?.get("ru")?.jsonPrimitive?.content ?: enQ
 
-                onProgress("2/3 Moisson parallèle (5 bases sans OpenAlex)...")
-                val allDocs = listOf(
-                    async { fetchArxiv(enQ) }, async { fetchHal(frQ) },
-                    async { fetchZenodo(enQ) }, async { fetchSemanticScholar(enQ) }, async { fetchCyberLeninka(ruQ) }
-                ).awaitAll().flatten()
+                onProgress("2/3 Moisson parallèle (${sources.size} base(s))...")
+                val jobs = mutableListOf<Deferred<List<ScienceDoc>>>()
+                if ("arXiv" in sources) jobs += async { fetchArxiv(enQ) }
+                if ("HAL" in sources) jobs += async { fetchHal(frQ) }
+                if ("Zenodo" in sources) jobs += async { fetchZenodo(enQ) }
+                if ("SemanticScholar" in sources) jobs += async { fetchSemanticScholar(enQ) }
+                if ("CyberLeninka" in sources) jobs += async { fetchCyberLeninka(ruQ) }
+                if ("EuropePMC" in sources) jobs += async { fetchEuropePmc(enQ) }
 
                 val dedup = linkedMapOf<String, ScienceDoc>()
-                for (d in allDocs) {
+                for (d in jobs.awaitAll().flatten()) {
                     val k = d.title.lowercase().replace(Regex("\\W+"), "")
                     if (k.length > 6 && k !in dedup && d.summary.isNotBlank()) dedup[k] = d
                 }
-                val corpusDocs = dedup.values.take(35)
-                if (corpusDocs.isEmpty()) return@withContext Result.failure(IllegalStateException("Aucun document exploitable trouvé."))
+                harvestedDocs += dedup.values.take(30)
+            }
 
-                val corpusText = corpusDocs.joinToString("\n\n") { "=== [DOC:${it.id} | ${it.repo}] ===\nTitre: ${it.title}\nRésumé: ${it.summary.take(1100)}" }.take(42_000)
-                onProgress("3/3 Synthèse experte (${corpusDocs.size} docs)...")
-                val instruction = when (deliverableType) {
+            val localDocs = localFiles.mapIndexed { idx, lf ->
+                ScienceDoc("LOCAL_${idx + 1}_${lf.name}", "FichierLocal", lf.name, lf.text.take(4500), "")
+            }
+            val combined = localDocs + harvestedDocs
+            if (combined.isEmpty()) return@withContext Result.failure(IllegalStateException("Aucun document exploitable trouvé."))
+
+            val corpusText = combined.joinToString("\n\n") {
+                "=== [DOC:${it.id} | ${it.repo}] ===\nTitre: ${it.title}\nContenu: ${it.summary.take(2200)}"
+            }.take(45_000)
+
+            val created = mutableListOf<ScienceReportEntity>()
+            val slug = queryEff.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').take(26).ifBlank { "science" }
+
+            deliverables.forEachIndexed { idx, deliv ->
+                onProgress("3/3 Livrable ${idx + 1}/${deliverables.size} ($deliv • ${combined.size} sources)...")
+                val instruction = when (deliv) {
                     "Brevet_PCT" -> "Rédige un projet de dépôt de brevet PCT/OMPI (Titre, Domaine, État de la technique, Exposé, Revendications, Abrégé) citant [DOC:...]."
                     "Norme_ISO" -> "Rédige une spécification technique normative ISO/IEC structurée citant [DOC:...]."
                     "ASD_STE100" -> "Write technical documentation strictly following ASD-STE100 simplified English citing [DOC:...]."
                     else -> "Rédige une Synthèse Scientifique complète (Lois unificatrices Macro, Équations/Paramètres Micro, Verrous, Perspectives) citant [DOC:...]."
                 }
-                val synthRes = aiRouter.generate("$instruction\n\nCORPUS (${corpusDocs.size} docs) :\n$corpusText", mode = AiMode.HIGH_QUALITY, temperature = 0.25, allowLocalFallback = false)
-                    .getOrElse { return@withContext Result.failure(it) }
+                val synthRes = aiRouter.generate(
+                    "$instruction\n\nSUJET : $queryEff\nCORPUS (${combined.size} docs) :\n$corpusText",
+                    mode = AiMode.HIGH_QUALITY, temperature = 0.25, allowLocalFallback = true
+                ).getOrElse { return@withContext Result.failure(it) }
 
-                val slug = rawQuery.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').take(28).ifBlank { "science" }
-                val reportId = sha16("$rawQuery|$deliverableType|${System.currentTimeMillis()}")
-                val mdFile = File(storageGuard.scienceDir, "${deliverableType}_$slug.md")
-                val pdfFile = File(storageGuard.scienceDir, "${deliverableType}_$slug.pdf")
-                mdFile.writeText("# $deliverableType — $rawQuery\n\n*Corpus : ${corpusDocs.size} publications*\n\n${synthRes.text}\n", Charsets.UTF_8)
-                pdfRenderer.renderMarkdownToPdf("$deliverableType — $rawQuery", synthRes.text, pdfFile)
+                val reportId = sha16("$queryEff|$deliv|${System.currentTimeMillis()}|$idx")
+                val mdFile = File(storageGuard.scienceDir, "${deliv}_${slug}.md")
+                val pdfFile = File(storageGuard.scienceDir, "${deliv}_${slug}.pdf")
+                mdFile.writeText("# $deliv — $queryEff\n\n*Sources : ${combined.size} doc(s) (${localDocs.size} local(aux))*\n\n${synthRes.text}\n", Charsets.UTF_8)
+                pdfRenderer.renderMarkdownToPdf("$deliv — $queryEff", synthRes.text, pdfFile)
 
-                val entity = ScienceReportEntity(reportId, rawQuery, corpusDocs.size, corpusText.length / 4, mdFile.absolutePath, pdfFile.absolutePath, synthRes.text.take(400))
+                val entity = ScienceReportEntity(reportId, "$queryEff [$deliv]", combined.size, corpusText.length / 4, mdFile.absolutePath, pdfFile.absolutePath, synthRes.text.take(400))
                 reportDao.upsert(entity)
-                Result.success(entity)
-            } finally {
-                storageGuard.cleanOrphanedTempFiles()
+                created += entity
             }
+            Result.success(created)
+        } finally {
+            storageGuard.cleanOrphanedTempFiles()
         }
+    }
 
     private fun fetchArxiv(q: String): List<ScienceDoc> = runCatching {
         val clean = q.split("+").joinToString(" AND ") { "all:${enc(it.trim())}" }
-        val xml = getText("https://export.arxiv.org/api/query?search_query=$clean&max_results=15") ?: return@runCatching emptyList()
+        val xml = getText("https://export.arxiv.org/api/query?search_query=$clean&max_results=12") ?: return@runCatching emptyList()
         val parser = Xml.newPullParser().apply { setInput(StringReader(xml)) }
         val out = mutableListOf<ScienceDoc>(); var inEntry = false; var tag = ""; var id = ""; var title = ""; var summary = ""; var ev = parser.eventType
         while (ev != XmlPullParser.END_DOCUMENT) {
@@ -102,7 +153,7 @@ class SciencePipelineEngine(
     }.getOrDefault(emptyList())
 
     private fun fetchHal(q: String): List<ScienceDoc> = runCatching {
-        val raw = getText("https://api.archives-ouvertes.fr/search/?q=${enc(q.replace("+", " AND "))}&rows=15&wt=json&fl=title_s,abstract_s,uri_s") ?: return@runCatching emptyList()
+        val raw = getText("https://api.archives-ouvertes.fr/search/?q=${enc(q.replace("+", " AND "))}&rows=12&wt=json&fl=title_s,abstract_s,uri_s") ?: return@runCatching emptyList()
         json.parseToJsonElement(raw).jsonObject["response"]?.jsonObject?.get("docs")?.jsonArray.orEmpty().mapNotNull { el ->
             val o = el.jsonObject; val t = o["title_s"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.content.orEmpty()
             val a = o["abstract_s"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.content.orEmpty(); val u = o["uri_s"]?.jsonPrimitive?.content.orEmpty()
@@ -111,7 +162,7 @@ class SciencePipelineEngine(
     }.getOrDefault(emptyList())
 
     private fun fetchZenodo(q: String): List<ScienceDoc> = runCatching {
-        val raw = getText("https://zenodo.org/api/records?q=${enc(q.replace("+", " "))}&type=publication&size=12") ?: return@runCatching emptyList()
+        val raw = getText("https://zenodo.org/api/records?q=${enc(q.replace("+", " "))}&type=publication&size=10") ?: return@runCatching emptyList()
         json.parseToJsonElement(raw).jsonObject["hits"]?.jsonObject?.get("hits")?.jsonArray.orEmpty().mapNotNull { el ->
             val m = el.jsonObject["metadata"]?.jsonObject ?: return@mapNotNull null
             val t = m["title"]?.jsonPrimitive?.content.orEmpty(); val d = m["description"]?.jsonPrimitive?.content.orEmpty().replace(Regex("<[^>]+>"), " ")
@@ -120,7 +171,7 @@ class SciencePipelineEngine(
     }.getOrDefault(emptyList())
 
     private fun fetchSemanticScholar(q: String): List<ScienceDoc> = runCatching {
-        val raw = getText("https://api.semanticscholar.org/graph/v1/paper/search?query=${enc(q.replace("+", " "))}&limit=12&fields=title,abstract,url") ?: return@runCatching emptyList()
+        val raw = getText("https://api.semanticscholar.org/graph/v1/paper/search?query=${enc(q.replace("+", " "))}&limit=10&fields=title,abstract,url") ?: return@runCatching emptyList()
         json.parseToJsonElement(raw).jsonObject["data"]?.jsonArray.orEmpty().mapNotNull { el ->
             val o = el.jsonObject; val t = o["title"]?.jsonPrimitive?.content.orEmpty()
             if (t.isBlank()) null else ScienceDoc(o["paperId"]?.jsonPrimitive?.content.orEmpty(), "SemanticScholar", t, o["abstract"]?.jsonPrimitive?.content.orEmpty(), o["url"]?.jsonPrimitive?.content.orEmpty())
@@ -133,6 +184,17 @@ class SciencePipelineEngine(
         json.parseToJsonElement(raw).jsonObject["articles"]?.jsonArray.orEmpty().mapNotNull { el ->
             val o = el.jsonObject; val t = o["name"]?.jsonPrimitive?.content.orEmpty().replace(Regex("<[^>]+>"), "")
             if (t.isBlank()) null else ScienceDoc(sha16(t), "CyberLeninka", t, o["annotation"]?.jsonPrimitive?.content.orEmpty().replace(Regex("<[^>]+>"), ""), "")
+        }
+    }.getOrDefault(emptyList())
+
+    private fun fetchEuropePmc(q: String): List<ScienceDoc> = runCatching {
+        val raw = getText("https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${enc(q.replace("+", " "))}&format=json&pageSize=10&resultType=core") ?: return@runCatching emptyList()
+        json.parseToJsonElement(raw).jsonObject["resultList"]?.jsonObject?.get("result")?.jsonArray.orEmpty().mapNotNull { el ->
+            val o = el.jsonObject
+            val t = o["title"]?.jsonPrimitive?.content.orEmpty()
+            val a = o["abstractText"]?.jsonPrimitive?.content.orEmpty()
+            val id = o["id"]?.jsonPrimitive?.content.orEmpty()
+            if (t.isBlank()) null else ScienceDoc("EPMC_$id", "EuropePMC", t, a, "")
         }
     }.getOrDefault(emptyList())
 

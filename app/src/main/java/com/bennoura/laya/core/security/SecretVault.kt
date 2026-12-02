@@ -17,8 +17,8 @@ enum class AppThemeMode { SYSTEM, LIGHT, DARK }
 
 data class LocalLlmConfig(
     val backend: LocalBackendChoice = LocalBackendChoice.GPU,
-    val maxNumTokens: Int = 2048,      // Base 2 : 512, 1024, 2048, 4096
-    val maxPromptChars: Int = 4096,    // Base 2 : 2048, 4096, 8192, 16384
+    val maxNumTokens: Int = 2048,
+    val maxPromptChars: Int = 4096,
     val temperature: Float = 0.2f,
     val topK: Int = 40,
     val topP: Float = 0.95f,
@@ -35,8 +35,13 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(alias, null) as? SecretKey)?.let { return it }
         val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        kg.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
+        kg.init(
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
         return kg.generateKey()
     }
 
@@ -60,7 +65,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         }.getOrNull()
     }
 
-    /** Multi-cles API Gemini separees par virgule ou retour ligne */
     fun getGeminiApiKeys(): List<String> = getGeminiKeysRaw()
         .split(Regex("[,;\\r\\n\\s]+"))
         .map { it.trim() }
@@ -92,6 +96,23 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getMedicalDbPath(): String = prefs.getString("medical_db_path", DEFAULT_MEDICAL_DB) ?: DEFAULT_MEDICAL_DB
     fun setMedicalDbPath(path: String) { prefs.edit().putString("medical_db_path", path.trim()).apply(); syncToConfigTxt() }
 
+    fun getPinnedSkillIds(): Set<String> {
+        val raw = prefs.getString("pinned_skills", null) ?: return DEFAULT_PINNED_SKILLS
+        return raw.split(",").map { it.trim() }.filter { it.isNotBlank() }.toSet()
+    }
+
+    fun setPinnedSkillIds(ids: Set<String>) {
+        prefs.edit().putString("pinned_skills", ids.joinToString(",")).apply()
+        syncToConfigTxt()
+    }
+
+    fun togglePinnedSkill(skillId: String): Set<String> {
+        val next = getPinnedSkillIds().toMutableSet()
+        if (!next.add(skillId)) next.remove(skillId)
+        setPinnedSkillIds(next)
+        return next
+    }
+
     fun getLocalLlmConfig(): LocalLlmConfig = LocalLlmConfig(
         backend = runCatching { LocalBackendChoice.valueOf(prefs.getString("llm_backend", LocalBackendChoice.GPU.name)!!) }.getOrDefault(LocalBackendChoice.GPU),
         maxNumTokens = prefs.getInt("llm_max_tokens", 2048).coerceIn(512, 4096),
@@ -111,7 +132,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         syncToConfigTxt()
     }
 
-    /** Ecrit un fichier texte lisible/portable dans Download/LayaOmni/config_laya.txt */
     fun syncToConfigTxt() {
         runCatching {
             val c = getLocalLlmConfig()
@@ -127,6 +147,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
                 "GITHUB_PAT=${getGithubPat()}",
                 "GEMMA_MODEL_PATH=${getLocalModelPath()}",
                 "MEDICAL_DB_PATH=${getMedicalDbPath()}",
+                "PINNED_SKILLS=${getPinnedSkillIds().joinToString(",")}",
                 "LLM_BACKEND=${c.backend.name}",
                 "LLM_MAX_TOKENS=${c.maxNumTokens}",
                 "LLM_MAX_PROMPT=${c.maxPromptChars}",
@@ -159,6 +180,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
             map["THEME_MODE"]?.let { ed.putString("theme_mode", it) }
             map["GEMMA_MODEL_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("gemma_model_path", it) }
             map["MEDICAL_DB_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("medical_db_path", it) }
+            map["PINNED_SKILLS"]?.takeIf { it.isNotBlank() }?.let { ed.putString("pinned_skills", it) }
             map["LLM_BACKEND"]?.let { ed.putString("llm_backend", it) }
             map["LLM_MAX_TOKENS"]?.toIntOrNull()?.let { ed.putInt("llm_max_tokens", it) }
             map["LLM_MAX_PROMPT"]?.toIntOrNull()?.let { ed.putInt("llm_max_prompt", it) }
@@ -173,5 +195,13 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     companion object {
         const val DEFAULT_GEMMA_PATH = "/storage/emulated/0/Download/IA_Pirate/models/Google/Gemma-4/litertlm/gemma-4-E4B-it-gpu.litertlm"
         const val DEFAULT_MEDICAL_DB = "/storage/emulated/0/Download/BDDs/medical_fts.db"
+        val DEFAULT_PINNED_SKILLS = setOf(
+            "gemini_quota_diag",
+            "device_health",
+            "storage_cleaner",
+            "polyglot_coder",
+            "elephant_goldfish",
+            "medical_fts_lookup"
+        )
     }
 }
