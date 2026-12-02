@@ -2,6 +2,7 @@ package com.bennoura.laya.ui
 
 import android.content.*
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -22,6 +23,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.io.File
 import java.io.FileOutputStream
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -75,6 +77,11 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     private val _execMode = MutableStateFlow(c.vault.getExecutionMode())
     val execMode: StateFlow<ExecutionMode> = _execMode.asStateFlow()
+
+    private val _webSearchEnabled = MutableStateFlow(true)
+    val webSearchEnabled: StateFlow<Boolean> = _webSearchEnabled.asStateFlow()
+
+    fun toggleWebSearch() { _webSearchEnabled.value = !_webSearchEnabled.value }
 
     private val _themeMode = MutableStateFlow(c.vault.getThemeMode())
     val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
@@ -308,17 +315,41 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun attachUri(uri: Uri) = attachUris(listOf(uri))
 
+    private fun compressImageToTemp(cr: ContentResolver, uri: Uri, tag: Int): File? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        if (maxDim <= 0) return null
+        var sample = 1
+        while (maxDim / sample > 1600) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bmp = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+        val outFile = File(c.storageGuard.tempDir, "img_${System.currentTimeMillis()}_$tag.jpg")
+        try {
+            val w = bmp.width; val h = bmp.height
+            val finalBmp = if (maxOf(w, h) > 1600) {
+                val ratio = 1600f / maxOf(w, h)
+                Bitmap.createScaledBitmap(bmp, (w * ratio).toInt().coerceAtLeast(1), (h * ratio).toInt().coerceAtLeast(1), true)
+            } else bmp
+            FileOutputStream(outFile).use { out -> finalBmp.compress(Bitmap.CompressFormat.JPEG, 82, out) }
+            if (finalBmp !== bmp) finalBmp.recycle()
+        } finally {
+            bmp.recycle()
+        }
+        return outFile
+    }
+
     fun attachUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             val cr = appContext.contentResolver
             val added = mutableListOf<PendingAttachment>()
-            val currentCount = _pendingAttachments.value.size
-            val slotsLeft = (10 - currentCount).coerceAtLeast(0)
-            if (slotsLeft == 0) {
-                _statusMessage.value = "Maximum 10 pièces jointes atteint."
-                return@launch
-            }
+            var totalBytes = _pendingAttachments.value.sumOf { it.file?.length() ?: (it.extractedText?.length?.toLong() ?: 0L) }
+            val maxBytes = 14_000_000L
+            val maxFiles = 40
+            val slotsLeft = (maxFiles - _pendingAttachments.value.size).coerceAtLeast(0)
+            var skippedForSize = 0
+
             for (uri in uris.take(slotsLeft)) {
                 val mime = cr.getType(uri) ?: "application/octet-stream"
                 val name = cr.query(uri, null, null, null, null)?.use { cur ->
@@ -336,14 +367,23 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                             val txt = cr.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
                             PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = txt.take(16_000))
                         }
+                        mime.startsWith("image/") -> {
+                            val jpg = compressImageToTemp(cr, uri, added.size)
+                            if (jpg != null) PendingAttachment(displayName = name, file = jpg, mimeType = "image/jpeg")
+                            else {
+                                val tmp = File(c.storageGuard.tempDir, "att_${System.currentTimeMillis()}_${added.size}.${name.substringAfterLast('.', "jpg")}")
+                                cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmp).use { inp.copyTo(it) } }
+                                PendingAttachment(displayName = name, file = tmp, mimeType = mime)
+                            }
+                        }
                         mime.startsWith("video/") -> {
                             val tmpVid = File(c.storageGuard.tempDir, "vid_${System.currentTimeMillis()}_${added.size}.mp4")
                             cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmpVid).use { inp.copyTo(it) } }
-                            if (c.vault.getExecutionMode() == ExecutionMode.LOCAL_ONLY || tmpVid.length() > 13_000_000L) {
+                            if (c.vault.getExecutionMode() == ExecutionMode.LOCAL_ONLY || tmpVid.length() > 10_000_000L) {
                                 val mmr = MediaMetadataRetriever()
                                 val bmp = try { mmr.setDataSource(tmpVid.absolutePath); mmr.getFrameAtTime(1_000_000L) } finally { runCatching { mmr.release() }; tmpVid.delete() }
                                 val frame = File(c.storageGuard.tempDir, "frame_${System.currentTimeMillis()}_${added.size}.jpg")
-                                bmp?.let { FileOutputStream(frame).use { out -> it.compress(Bitmap.CompressFormat.JPEG, 85, out) }; it.recycle() }
+                                bmp?.let { FileOutputStream(frame).use { out -> it.compress(Bitmap.CompressFormat.JPEG, 82, out) }; it.recycle() }
                                 PendingAttachment(displayName = "$name (image)", file = frame, mimeType = "image/jpeg")
                             } else PendingAttachment(displayName = name, file = tmpVid, mimeType = mime)
                         }
@@ -353,15 +393,24 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                             PendingAttachment(displayName = name, file = tmp, mimeType = mime)
                         }
                     }
-                    added += att
+                    val size = att.file?.length() ?: (att.extractedText?.length?.toLong() ?: 0L)
+                    if (totalBytes + size <= maxBytes) {
+                        totalBytes += size
+                        added += att
+                    } else {
+                        att.file?.delete()
+                        skippedForSize++
+                    }
                 }.onFailure {
                     c.logger.error("Attach", "Erreur pièce jointe $name", it)
                     _statusMessage.value = "Erreur pièce jointe ($name) : ${it.message}"
                 }
             }
             if (added.isNotEmpty()) {
-                _pendingAttachments.update { (it + added).take(10) }
-                if (uris.size > slotsLeft) _statusMessage.value = "Limité à 10 pièces jointes max (${added.size} ajoutée(s))."
+                _pendingAttachments.update { (it + added).take(maxFiles) }
+                if (skippedForSize > 0) _statusMessage.value = "${added.size} ajoutée(s), $skippedForSize ignorée(s) (plafond 14 Mo atteint)."
+            } else if (skippedForSize > 0) {
+                _statusMessage.value = "Plafond API 14 Mo atteint."
             }
         }
     }
@@ -390,7 +439,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             val wav = c.wavRecorder.stop()
             _isRecordingVoice.value = false
             if (wav == null) { _statusMessage.value = "Audio trop court ou vide."; return }
-            _pendingAttachments.update { (it + PendingAttachment(displayName = "Message vocal", file = wav, mimeType = "audio/wav")).take(10) }
+            _pendingAttachments.update { (it + PendingAttachment(displayName = "Message vocal", file = wav, mimeType = "audio/wav")) }
             sendChatMessage("Écoute cet enregistrement vocal et réponds directement à l'utilisateur en français de façon concise et naturelle.", autoSpeakReply = true)
         }
     }
@@ -427,9 +476,10 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                     _progressText.value = "Suite (${curSkill.name})..."
                     val res = c.aiRouter.generate(
                         prompt = effectivePrompt,
-                        systemInstruction = "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Poursuis l'échange en t'appuyant sur la conversation précédente.",
+                        systemInstruction = "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date du jour : ${LocalDate.now()}. Poursuis l'échange en t'appuyant sur la conversation précédente.",
                         mode = AiMode.FAST_ECONOMY, allowLocalFallback = true,
-                        history = history, media = media, keepLocalConversation = true
+                        history = history, media = media, keepLocalConversation = true,
+                        useGoogleSearch = _webSearchEnabled.value
                     )
                     _progressText.value = null
                     atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
@@ -455,9 +505,10 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             } else {
                 val res = c.aiRouter.generate(
                     prompt = effectivePrompt,
-                    systemInstruction = "Tu es LayaOmni, assistant expert polyvalent. Conserve le fil de la discussion et réponds clairement.",
+                    systemInstruction = "Tu es LayaOmni, assistant expert polyvalent. Date du jour : ${LocalDate.now()}. Conserve le fil de la discussion, cite les numéros exacts d'images/fichiers si joints, et réponds avec précision.",
                     mode = AiMode.FAST_ECONOMY, allowLocalFallback = true,
-                    history = history, media = media, keepLocalConversation = true
+                    history = history, media = media, keepLocalConversation = true,
+                    useGoogleSearch = _webSearchEnabled.value
                 )
                 atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
                 res.onSuccess { r ->
@@ -903,6 +954,11 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     fun copyText(context: Context, label: String, text: String) {
         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, text))
         _statusMessage.value = "$label copié !"
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        clearAllPendingAttachments()
     }
 
     companion object {

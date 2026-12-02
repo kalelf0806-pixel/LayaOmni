@@ -86,6 +86,7 @@ fun AssistantScreen(vm: LayaViewModel) {
     val busy by vm.busy.collectAsState()
     val prog by vm.progressText.collectAsState()
     val execMode by vm.execMode.collectAsState()
+    val webSearch by vm.webSearchEnabled.collectAsState()
     val hw by vm.hwReport.collectAsState()
     val atts by vm.pendingAttachments.collectAsState()
     val activeSkill by vm.activeSkill.collectAsState()
@@ -114,6 +115,7 @@ fun AssistantScreen(vm: LayaViewModel) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("RAM: ${hw.availRamMb}Mo • ${hw.thermalStatusLabel}", style = MaterialTheme.typography.labelSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(webSearch, { vm.toggleWebSearch() }, label = { Text("🌐 Web") })
                 FilterChip(execMode == ExecutionMode.CLOUD_AUTO, { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) }, label = { Text("Cloud") })
                 FilterChip(execMode == ExecutionMode.LOCAL_ONLY, { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) }, label = { Text("Local") })
             }
@@ -248,7 +250,8 @@ fun AssistantScreen(vm: LayaViewModel) {
         if (atts.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Pièces jointes (${atts.size}/10) • Glisser ↔", style = MaterialTheme.typography.labelSmall)
+                    val totalMb = atts.sumOf { it.file?.length() ?: (it.extractedText?.length?.toLong() ?: 0L) } / 1048576.0
+                    Text("Pièces jointes (${atts.size} • ${"%.1f".format(totalMb)} Mo) • Glisser ↔", style = MaterialTheme.typography.labelSmall)
                     TextButton(onClick = { vm.clearAllPendingAttachments() }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
                         Text("Tout retirer", style = MaterialTheme.typography.labelSmall)
                     }
@@ -282,7 +285,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                             }
                         }
                     }
-                    if (atts.size < 10) {
+                    if (atts.size < 40) {
                         item {
                             OutlinedCard(
                                 onClick = { attachPicker.launch(arrayOf("*/*")) },
@@ -302,7 +305,7 @@ fun AssistantScreen(vm: LayaViewModel) {
         Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) {
                 BadgedBox(badge = { if (atts.isNotEmpty()) Badge { Text("${atts.size}") } }) {
-                    Icon(Icons.Default.AttachFile, "Joindre (max 10)")
+                    Icon(Icons.Default.AttachFile, "Joindre fichiers")
                 }
             }
             OutlinedTextField(

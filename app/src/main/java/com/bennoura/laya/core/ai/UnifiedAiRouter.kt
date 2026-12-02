@@ -50,7 +50,8 @@ class UnifiedAiRouter(
         allowLocalFallback: Boolean = true,
         history: List<ChatMessageTurn> = emptyList(),
         media: List<MultimodalMedia> = emptyList(),
-        keepLocalConversation: Boolean = false
+        keepLocalConversation: Boolean = false,
+        useGoogleSearch: Boolean = false
     ): Result<RouterResponse> = withContext(Dispatchers.IO) {
         val globalMode = vault.getExecutionMode()
         if (allowLocalFallback && (mode == AiMode.OFFLINE_LOCAL || globalMode == ExecutionMode.LOCAL_ONLY)) {
@@ -96,20 +97,30 @@ class UnifiedAiRouter(
                     if (waitMs > 0L) delay(waitMs.coerceAtMost(15_000L))
                 }
 
-                val payload = buildGeminiPayload(systemInstruction, history, prompt, media, temperature, spec.outputLimit, jsonOutput)
-                val req = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
-                    .addHeader("x-goog-api-key", apiKey)
-                    .post(payload.toRequestBody("application/json".toMediaType())).build()
-
+                val canSearch = useGoogleSearch && !jsonOutput && spec.apiVersion == "v1beta" && "gemma" !in spec.id.lowercase()
                 val callClient = http.newBuilder().readTimeout(75, java.util.concurrent.TimeUnit.SECONDS).callTimeout(85, java.util.concurrent.TimeUnit.SECONDS).build()
-                val outcome = runCatching { callClient.newCall(req).execute().use { it.code to it.body?.string().orEmpty() } }
+                fun execGemini(withSearch: Boolean): Result<Pair<Int, String>> {
+                    val pl = buildGeminiPayload(systemInstruction, history, prompt, media, temperature, spec.outputLimit, jsonOutput, withSearch)
+                    val rq = Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
+                        .addHeader("x-goog-api-key", apiKey)
+                        .post(pl.toRequestBody("application/json".toMediaType())).build()
+                    return runCatching { callClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() } }
+                }
+
+                var outcome = execGemini(canSearch)
                 if (outcome.isFailure) {
                     quotaDao.upsert(st.copy(cooldownUntilMs = System.currentTimeMillis() + 30_000L))
                     continue
                 }
-
-                val (code, rawBody) = outcome.getOrThrow()
+                var (code, rawBody) = outcome.getOrThrow()
+                if (code == 400 && canSearch) {
+                    outcome = execGemini(false)
+                    if (outcome.isSuccess) {
+                        val pair = outcome.getOrThrow()
+                        code = pair.first; rawBody = pair.second
+                    }
+                }
                 when {
                     code == 200 -> {
                         val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
@@ -159,7 +170,7 @@ class UnifiedAiRouter(
 
     private fun buildGeminiPayload(
         sys: String, history: List<ChatMessageTurn>, prompt: String,
-        media: List<MultimodalMedia>, temp: Double, maxOut: Int, jsonOut: Boolean
+        media: List<MultimodalMedia>, temp: Double, maxOut: Int, jsonOut: Boolean, withSearch: Boolean = false
     ): String = buildJsonObject {
         if (sys.isNotBlank()) {
             put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", sys) }) }) })
@@ -189,6 +200,9 @@ class UnifiedAiRouter(
                 })
             })
         })
+        if (withSearch && !jsonOut) {
+            put("tools", buildJsonArray { add(buildJsonObject { put("google_search", buildJsonObject {}) }) })
+        }
         put("generationConfig", buildJsonObject {
             put("temperature", temp)
             put("maxOutputTokens", maxOut)
