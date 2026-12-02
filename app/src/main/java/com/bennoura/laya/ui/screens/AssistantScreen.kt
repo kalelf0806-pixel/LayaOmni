@@ -115,13 +115,13 @@ fun AssistantScreen(vm: LayaViewModel) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("RAM: ${hw.availRamMb}Mo • ${hw.thermalStatusLabel}", style = MaterialTheme.typography.labelSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilterChip(webSearch, { vm.toggleWebSearch() }, label = { Text("🌐 Web") })
                 FilterChip(execMode == ExecutionMode.CLOUD_AUTO, { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) }, label = { Text("Cloud") })
                 FilterChip(execMode == ExecutionMode.LOCAL_ONLY, { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) }, label = { Text("Local") })
             }
         }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { FilterChip(selected = webSearch, onClick = { vm.toggleWebSearch() }, label = { Text("🌐 Web") }) }
             item { AssistChip(onClick = { editingIdx = null; vm.newConversation() }, label = { Text("+ Nouvelle") }) }
             item { AssistChip(onClick = { vm.saveConversationToDb() }, label = { Text("Sauver BDD") }) }
             item { AssistChip(onClick = { showSaved = true }, label = { Text("Archives (${savedChats.size})") }) }

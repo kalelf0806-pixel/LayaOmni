@@ -258,6 +258,11 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             }
 
             val keys = c.vault.getGeminiApiKeys()
+            if (forceDiscover) {
+                c.db.aiQuotaDao().getAllStates().filter { it.dailyBlocked && it.dailyCount == 0 }.forEach { st ->
+                    c.db.aiQuotaDao().upsert(st.copy(dailyBlocked = false))
+                }
+            }
             val states = c.db.aiQuotaDao().getAllStates().associateBy { it.modelKey }
             val nowMs = System.currentTimeMillis()
 
@@ -321,17 +326,17 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
         if (maxDim <= 0) return null
         var sample = 1
-        while (maxDim / sample > 1600) sample *= 2
+        while (maxDim / sample > 1280) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         val bmp = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
         val outFile = File(c.storageGuard.tempDir, "img_${System.currentTimeMillis()}_$tag.jpg")
         try {
             val w = bmp.width; val h = bmp.height
-            val finalBmp = if (maxOf(w, h) > 1600) {
-                val ratio = 1600f / maxOf(w, h)
+            val finalBmp = if (maxOf(w, h) > 1280) {
+                val ratio = 1280f / maxOf(w, h)
                 Bitmap.createScaledBitmap(bmp, (w * ratio).toInt().coerceAtLeast(1), (h * ratio).toInt().coerceAtLeast(1), true)
             } else bmp
-            FileOutputStream(outFile).use { out -> finalBmp.compress(Bitmap.CompressFormat.JPEG, 82, out) }
+            FileOutputStream(outFile).use { out -> finalBmp.compress(Bitmap.CompressFormat.JPEG, 78, out) }
             if (finalBmp !== bmp) finalBmp.recycle()
         } finally {
             bmp.recycle()
@@ -452,7 +457,11 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         activeTaskJob = viewModelScope.launch {
             _busy.value = true
             val labelText = buildString {
-                if (atts.isNotEmpty()) append("[${atts.size} pièce(s) jointe(s): ${atts.joinToString { it.displayName }}]\n")
+                if (atts.isNotEmpty()) {
+                    val previewNames = atts.take(2).joinToString { it.displayName.take(26) }
+                    val extra = if (atts.size > 2) " +${atts.size - 2} autre(s)" else ""
+                    append("[${atts.size} pièce(s) jointe(s) : $previewNames$extra]\n")
+                }
                 append(query)
             }.trim()
             val history = _chat.value.map { ChatMessageTurn(if (it.isUser) "user" else "model", it.body) }
@@ -503,13 +512,16 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                     if (autoSpeakReply && res is SkillResult.Markdown) c.voiceEngine.speakFrench(res.content.take(900))
                 }
             } else {
+                _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
                 val res = c.aiRouter.generate(
                     prompt = effectivePrompt,
-                    systemInstruction = "Tu es LayaOmni, assistant expert polyvalent. Date du jour : ${LocalDate.now()}. Conserve le fil de la discussion, cite les numéros exacts d'images/fichiers si joints, et réponds avec précision.",
+                    systemInstruction = "Tu es LayaOmni, assistant expert polyvalent. Date du jour : ${LocalDate.now()}. Conserve le fil de la discussion, cite les numéros exacts d'images/fichiers (#1, #2...) si joints, et réponds avec précision.",
                     mode = AiMode.FAST_ECONOMY, allowLocalFallback = true,
                     history = history, media = media, keepLocalConversation = true,
-                    useGoogleSearch = _webSearchEnabled.value
+                    useGoogleSearch = _webSearchEnabled.value,
+                    onProgress = { _progressText.value = it }
                 )
+                _progressText.value = null
                 atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
                 res.onSuccess { r ->
                     _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed)).takeLast(40) }
