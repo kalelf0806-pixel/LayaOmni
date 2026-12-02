@@ -486,7 +486,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                     val res = c.aiRouter.generate(
                         prompt = effectivePrompt,
                         systemInstruction = "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date du jour : ${LocalDate.now()}. Poursuis l'échange en t'appuyant sur la conversation précédente.",
-                        mode = AiMode.FAST_ECONOMY, allowLocalFallback = true,
+                        mode = AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(),
                         history = history, media = media, keepLocalConversation = true,
                         useGoogleSearch = _webSearchEnabled.value
                     )
@@ -516,7 +516,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                 val res = c.aiRouter.generate(
                     prompt = effectivePrompt,
                     systemInstruction = "Tu es LayaOmni, assistant expert polyvalent. Date du jour : ${LocalDate.now()}. Conserve le fil de la discussion, cite les numéros exacts d'images/fichiers (#1, #2...) si joints, et réponds avec précision.",
-                    mode = AiMode.FAST_ECONOMY, allowLocalFallback = true,
+                    mode = AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(),
                     history = history, media = media, keepLocalConversation = true,
                     useGoogleSearch = _webSearchEnabled.value,
                     onProgress = { _progressText.value = it }

@@ -55,7 +55,13 @@ class LocalGemmaEngine(
         val isHot = pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
 
         // Plafond caracteres sur pour ne jamais depasser maxNumTokens (entree + KV + sortie)
-        val safeChars = minOf(cfg.maxPromptChars, ((cfg.maxNumTokens - 300).coerceAtLeast(256)) * 2)
+        val imgCount = attachments.count { it.kind == AttachmentKind.IMAGE }
+        val maxLocalImages = ((cfg.maxNumTokens - 512) / 260).coerceAtLeast(0)
+        if (imgCount > maxLocalImages) {
+            return@withContext Result.failure(IllegalStateException("Mode Local (${cfg.maxNumTokens} tokens Système) limité à $maxLocalImages image(s) max ($imgCount envoyée(s)). Passe en mode Cloud ou réduis le nombre d'images."))
+        }
+        val mediaTokensEst = attachments.size * 260
+        val safeChars = minOf(cfg.maxPromptChars, ((cfg.maxNumTokens - 350 - mediaTokensEst).coerceAtLeast(256)) * 2)
 
         for (attempt in 1..2) {
             val res = runCatching {

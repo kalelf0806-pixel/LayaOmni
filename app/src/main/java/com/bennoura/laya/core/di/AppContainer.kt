@@ -43,7 +43,7 @@ class AppContainer(context: Context) {
     val discovery = DynamicModelDiscovery(httpClient)
     val hardwareProfiler = HardwareProfiler(appContext, httpClient)
     val localGemma = LocalGemmaEngine(appContext, vault, hardwareProfiler, logger)
-    val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma)
+    val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma, logger)
     val pdfRenderer = NativePdfRenderer(appContext)
     val legacyImporter = LegacyImporter(appContext, pdfRenderer, db.careerProfileDao(), db.jobDao())
     val jobRadarEngine = JobRadarEngine(httpClient, db.jobDao(), vault)
