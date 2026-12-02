@@ -1,0 +1,1 @@
+git add -A && git commit -m "v2.8.4: Google Search Grounding (Web) + Date du jour + compression images & carrousel jusqu'a 14Mo" && git push origin main
