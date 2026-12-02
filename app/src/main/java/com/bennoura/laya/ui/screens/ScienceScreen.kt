@@ -16,10 +16,27 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bennoura.laya.skills.science.AkinatorAnswer
 import com.bennoura.laya.skills.science.SciencePipelineEngine
 import com.bennoura.laya.ui.LayaViewModel
+
+private fun scienceMdStyled(raw: String): AnnotatedString = buildAnnotatedString {
+    val clean = raw.replace(Regex("^#{1,3}\\s*", RegexOption.MULTILINE), "")
+    var idx = 0
+    for (m in Regex("""\*\*(.+?)\*\*""").findAll(clean)) {
+        append(clean.substring(idx, m.range.first))
+        val start = length
+        append(m.groupValues[1])
+        addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, length)
+        idx = m.range.last + 1
+    }
+    if (idx < clean.length) append(clean.substring(idx))
+}
 
 @Composable
 fun ScienceScreen(vm: LayaViewModel) {
@@ -147,7 +164,7 @@ fun ScienceScreen(vm: LayaViewModel) {
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(medMode == 0, { medMode = 0 }, label = { Text("🔍 Par Maladie") })
-            FilterChip(medMode == 1, { medMode = 1 }, label = { Text("🧠 Par Symptômes (Akinator)") })
+            FilterChip(medMode == 1, { medMode = 1 }, label = { Text("🧠 Akinator Symptômes") })
         }
 
         Spacer(Modifier.height(4.dp))
@@ -267,13 +284,13 @@ fun ScienceScreen(vm: LayaViewModel) {
                     medAiText?.let { aiTxt ->
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
                             SelectionContainer {
-                                Text(aiTxt, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                                Text(scienceMdStyled(aiTxt), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
                             }
                         }
                     }
                     Box(Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
                         SelectionContainer {
-                            Text(rec.toDetailedMarkdown(), style = MaterialTheme.typography.bodySmall)
+                            Text(scienceMdStyled(rec.toDetailedMarkdown()), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }

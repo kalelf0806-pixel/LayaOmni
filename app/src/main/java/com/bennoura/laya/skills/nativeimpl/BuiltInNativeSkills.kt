@@ -110,27 +110,26 @@ class ElephantGoldfishNativeSkill : NativeSkill {
         if (input.isBlank()) {
             return SkillResult.Markdown(
                 "Elephant-Goldfish Model (EGM)",
-                "Décris ton projet, architecture ou problème à spécifier.\n\n**Comment fonctionne EGM :**\n1. **Phase Éléphant** : rédige la Spécification Technique / RFC complète.\n2. **Phase Goldfish (Mémoire Zéro)** : 3 sous-agents indépendants *stateless* (sans aucun historique) auditent la spec à froid (Compréhension, Edge Cases, Hypothèses cachées) et refusent de flatter.\n3. **Résolution** : produit la Spec Finale Durcie prête à coder dans `Download/LayaOmni/Skills/`."
+                "Décris ton projet, architecture ou problème à spécifier.\n\n**Comment fonctionne EGM :**\n1. **Phase Éléphant** : rédige la Spécification Technique / RFC complète.\n2. **Phase Goldfish (Mémoire Zéro)** : panel indépendant *stateless* (sans aucun historique) qui audite la spec à froid sous 3 angles (Compréhension, Edge Cases, Sécurité/Hypothèses) sans flatterie.\n3. **Résolution** : produit la Spec Finale Durcie prête à coder dans `Download/LayaOmni/Skills/`."
             )
         }
 
-        // Phase 1 : Éléphant rédige le draft de spécification
+        // Phase 1 : Éléphant rédige le draft de spécification (FAST_ECONOMY)
         val elephantPrompt = """
 [MODE ÉLÉPHANT — ARCHITECTE PRINCIPAL]
-Ne génère PAS de code final. Rédige une Spécification Technique / RFC autonome, rigoureuse et complète pour :
+Ne génère PAS de code final. Rédige une Spécification Technique / RFC concise, autonome et rigoureuse (800-1200 mots max) pour :
 "$input"
 
 Sections obligatoires :
 1. Objectif & Périmètre (In / Out of Scope)
-2. Architecture, Contrats & Interfaces exactes
-3. Flux de données & États
-4. Contraintes matérielles, performance, sécurité & erreurs attendues
-5. Critères d'acceptation vérifiables
+2. Architecture, Contrats, API Android/Système & Permissions exactes
+3. Flux de données, Consommation RAM/ROM/Batterie & États
+4. Risques techniques, Edge Cases & Critères d'acceptation vérifiables
 """.trimIndent()
 
         val draftRes = ctx.aiRouter.generate(
             elephantPrompt,
-            mode = AiMode.HIGH_QUALITY,
+            mode = AiMode.FAST_ECONOMY,
             temperature = 0.2,
             history = emptyList(),
             keepLocalConversation = false
@@ -138,46 +137,46 @@ Sections obligatoires :
 
         val specDraft = draftRes.text
 
-        // Phase 2 : 3 Reviewers Goldfish strictement stateless (mémoire zéro)
-        val lenses = listOf(
-            "Goldfish #1 — Test de Compréhension Pure" to "Tu es un agent Goldfish sans aucune mémoire préalable du projet. Lis uniquement cette spécification. Reformule comment tu l'implémenterais, puis liste CHAQUE ambiguïté, terme non défini ou décision manquante qui t'empêcherait de coder sans deviner.",
-            "Goldfish #2 — Chasseur d'Edge Cases & Défaillances" to "Tu es un agent Goldfish adversarial sans historique. Ne flatte pas l'auteur. Liste tous les cas limites, pannes réseau/disque/RAM, conditions de course et entrées malformées non couverts par cette spécification.",
-            "Goldfish #3 — Audit Hypothèses Cachées & Sécurité" to "Tu es un auditeur Goldfish mémoire-zéro. Identifie toutes les hypothèses implicites non vérifiées, dépendances cachées, risques sécurité/permissions et incohérences internes."
-        )
+        // Phase 2 : Panel Goldfish STRICTEMENT STATELESS (mémoire zéro, 0 historique, sans collision multi-requêtes)
+        val goldfishSys = "Tu es un panel de 3 agents Goldfish sans AUCUNE mémoire préalable du projet. Ne flatte jamais l'auteur. Audite uniquement le document fourni ci-dessous."
+        val goldfishPrompt = """
+SPÉCIFICATION À AUDITER À FROID (mémoire zéro) :
 
-        val critiques = coroutineScope {
-            lenses.map { (title, sys) ->
-                async {
-                    val res = ctx.aiRouter.generate(
-                        prompt = "SPÉCIFICATION À AUDITER À FROID :\n\n${specDraft.take(16_000)}",
-                        systemInstruction = sys,
-                        mode = AiMode.FAST_ECONOMY,
-                        temperature = 0.1,
-                        history = emptyList(),
-                        keepLocalConversation = false
-                    )
-                    title to res.fold({ it.text }, { "Audit indisponible : ${it.message}" })
-                }
-            }.awaitAll()
-        }
+${specDraft.take(14_000)}
+
+Produis 3 audits courts et impitoyables :
+### Goldfish #1 — Test de Compréhension Pure
+Reformule brièvement l'architecture comprise depuis la spec seule, puis liste CHAQUE ambiguïté ou décision manquante qui empêcherait de coder sans deviner.
+### Goldfish #2 — Chasseur d'Edge Cases & Défaillances
+Liste les cas limites, restrictions OS/Constructeur, pannes RAM/Batterie/Réseau et conditions de course non couverts.
+### Goldfish #3 — Audit Hypothèses Cachées & Sécurité
+Identifie toutes les hypothèses implicites non vérifiées, permissions manquantes et risques sécurité.
+""".trimIndent()
+
+        val critiquesText = ctx.aiRouter.generate(
+            prompt = goldfishPrompt,
+            systemInstruction = goldfishSys,
+            mode = AiMode.FAST_ECONOMY,
+            temperature = 0.1,
+            history = emptyList(),
+            keepLocalConversation = false
+        ).fold({ it.text }, { "Audit Goldfish indisponible : ${it.message}" })
 
         // Phase 3 : Résolution par l'Éléphant -> Spec Durcie v1.0
-        val critiquesText = critiques.joinToString("\n\n") { "### ${it.first}\n${it.second}" }
         val resolvePrompt = """
 [MODE ÉLÉPHANT — RÉSOLUTION FINALE]
-Voici ta spécification initiale et les audits indépendants de 3 Goldfish sans mémoire :
-Intègre toutes les failles valides, lève chaque ambiguïté et produis la **Spécification Finale Durcie v1.0** prête pour implémentation (avec section 'Décisions & Failles résolues').
+Intègre toutes les failles valides relevées par le panel Goldfish, lève chaque ambiguïté et produis la **Spécification Finale Durcie v1.0** prête pour implémentation (avec une section finale 'Décisions & Failles résolues' et le plan d'implémentation étape par étape).
 
 SPEC INITIALE :
-${specDraft.take(12_000)}
+${specDraft.take(10_000)}
 
-CRITIQUES GOLDFISH :
-${critiquesText.take(12_000)}
+AUDITS GOLDFISH :
+${critiquesText.take(10_000)}
 """.trimIndent()
 
         val finalSpec = ctx.aiRouter.generate(
             resolvePrompt,
-            mode = AiMode.HIGH_QUALITY,
+            mode = AiMode.FAST_ECONOMY,
             temperature = 0.15,
             history = emptyList(),
             keepLocalConversation = false
@@ -187,7 +186,7 @@ ${critiquesText.take(12_000)}
             append("# Elephant-Goldfish Spec — ${input.take(55)}\n\n")
             append("## 1. Spécification Finale Durcie (Éléphant v1.0)\n")
             append(finalSpec.text).append("\n\n---\n")
-            append("## 2. Rapports Bruts des 3 Goldfish (Stateless)\n")
+            append("## 2. Audit du Panel Goldfish (Stateless • Mémoire Zéro)\n")
             append(critiquesText)
         }
 

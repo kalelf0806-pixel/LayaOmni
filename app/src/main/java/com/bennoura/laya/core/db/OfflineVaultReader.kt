@@ -82,6 +82,12 @@ class OfflineVaultReader {
         return extra.joinToString(" ")
     }
 
+    private fun toFtsTerm(tok: String): String = when {
+        "oe" in tok -> "($tok* OR ${tok.replace("oe", "œ")}*)"
+        "œ" in tok -> "($tok* OR ${tok.replace("œ", "oe")}*)"
+        else -> "$tok*"
+    }
+
     fun tokenizeFts(raw: String, minLen: Int = 3, maxTokens: Int = 8): List<String> =
         raw.trim().lowercase()
             .replace(Regex("[^a-z0-9à-ÿ]+"), " ")
@@ -101,41 +107,27 @@ class OfflineVaultReader {
         runCatching {
             driver.open(file.absolutePath, SQLITE_OPEN_READONLY).use { conn ->
                 val table = findFtsTable(conn) ?: error("Aucune table FTS trouvée dans ${file.name}")
-                val ftsAnd = tokens.joinToString(" AND ") { "$it*" }
-                val ftsOr = tokens.joinToString(" OR ") { "$it*" }
+                val ftsAnd = tokens.joinToString(" AND ") { toFtsTerm(it) }
+                val ftsOr = tokens.joinToString(" OR ") { toFtsTerm(it) }
+                val nomAnd = "{ Nom } : ($ftsAnd)"
+                val nomOr = "{ Nom } : ($ftsOr)"
                 val out = linkedMapOf<Long, MedicalRecord>()
 
-                val sqlExactPatho = """
+                val sqlNomPriority = """
                     SELECT rowid AS _rid, * FROM "$table"
-                    WHERE "$table" MATCH ? AND $pathologyFilterSql AND LOWER(COALESCE("Nom",'')) LIKE ?
-                    ORDER BY CASE WHEN LOWER("Nom") = ? THEN 0 WHEN LOWER("Nom") LIKE ? THEN 1 ELSE 2 END,
+                    WHERE "$table" MATCH ? AND $pathologyFilterSql
+                    ORDER BY CASE WHEN LOWER(COALESCE("Nom",'')) = ? THEN 0 WHEN LOWER(COALESCE("Nom",'')) LIKE ? THEN 1 ELSE 2 END,
                              CASE WHEN COALESCE("Symptome",'') != '' THEN 0 ELSE 1 END,
                              LENGTH("Nom") ASC, bm25("$table") ASC
                     LIMIT ?
                 """.trimIndent()
-                runCatching {
-                    conn.prepare(sqlExactPatho).use { st ->
-                        st.bindText(1, ftsAnd); st.bindText(2, "%$cleanQ%"); st.bindText(3, cleanQ); st.bindText(4, "$cleanQ%"); st.bindLong(5, limit.toLong())
-                        collectRecords(st, out)
-                    }
-                }
 
-                if (out.size < limit) {
-                    val sqlPatho = """
-                        SELECT rowid AS _rid, * FROM "$table"
-                        WHERE "$table" MATCH ? AND $pathologyFilterSql
-                        ORDER BY CASE WHEN LOWER(COALESCE("Nom",'')) LIKE ? THEN 0 ELSE 1 END,
-                                 CASE WHEN COALESCE("Symptome",'') != '' THEN 0 ELSE 1 END,
-                                 bm25("$table") ASC
-                        LIMIT ?
-                    """.trimIndent()
-                    for (expr in listOf(ftsAnd, ftsOr)) {
-                        if (out.size >= limit) break
-                        runCatching {
-                            conn.prepare(sqlPatho).use { st ->
-                                st.bindText(1, expr); st.bindText(2, "%$cleanQ%"); st.bindLong(3, limit.toLong())
-                                collectRecords(st, out)
-                            }
+                for (expr in listOf(nomAnd, ftsAnd, nomOr, ftsOr)) {
+                    if (out.size >= limit) break
+                    runCatching {
+                        conn.prepare(sqlNomPriority).use { st ->
+                            st.bindText(1, expr); st.bindText(2, cleanQ); st.bindText(3, "$cleanQ%"); st.bindLong(4, limit.toLong())
+                            collectRecords(st, out)
                         }
                     }
                 }
@@ -167,10 +159,10 @@ class OfflineVaultReader {
                 val clinicalCols = "Symptome Signe_clinique Motif_consultation Manifestation Signe_pathognomonique Signe_diagnostic_specifique Anamnese_maladie Localisation_anatomique Terrain"
                 val out = linkedMapOf<Long, MedicalRecord>()
 
-                val colAnd = "{ $clinicalCols } : (${tokens.joinToString(" AND ") { "$it*" }})"
-                val colOr = "{ $clinicalCols } : (${tokens.joinToString(" OR ") { "$it*" }})"
-                val broadAnd = tokens.joinToString(" AND ") { "$it*" }
-                val broadOr = tokens.joinToString(" OR ") { "$it*" }
+                val colAnd = "{ $clinicalCols } : (${tokens.joinToString(" AND ") { toFtsTerm(it) }})"
+                val colOr = "{ $clinicalCols } : (${tokens.joinToString(" OR ") { toFtsTerm(it) }})"
+                val broadAnd = tokens.joinToString(" AND ") { toFtsTerm(it) }
+                val broadOr = tokens.joinToString(" OR ") { toFtsTerm(it) }
 
                 val sql = """
                     SELECT rowid AS _rid, * FROM "$table"

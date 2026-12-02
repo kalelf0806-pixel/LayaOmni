@@ -67,6 +67,7 @@ fun AssistantScreen(vm: LayaViewModel) {
     val chat by vm.chat.collectAsState()
     val savedChats by vm.savedChats.collectAsState()
     val busy by vm.busy.collectAsState()
+    val prog by vm.progressText.collectAsState()
     val execMode by vm.execMode.collectAsState()
     val hw by vm.hwReport.collectAsState()
     val atts by vm.pendingAttachments.collectAsState()
@@ -145,6 +146,7 @@ fun AssistantScreen(vm: LayaViewModel) {
             }
         }
 
+        prog?.let { Text(it, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 2.dp)) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 3.dp))
 
         Box(Modifier.weight(1f).fillMaxWidth()) {

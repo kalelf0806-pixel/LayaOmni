@@ -415,7 +415,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             val media = atts.mapNotNull { a -> a.file?.let { MultimodalMedia(it, a.mimeType) } }
 
             if (curSkill != null) {
+                _progressText.value = "Exécution : ${curSkill.name}..."
                 val res = c.skillRegistry.executeSkillById(curSkill.id, effectivePrompt, c.skillContext)
+                _progressText.value = null
                 atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
                 val reply = when (res) {
                     is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty())
@@ -453,7 +455,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _activeDirectorySkill.value = skillEntity
             val initialTurns = if (arg.isNotBlank()) listOf(ChatEntry(true, "Toi", arg)) else emptyList()
             _toolConversation.value = initialTurns
+            _progressText.value = "Exécution : ${skillEntity?.name ?: skillId}..."
             val res = c.skillRegistry.executeSkillById(skillId, arg, c.skillContext)
+            _progressText.value = null
             if (res is SkillResult.Error) c.logger.error("Tool:$skillId", res.message)
             val reply = when (res) {
                 is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty())

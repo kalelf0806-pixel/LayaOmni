@@ -113,7 +113,7 @@ DEMANDE UTILISATEUR (Cible / Objectif / Specs) :
 $req
 """.trimIndent()
 
-        val draft = aiRouter.generate(genPrompt, mode = AiMode.HIGH_QUALITY, temperature = 0.15, allowLocalFallback = true)
+        val draft = aiRouter.generate(genPrompt, mode = AiMode.FAST_ECONOMY, temperature = 0.15, allowLocalFallback = true)
             .getOrElse { return@withContext Result.failure(it) }
 
         // 4. Pass d'auto-audit / chasse aux bugs (stateless)
