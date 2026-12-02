@@ -58,6 +58,7 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
     val skills by vm.allSkills.collectAsState()
     val pinnedIds by vm.pinnedSkillIds.collectAsState()
     val quota by vm.quotaDashboard.collectAsState()
+    val probeSum by vm.probeSummary.collectAsState()
     val activeDirSkill by vm.activeDirectorySkill.collectAsState()
     val toolConv by vm.toolConversation.collectAsState()
     val toolRes by vm.toolResult.collectAsState()
@@ -324,7 +325,12 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
                                 Text("Chargement des quotas...", style = MaterialTheme.typography.labelSmall)
                             }
                         }
-                        Row {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = { vm.probeLiveModels() },
+                                enabled = quota?.loading != true,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) { Text("Sonde Live", style = MaterialTheme.typography.labelSmall) }
                             IconButton(onClick = { showQuotaDetails = !showQuotaDetails }, modifier = Modifier.size(32.dp)) {
                                 Icon(if (showQuotaDetails) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, "Détails", Modifier.size(18.dp))
                             }
@@ -367,8 +373,21 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
                                 }
                             }
                         }
+                        if (qState.mediaModelsSummary.isNotBlank()) {
+                            Text(qState.mediaModelsSummary, style = MaterialTheme.typography.labelSmall)
+                        }
                         if (qState.liveAudioModels.isNotEmpty()) {
                             Text("API Live (Illimités) : ${qState.liveAudioModels.joinToString(", ")}", style = MaterialTheme.typography.labelSmall)
+                        }
+                        probeSum?.let { rep ->
+                            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Résultat Sonde Live :", style = MaterialTheme.typography.labelMedium)
+                                TextButton(onClick = { vm.clearProbeSummary() }, contentPadding = PaddingValues(4.dp, 0.dp)) { Text("Masquer", style = MaterialTheme.typography.labelSmall) }
+                            }
+                            Box(Modifier.fillMaxWidth().heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
+                                Text(rep, style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }

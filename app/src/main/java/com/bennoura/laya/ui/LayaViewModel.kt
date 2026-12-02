@@ -29,7 +29,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-data class ChatEntry(val isUser: Boolean, val title: String, val body: String, val meta: String = "")
+data class ChatEntry(val isUser: Boolean, val title: String, val body: String, val meta: String = "", val imagePath: String? = null)
 data class PendingAttachment(val id: String = UUID.randomUUID().toString(), val displayName: String, val file: File?, val mimeType: String, val extractedText: String? = null)
 
 data class QuotaModelRow(
@@ -60,6 +60,7 @@ data class QuotaDashboardState(
     val nextResetParisLabel: String,
     val keys: List<QuotaKeySummary>,
     val liveAudioModels: List<String>,
+    val mediaModelsSummary: String = "",
     val loading: Boolean = false
 )
 
@@ -112,6 +113,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     private val _quotaDashboard = MutableStateFlow<QuotaDashboardState?>(null)
     val quotaDashboard: StateFlow<QuotaDashboardState?> = _quotaDashboard.asStateFlow()
+
+    private val _probeSummary = MutableStateFlow<String?>(null)
+    val probeSummary: StateFlow<String?> = _probeSummary.asStateFlow()
 
     private val _toolResult = MutableStateFlow<ChatEntry?>(null)
     val toolResult: StateFlow<ChatEntry?> = _toolResult.asStateFlow()
@@ -237,6 +241,33 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun clearToolResult() { _toolResult.value = null; _activeDirectorySkill.value = null; _toolConversation.value = emptyList() }
 
+    fun probeLiveModels() {
+        val keys = c.vault.getGeminiApiKeys()
+        if (keys.isEmpty()) { _statusMessage.value = "Aucune clé API Gemini."; return }
+        viewModelScope.launch {
+            _quotaDashboard.update { it?.copy(loading = true) }
+            val ptDay = c.aiRouter.pacificDay()
+            val k0 = keys.first()
+            val report = c.discovery.probeKeyModelsLive(k0, c.aiRouter.keyHash8(k0), ptDay, c.db.aiQuotaDao())
+            // Propager les 404 (modeles deprecies) aux autres cles pour eviter des appels inutiles
+            val states0 = c.db.aiQuotaDao().getAllStates().filter { it.modelKey.startsWith(c.aiRouter.keyHash8(k0) + "|") && it.dailyBlocked }
+            val deprecatedIds = report.lines().filter { "HTTP 404" in it }.mapNotNull { it.removePrefix("❌ ").substringBefore(" ").trim().takeIf { s -> s.isNotBlank() } }
+            for (k in keys.drop(1)) {
+                val h = c.aiRouter.keyHash8(k)
+                deprecatedIds.forEach { mid ->
+                    val sk = "$h|$mid"
+                    val cur = c.db.aiQuotaDao().getState(sk) ?: AiModelStateEntity(sk, ptDay)
+                    c.db.aiQuotaDao().upsert(cur.copy(pacificDay = ptDay, dailyBlocked = true))
+                }
+            }
+            _probeSummary.value = report
+            refreshQuotaDashboard(forceDiscover = false)
+            _statusMessage.value = "Sonde Live terminée (${states0.size} bloqué(s) détecté(s) sur Clé #1)."
+        }
+    }
+
+    fun clearProbeSummary() { _probeSummary.value = null }
+
     fun togglePinSkill(skillId: String) {
         _pinnedSkillIds.value = c.vault.togglePinnedSkill(skillId)
     }
@@ -293,12 +324,22 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                 )
             }
 
+            val firstKey = keys.firstOrNull().orEmpty()
+            val allFirst = if (firstKey.isNotBlank()) c.discovery.discoverAllModels(firstKey, forceRefresh = false) else emptyList()
+            val textCnt = allFirst.count { it.nature == ModelNature.TEXT_CHAT }
+            val imgCnt = allFirst.count { it.nature == ModelNature.IMAGE_GEN }
+            val ttsCnt = allFirst.count { it.nature == ModelNature.TTS_AUDIO }
+            val okCnt = allFirst.count { c.discovery.isModelVerifiedHealthy(it.id) }
+            val summaryTxt = "Natures (Clé #1) : Texte:$textCnt • Image:$imgCnt • TTS:$ttsCnt • Live:${c.discovery.liveAudioModels.size}" +
+                if (okCnt > 0) " | Vérifiés 200 OK: $okCnt" else ""
+
             _quotaDashboard.value = QuotaDashboardState(
                 pacificDay = ptDay,
                 nextResetEpochMs = nextEpoch,
                 nextResetParisLabel = parisLabel,
                 keys = summaries,
                 liveAudioModels = c.discovery.liveAudioModels,
+                mediaModelsSummary = summaryTxt,
                 loading = false
             )
         }
@@ -524,7 +565,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                 _progressText.value = null
                 atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
                 res.onSuccess { r ->
-                    _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed)).takeLast(40) }
+                    _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath)).takeLast(40) }
                     if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900))
                 }.onFailure { e ->
                     c.logger.error("Chat", "Erreur génération", e)

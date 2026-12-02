@@ -16,19 +16,25 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.jsoup.Jsoup
 import java.io.File
+import java.io.StringReader
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.TimeUnit
+import org.xmlpull.v1.XmlPullParser
+import android.util.Xml
 
 enum class AiMode { FAST_ECONOMY, HIGH_QUALITY, OFFLINE_LOCAL }
 
-data class ChatMessageTurn(val role: String, val text: String) // role = "user" | "model"
+data class ChatMessageTurn(val role: String, val text: String)
 data class MultimodalMedia(val file: File, val mimeType: String)
 
 @Serializable data class QuotaCallEntry(val ts: Long, val tokens: Int)
-data class RouterResponse(val text: String, val modelUsed: String)
+data class RouterResponse(val text: String, val modelUsed: String, val generatedImagePath: String? = null)
 
 class UnifiedAiRouter(
     private val http: OkHttpClient,
@@ -40,9 +46,14 @@ class UnifiedAiRouter(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val pacificZone = ZoneId.of("America/Los_Angeles")
+    private val versionRegex = Regex("""(\d+(?:\.\d+)?)""")
     private val callClient = http.newBuilder()
-        .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
-        .callTimeout(55, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(55, TimeUnit.SECONDS)
+        .build()
+    private val webClient = http.newBuilder()
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .build()
 
     fun pacificDay(): String = ZonedDateTime.now(pacificZone).format(DateTimeFormatter.ISO_LOCAL_DATE)
@@ -71,16 +82,39 @@ class UnifiedAiRouter(
             return@withContext if (allowLocalFallback) {
                 runLocal(systemInstruction, prompt, keepLocalConversation, media)
             } else {
-                Result.failure(IllegalStateException("Aucune clé API Gemini configurée dans Système (mode cloud obligatoire pour cette tâche)."))
+                Result.failure(IllegalStateException("Aucune clé API Gemini configurée dans Système."))
             }
         }
 
         val ptDay = pacificDay()
         quotaDao.purgeStaleDays(ptDay)
 
-        // Decouverte 0-token puis entrelacement par cle (round-robin par rang de modele)
+        // 1. Detection dynamique d'intention (Image Gen vs Texte Simple vs Complexe)
+        val wantImageGen = !jsonOutput && media.isEmpty() && isImageGenerationIntent(prompt)
+        if (wantImageGen) {
+            val imgRes = generateImageViaCloud(apiKeys, ptDay, prompt, onProgress)
+            if (imgRes != null) return@withContext imgRes
+        }
+
+        // 2. Enrichissement Web 100% gratuit (DuckDuckGo Lite + Google News RSS) si 🌐 Web actif
+        val effectivePrompt = if (useGoogleSearch && !jsonOutput && prompt.isNotBlank()) {
+            onProgress?.invoke("Recherche Web gratuite en direct...")
+            val webCtx = fetchFreeWebContext(prompt)
+            if (webCtx.isNotBlank()) {
+                "$prompt\n\n=== RÉSULTATS WEB EN DIRECT (${java.time.LocalDate.now()}) ===\n$webCtx\n(Appuie-toi sur ces données récentes vérifiées si pertinentes.)"
+            } else prompt
+        } else prompt
+
+        // 3. Routage adaptatif : garde les gros modeles (flash/pro) pour les taches complexes
+        var effectivePreferQuality = (mode == AiMode.HIGH_QUALITY)
+        if (!jsonOutput && media.isEmpty() && mode == AiMode.FAST_ECONOMY && shouldClassifyComplexity(prompt)) {
+            onProgress?.invoke("Évaluation complexité (Gemma)...")
+            val complexity = classifyComplexityViaSmallCloud(apiKeys, ptDay, prompt)
+            if (complexity == "COMPLEX") effectivePreferQuality = true
+        }
+
         val perKeyLists = apiKeys.mapIndexed { idx, key ->
-            idx to discovery.discoverGeminiModels(key, preferQuality = (mode == AiMode.HIGH_QUALITY), forceRefresh = false)
+            idx to discovery.discoverGeminiModels(key, preferQuality = effectivePreferQuality, forceRefresh = false)
         }
         val maxModels = perKeyLists.maxOfOrNull { it.second.size } ?: 0
         val candidates = buildList {
@@ -91,7 +125,6 @@ class UnifiedAiRouter(
             }
         }
 
-        // Pre-encodage Base64 UNE SEULE FOIS avec etiquettes Image #N
         val encodedMedia = media.mapIndexedNotNull { idx, m ->
             if (m.file.exists() && m.file.length() <= 14_000_000L) {
                 Triple("Image #${idx + 1} (${m.file.name}) :", m.mimeType, Base64.encodeToString(m.file.readBytes(), Base64.NO_WRAP))
@@ -101,7 +134,6 @@ class UnifiedAiRouter(
         val deadlineMs = System.currentTimeMillis() + 95_000L
         var networkAttempts = 0
         var timeoutCount = 0
-        var searchDisabledAfterFail = false
         val skipModelIdsThisCall = mutableSetOf<String>()
         var lastErr = "Quota atteint sur les clés disponibles."
 
@@ -119,36 +151,26 @@ class UnifiedAiRouter(
             val hist = runCatching { json.decodeFromString<List<QuotaCallEntry>>(st.minuteCallsJson) }
                 .getOrDefault(emptyList()).filter { now - it.ts < 60_500L }
 
-            val estInputTokens = (prompt.length + systemInstruction.length + history.sumOf { it.text.length }) / 3 + encodedMedia.size * 512
+            val estInputTokens = (effectivePrompt.length + systemInstruction.length + history.sumOf { it.text.length }) / 3 + encodedMedia.size * 512
             if (estInputTokens > spec.inputLimit) continue
             if (hist.size >= spec.rpmLimit || hist.sumOf { it.tokens } + estInputTokens + 1024 > spec.tpmLimit) continue
 
             val lastCall = hist.lastOrNull()
             if (lastCall != null) {
                 val waitMs = (lastCall.ts + spec.minGapMs) - now
-                if (waitMs > 0L) delay(waitMs.coerceAtMost(8_000L))
-            }
-
-            val canSearch = useGoogleSearch && !searchDisabledAfterFail && !jsonOutput && spec.apiVersion == "v1beta" && "gemma" !in spec.id.lowercase()
-            fun execGemini(withSearch: Boolean): Result<Pair<Int, String>> {
-                val pl = buildGeminiPayload(systemInstruction, history, prompt, encodedMedia, temperature, spec.outputLimit, jsonOutput, withSearch)
-                val rq = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
-                    .addHeader("x-goog-api-key", apiKey)
-                    .post(pl.toRequestBody("application/json".toMediaType())).build()
-                return runCatching { callClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() } }
+                if (waitMs > 0L) delay(waitMs.coerceAtMost(6_000L))
             }
 
             networkAttempts++
-            val searchTag = if (canSearch) " + Web" else ""
-            onProgress?.invoke("Cloud ${spec.id} [Clé #${keyIdx + 1} • in:${spec.inputLimit / 1000}k]$searchTag...")
+            onProgress?.invoke("Cloud ${spec.id} [Clé #${keyIdx + 1} • in:${spec.inputLimit / 1000}k]...")
 
-            var outcome = execGemini(canSearch)
-            if (outcome.isFailure && canSearch) {
-                searchDisabledAfterFail = true
-                onProgress?.invoke("Repli rapide sans Web sur ${spec.id}...")
-                outcome = execGemini(false)
-            }
+            val pl = buildGeminiPayload(spec, systemInstruction, history, effectivePrompt, encodedMedia, temperature, jsonOutput)
+            val rq = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
+                .addHeader("x-goog-api-key", apiKey)
+                .post(pl.toRequestBody("application/json".toMediaType())).build()
+
+            val outcome = runCatching { callClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() } }
             if (outcome.isFailure) {
                 timeoutCount++
                 val ex = outcome.exceptionOrNull()
@@ -157,15 +179,8 @@ class UnifiedAiRouter(
                 quotaDao.upsert(st.copy(cooldownUntilMs = System.currentTimeMillis() + 30_000L))
                 continue
             }
-            var (code, rawBody) = outcome.getOrThrow()
-            if (code == 400 && canSearch) {
-                searchDisabledAfterFail = true
-                outcome = execGemini(false)
-                if (outcome.isSuccess) {
-                    val pair = outcome.getOrThrow()
-                    code = pair.first; rawBody = pair.second
-                }
-            }
+
+            val (code, rawBody) = outcome.getOrThrow()
             when {
                 code == 200 -> {
                     val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
@@ -177,6 +192,7 @@ class UnifiedAiRouter(
                         }?.joinToString("")?.trim().orEmpty()
                     val clean = if (jsonOutput) text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim() else text
                     if (clean.isNotBlank()) {
+                        discovery.markModelHealthy(spec.id)
                         val totalTok = root?.get("usageMetadata")?.jsonObject?.get("totalTokenCount")?.jsonPrimitive?.intOrNull ?: (estInputTokens + 512)
                         quotaDao.upsert(st.copy(pacificDay = ptDay, dailyCount = st.dailyCount + 1, cooldownUntilMs = 0L, minuteCallsJson = json.encodeToString(hist + QuotaCallEntry(System.currentTimeMillis(), totalTok))))
                         val keyTag = if (apiKeys.size > 1) " [Clé #${keyIdx + 1}]" else ""
@@ -203,9 +219,15 @@ class UnifiedAiRouter(
                     lastErr = "HTTP 429 (${spec.id}) : ${rawBody.take(140)}"
                     logger?.info("CloudRouter", lastErr)
                     val low = rawBody.lowercase()
-                    val isDay = "limit: 0" in low || "perday" in low || "generaterequestsperday" in low
-                    if ("limit: 0" in low) skipModelIdsThisCall += spec.id
+                    val isDay = "limit: 0" in low || "perday" in low || "generaterequestsperday" in low || "check your plan" in low
+                    if (isDay) skipModelIdsThisCall += spec.id
                     quotaDao.upsert(if (isDay) st.copy(dailyBlocked = true) else st.copy(cooldownUntilMs = System.currentTimeMillis() + 65_000L))
+                }
+                code == 503 -> {
+                    lastErr = "HTTP 503 Surcharge (${spec.id})"
+                    logger?.info("CloudRouter", lastErr)
+                    skipModelIdsThisCall += spec.id
+                    quotaDao.upsert(st.copy(cooldownUntilMs = System.currentTimeMillis() + 45_000L))
                 }
                 else -> {
                     lastErr = "HTTP $code (${spec.id}) : ${rawBody.take(140)}"
@@ -222,6 +244,187 @@ class UnifiedAiRouter(
         Result.failure(IllegalStateException("Échec Gemini (${apiKeys.size} clés) : $lastErr"))
     }
 
+    private fun isImageGenerationIntent(prompt: String): Boolean {
+        val low = prompt.lowercase()
+        val triggers = listOf("génère une image", "genere une image", "crée une image", "cree une image", "dessine", "generate an image", "draw ", "illustration de ", "logo pour ")
+        return triggers.any { it in low }
+    }
+
+    private suspend fun generateImageViaCloud(
+        apiKeys: List<String>,
+        ptDay: String,
+        prompt: String,
+        onProgress: ((String) -> Unit)?
+    ): Result<RouterResponse>? {
+        val imgCandidates = apiKeys.flatMapIndexed { kIdx, key ->
+            discovery.discoverByNature(key, ModelNature.IMAGE_GEN).map { Triple(kIdx, key, it) }
+        }
+        if (imgCandidates.isEmpty()) return null
+
+        val skipImg = mutableSetOf<String>()
+        var lastImgErr = ""
+        for ((kIdx, apiKey, spec) in imgCandidates) {
+            if (spec.id in skipImg) continue
+            val stateKey = "${sha8(apiKey)}|${spec.id}"
+            val st = quotaDao.getState(stateKey) ?: AiModelStateEntity(stateKey, ptDay)
+            if (st.dailyBlocked) continue
+
+            onProgress?.invoke("Génération image (${spec.id} [Clé #${kIdx + 1}])...")
+            val pl = buildJsonObject {
+                put("contents", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("parts", buildJsonArray { add(buildJsonObject { put("text", prompt) }) })
+                    })
+                })
+                put("generationConfig", buildJsonObject {
+                    put("responseModalities", buildJsonArray { add(JsonPrimitive("IMAGE")); add(JsonPrimitive("TEXT")) })
+                })
+            }.toString()
+
+            val rq = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
+                .addHeader("x-goog-api-key", apiKey)
+                .post(pl.toRequestBody("application/json".toMediaType())).build()
+
+            val res = runCatching { callClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() } }
+            if (res.isFailure) continue
+            val (code, rawBody) = res.getOrThrow()
+            if (code == 200) {
+                val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
+                val parts = root?.get("candidates")?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray.orEmpty()
+                var savedPath: String? = null
+                val textSb = StringBuilder()
+                for (p in parts) {
+                    val obj = p.jsonObject
+                    obj["text"]?.jsonPrimitive?.contentOrNull?.let { textSb.append(it).append('\n') }
+                    val inline = obj["inlineData"]?.jsonObject
+                    val b64 = inline?.get("data")?.jsonPrimitive?.contentOrNull
+                    val mime = inline?.get("mimeType")?.jsonPrimitive?.contentOrNull ?: "image/png"
+                    if (!b64.isNullOrBlank()) {
+                        val ext = if ("jpeg" in mime || "jpg" in mime) "jpg" else "png"
+                        val outFile = File(vault.chatDir(), "img_${System.currentTimeMillis() / 1000}.$ext")
+                        outFile.writeBytes(Base64.decode(b64, Base64.DEFAULT))
+                        savedPath = outFile.absolutePath
+                    }
+                }
+                if (savedPath != null) {
+                    discovery.markModelHealthy(spec.id)
+                    return Result.success(
+                        RouterResponse(
+                            text = textSb.toString().trim().ifBlank { "Image générée dans Download/LayaOmni/Chat/${File(savedPath).name}" },
+                            modelUsed = "${spec.id} [Clé #${kIdx + 1}]",
+                            generatedImagePath = savedPath
+                        )
+                    )
+                }
+            } else {
+                lastImgErr = "HTTP $code (${spec.id})"
+                if (code in listOf(403, 404) || (code == 429 && "check your plan" in rawBody.lowercase())) {
+                    skipImg += spec.id
+                    quotaDao.upsert(st.copy(pacificDay = ptDay, dailyBlocked = true))
+                }
+            }
+        }
+        return if (lastImgErr.isNotBlank()) {
+            Result.failure(IllegalStateException("Modèles Image Google indisponibles en Free Tier ($lastImgErr). Ajoute une clé avec facturation pour générer des images via Gemini/Nano-Banana."))
+        } else null
+    }
+
+    private fun shouldClassifyComplexity(prompt: String): Boolean {
+        val words = prompt.trim().split(Regex("\\s+")).size
+        return words in 12..140
+    }
+
+    private suspend fun classifyComplexityViaSmallCloud(apiKeys: List<String>, ptDay: String, prompt: String): String {
+        val key = apiKeys.firstOrNull() ?: return "SIMPLE"
+        val gemma = discovery.discoverAllModels(key).firstOrNull {
+            it.nature == ModelNature.TEXT_CHAT && "gemma" in it.id.lowercase()
+        } ?: return "SIMPLE"
+        val stateKey = "${sha8(key)}|${gemma.id}"
+        val st = quotaDao.getState(stateKey) ?: AiModelStateEntity(stateKey, ptDay)
+        if (st.dailyBlocked || st.cooldownUntilMs > System.currentTimeMillis()) return "SIMPLE"
+
+        val pl = buildJsonObject {
+            put("contents", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject {
+                            put("text", "Ne réponds pas à la question. Réponds uniquement par un seul mot : COMPLEX (si code complexe, maths avancées, architecture système ou analyse longue) ou SIMPLE.\nQuestion: ${prompt.take(500)}")
+                        })
+                    })
+                })
+            })
+            put("generationConfig", buildJsonObject { put("maxOutputTokens", 12) })
+        }.toString()
+
+        val rq = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/${gemma.apiVersion}/models/${gemma.id}:generateContent")
+            .addHeader("x-goog-api-key", key)
+            .post(pl.toRequestBody("application/json".toMediaType())).build()
+
+        val res = runCatching {
+            webClient.newCall(rq).execute().use { resp ->
+                if (!resp.isSuccessful) null
+                else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["candidates"]
+                    ?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")
+                    ?.jsonArray?.lastOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+            }
+        }.getOrNull().orEmpty()
+
+        return if ("COMPLEX" in res.uppercase()) "COMPLEX" else "SIMPLE"
+    }
+
+    private fun fetchFreeWebContext(query: String): String = runCatching {
+        val cleanQ = query.replace(Regex("\\s+"), " ").trim().take(120)
+        val enc = URLEncoder.encode(cleanQ, "UTF-8")
+        val ua = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+        val out = mutableListOf<String>()
+
+        // 1. DuckDuckGo Lite
+        runCatching {
+            val html = webClient.newCall(
+                Request.Builder().url("https://lite.duckduckgo.com/lite/?q=$enc").header("User-Agent", ua).build()
+            ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+            if (html.isNotBlank()) {
+                val doc = Jsoup.parse(html)
+                val links = doc.select("a.result-link").map { it.text().trim() }
+                val snips = doc.select("td.result-snippet").map { it.text().trim() }
+                for (i in 0 until minOf(5, maxOf(links.size, snips.size))) {
+                    val t = links.getOrNull(i).orEmpty()
+                    val s = snips.getOrNull(i).orEmpty()
+                    if (t.isNotBlank() || s.isNotBlank()) out += "• [Web] $t : $s"
+                }
+            }
+        }
+
+        // 2. Google News RSS (actualites recentes)
+        runCatching {
+            val xml = webClient.newCall(
+                Request.Builder().url("https://news.google.com/rss/search?q=$enc&hl=fr&gl=FR&ceid=FR:fr").header("User-Agent", ua).build()
+            ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+            if (xml.isNotBlank()) {
+                val parser = Xml.newPullParser().apply { setInput(StringReader(xml)) }
+                var inItem = false; var tag = ""; var title = ""; var pub = ""
+                var ev = parser.eventType; var count = 0
+                while (ev != XmlPullParser.END_DOCUMENT && count < 3) {
+                    when (ev) {
+                        XmlPullParser.START_TAG -> { tag = parser.name; if (tag == "item") { inItem = true; title = ""; pub = "" } }
+                        XmlPullParser.TEXT -> if (inItem) when (tag) { "title" -> title += parser.text; "pubDate" -> pub += parser.text }
+                        XmlPullParser.END_TAG -> if (parser.name == "item" && inItem) {
+                            inItem = false
+                            if (title.isNotBlank()) { out += "• [Actu ${pub.take(16)}] ${title.trim()}"; count++ }
+                        }
+                    }
+                    ev = parser.next()
+                }
+            }
+        }
+
+        out.joinToString("\n").take(3200)
+    }.getOrDefault("")
+
     private suspend fun runLocal(sys: String, prompt: String, keepConv: Boolean, media: List<MultimodalMedia>): Result<RouterResponse> {
         val localAtts = media.mapNotNull { m ->
             when {
@@ -237,8 +440,8 @@ class UnifiedAiRouter(
     }
 
     private fun buildGeminiPayload(
-        sys: String, history: List<ChatMessageTurn>, prompt: String,
-        encodedMedia: List<Triple<String, String, String>>, temp: Double, maxOut: Int, jsonOut: Boolean, withSearch: Boolean = false
+        spec: DiscoveredModel, sys: String, history: List<ChatMessageTurn>, prompt: String,
+        encodedMedia: List<Triple<String, String, String>>, temp: Double, jsonOut: Boolean
     ): String = buildJsonObject {
         if (sys.isNotBlank()) {
             put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", sys) }) }) })
@@ -266,12 +469,10 @@ class UnifiedAiRouter(
                 })
             })
         })
-        if (withSearch && !jsonOut) {
-            put("tools", buildJsonArray { add(buildJsonObject { put("google_search", buildJsonObject {}) }) })
-        }
+        val verNum = versionRegex.find(spec.id.lowercase())?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
         put("generationConfig", buildJsonObject {
-            put("temperature", temp)
-            put("maxOutputTokens", maxOut)
+            if (verNum < 3.6) put("temperature", temp)
+            put("maxOutputTokens", spec.outputLimit)
             if (jsonOut) put("responseMimeType", "application/json")
         })
     }.toString()

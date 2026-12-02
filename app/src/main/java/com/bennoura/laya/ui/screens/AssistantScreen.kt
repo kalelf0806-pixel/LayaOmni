@@ -1,9 +1,11 @@
 package com.bennoura.laya.ui.screens
 
 import android.Manifest
+import android.graphics.BitmapFactory
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -17,6 +19,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -202,6 +206,21 @@ fun AssistantScreen(vm: LayaViewModel) {
                             if (editingIdx == index) {
                                 OutlinedTextField(editingText, { editingText = it }, Modifier.fillMaxWidth(), maxLines = 4)
                             } else {
+                                item.imagePath?.let { imgPath ->
+                                    val bmp = remember(imgPath) { BitmapFactory.decodeFile(imgPath)?.asImageBitmap() }
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = item.title,
+                                            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).padding(vertical = 4.dp),
+                                            contentScale = ContentScale.Fit
+                                        )
+                                        OutlinedButton(
+                                            onClick = { vm.openFile(ctx, imgPath, "image/*") },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                        ) { Text("Ouvrir image") }
+                                    }
+                                }
                                 val parts = remember(item.body) { splitMessageParts(item.body) }
                                 parts.forEach { part ->
                                     when (part) {

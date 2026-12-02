@@ -96,6 +96,8 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getMedicalDbPath(): String = prefs.getString("medical_db_path", DEFAULT_MEDICAL_DB) ?: DEFAULT_MEDICAL_DB
     fun setMedicalDbPath(path: String) { prefs.edit().putString("medical_db_path", path.trim()).apply(); syncToConfigTxt() }
 
+    fun chatDir() = storageGuard.chatDir
+
     fun getPinnedSkillIds(): Set<String> {
         val raw = prefs.getString("pinned_skills", null) ?: return DEFAULT_PINNED_SKILLS
         return raw.split(",").map { it.trim() }.filter { it.isNotBlank() }.toSet()
