@@ -94,14 +94,26 @@ class UnifiedAiRouter(
         val ptDay = pacificDay()
         quotaDao.purgeStaleDays(ptDay)
 
-        // 1. Detection dynamique d'intention (Image Gen / TTS Audio vs Texte)
-        val wantImageGen = !jsonOutput && media.isEmpty() && isImageGenerationIntent(prompt)
-        if (wantImageGen) {
+        // 1. Routage dynamique par nature + complexite (0 token si evident, sinon petit modele Cloud + tableau dynamique)
+        var routedNature = when {
+            !jsonOutput && media.isEmpty() && isImageGenerationIntent(prompt) -> ModelNature.IMAGE_GEN
+            !jsonOutput && media.isEmpty() && isTtsAudioIntent(prompt) -> ModelNature.TTS_AUDIO
+            else -> ModelNature.TEXT_CHAT
+        }
+        var effectivePreferQuality = (mode == AiMode.HIGH_QUALITY)
+
+        if (routedNature == ModelNature.TEXT_CHAT && !jsonOutput && media.isEmpty() && mode == AiMode.FAST_ECONOMY && shouldClassifyComplexity(prompt)) {
+            onProgress?.invoke("Routage dynamique (tableau capacités)...")
+            val (nat, comp) = classifyIntentAndComplexity(apiKeys, prompt)
+            routedNature = nat
+            if (comp == "COMPLEX") effectivePreferQuality = true
+        }
+
+        if (routedNature == ModelNature.IMAGE_GEN) {
             val imgRes = generateImageViaCloud(apiKeys, ptDay, prompt, onProgress)
             if (imgRes != null) return@withContext imgRes
         }
-        val wantTtsAudio = !jsonOutput && media.isEmpty() && isTtsAudioIntent(prompt)
-        if (wantTtsAudio) {
+        if (routedNature == ModelNature.TTS_AUDIO) {
             val ttsRes = generateAudioViaCloud(apiKeys, ptDay, prompt, onProgress)
             if (ttsRes != null) return@withContext ttsRes
         }
@@ -114,14 +126,6 @@ class UnifiedAiRouter(
                 "$prompt\n\n=== RÉSULTATS WEB EN DIRECT (${java.time.LocalDate.now()}) ===\n$webCtx\n(Appuie-toi sur ces données récentes vérifiées si pertinentes.)"
             } else prompt
         } else prompt
-
-        // 3. Routage adaptatif : classe la complexite avec petit modele Gemma (14k RPD)
-        var effectivePreferQuality = (mode == AiMode.HIGH_QUALITY)
-        if (!jsonOutput && media.isEmpty() && mode == AiMode.FAST_ECONOMY && shouldClassifyComplexity(prompt)) {
-            onProgress?.invoke("Évaluation complexité (Gemma)...")
-            val complexity = classifyComplexityViaSmallCloud(apiKeys, ptDay, prompt)
-            if (complexity == "COMPLEX") effectivePreferQuality = true
-        }
 
         // 4. Construction dynamique de la file (cle, modele) trie par sante reelle + quotas RPD/RPM/TPM
         //    ZERO quarantaine : chaque modele peut etre tente sur chaque cle (notamment les cles early-bird)
@@ -475,44 +479,70 @@ class UnifiedAiRouter(
 
     private fun shouldClassifyComplexity(prompt: String): Boolean {
         val words = prompt.trim().split(Regex("\\s+")).size
-        return words in 12..140
+        return words in 5..160
     }
 
-    private suspend fun classifyComplexityViaSmallCloud(apiKeys: List<String>, ptDay: String, prompt: String): String {
+    private suspend fun classifyIntentAndComplexity(apiKeys: List<String>, prompt: String): Pair<ModelNature, String> {
+        val allByNature = apiKeys.flatMap { k -> discovery.discoverAllModels(k) }.groupBy { it.nature }
+        val table = buildString {
+            allByNature.forEach { (nat, list) ->
+                val sample = list.map { it.id }.distinct().take(3).joinToString(", ")
+                append("- ${nat.name} : $sample\n")
+            }
+        }
+
+        // Choisit le modele routeur le plus leger et SAIN (Gemma Cloud 14k RPD en priorite si sain, sinon flash-lite sain)
+        val fastClient = http.newBuilder().readTimeout(5, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS).build()
         for (key in apiKeys) {
-            val gemma = discovery.discoverAllModels(key).firstOrNull {
-                it.nature == ModelNature.TEXT_CHAT && "gemma" in it.id.lowercase()
-            } ?: continue
+            val kh = sha8(key)
+            val all = discovery.discoverAllModels(key).filter { it.nature == ModelNature.TEXT_CHAT }
+            val routerSpec = all.firstOrNull { "gemma" in it.id.lowercase() && discovery.getPairHealth(kh, it.id) != false }
+                ?: all.firstOrNull { "lite" in it.id.lowercase() && discovery.getPairHealth(kh, it.id) != false }
+                ?: continue
+
             val pl = buildJsonObject {
                 put("contents", buildJsonArray {
                     add(buildJsonObject {
                         put("role", "user")
                         put("parts", buildJsonArray {
                             add(buildJsonObject {
-                                put("text", "Ne réponds pas à la question. Réponds uniquement par un seul mot : COMPLEX (si code complexe, maths avancées, architecture système ou analyse longue) ou SIMPLE.\nQuestion: ${prompt.take(500)}")
+                                put("text", """Ne réponds PAS à la question. Choisis la catégorie et la complexité depuis ce tableau dynamique des capacités disponibles :
+$table
+Réponds STRICTEMENT en JSON sur 1 ligne : {"nature":"TEXT_CHAT|IMAGE_GEN|TTS_AUDIO","complexity":"SIMPLE|COMPLEX"}
+Question : ${prompt.take(450)}""")
                             })
                         })
                     })
                 })
-                put("generationConfig", buildJsonObject { put("maxOutputTokens", 12) })
+                put("generationConfig", buildJsonObject { put("maxOutputTokens", 36) })
             }.toString()
 
             val rq = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/${gemma.apiVersion}/models/${gemma.id}:generateContent")
+                .url("https://generativelanguage.googleapis.com/${routerSpec.apiVersion}/models/${routerSpec.id}:generateContent")
                 .addHeader("x-goog-api-key", key)
                 .post(pl.toRequestBody("application/json".toMediaType())).build()
 
-            val res = runCatching {
-                webClient.newCall(rq).execute().use { resp ->
+            val raw = runCatching {
+                fastClient.newCall(rq).execute().use { resp ->
                     if (!resp.isSuccessful) null
                     else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["candidates"]
                         ?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")
                         ?.jsonArray?.lastOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
                 }
-            }.getOrNull()
-            if (!res.isNullOrBlank()) return if ("COMPLEX" in res.uppercase()) "COMPLEX" else "SIMPLE"
+            }.getOrNull().orEmpty()
+
+            if (raw.isNotBlank()) {
+                val up = raw.uppercase()
+                val nat = when {
+                    "IMAGE_GEN" in up -> ModelNature.IMAGE_GEN
+                    "TTS_AUDIO" in up -> ModelNature.TTS_AUDIO
+                    else -> ModelNature.TEXT_CHAT
+                }
+                val comp = if ("COMPLEX" in up) "COMPLEX" else "SIMPLE"
+                return nat to comp
+            }
         }
-        return "SIMPLE"
+        return ModelNature.TEXT_CHAT to "SIMPLE"
     }
 
     private fun fetchFreeWebContext(query: String): String = runCatching {

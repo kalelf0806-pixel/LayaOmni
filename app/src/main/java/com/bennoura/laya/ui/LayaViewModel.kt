@@ -168,6 +168,16 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     private var activeTaskJob: Job? = null
 
+    init {
+        val ptDay = c.aiRouter.pacificDay()
+        if (c.vault.getExecutionMode() != ExecutionMode.LOCAL_ONLY &&
+            c.vault.getGeminiApiKeys().isNotEmpty() &&
+            c.vault.getLastProbeDay() != ptDay
+        ) {
+            probeLiveModels(silent = true)
+        }
+    }
+
     fun getVaultSnapshot() = c.vault
     private fun checkAllFilesAccess() = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 
@@ -241,16 +251,17 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun clearToolResult() { _toolResult.value = null; _activeDirectorySkill.value = null; _toolConversation.value = emptyList() }
 
-    fun probeLiveModels() {
+    fun probeLiveModels(silent: Boolean = false) {
         val keys = c.vault.getGeminiApiKeys()
-        if (keys.isEmpty()) { _statusMessage.value = "Aucune clé API Gemini."; return }
+        if (keys.isEmpty()) { if (!silent) _statusMessage.value = "Aucune clé API Gemini."; return }
         viewModelScope.launch {
             _quotaDashboard.update { it?.copy(loading = true) }
             val ptDay = c.aiRouter.pacificDay()
             val report = c.discovery.probeAllKeysMatrix(keys, c.aiRouter::keyHash8, ptDay, c.db.aiQuotaDao())
+            c.vault.setLastProbeDay(ptDay)
             _probeSummary.value = report
             refreshQuotaDashboard(forceDiscover = false)
-            _statusMessage.value = "Matrice Live terminée sur ${keys.size} clé(s) (zéro quarantaine)."
+            if (!silent) _statusMessage.value = "Matrice Live terminée sur ${keys.size} clé(s) (zéro quarantaine)."
         }
     }
 

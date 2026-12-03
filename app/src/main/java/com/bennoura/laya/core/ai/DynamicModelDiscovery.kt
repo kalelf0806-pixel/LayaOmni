@@ -273,7 +273,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
                 val okKeys = cols.filterValues { it == "✅" }.keys
                 val statusStr = cols.entries.joinToString(" ") { "#${it.key}:${it.value}" }
                 val star = if (okKeys.isNotEmpty()) "★ " else ""
-                sb.append("$star${meta.id} (${meta.inputLimit / 1000}k) → $statusStr\n")
+                sb.append("$star${meta.first} (${meta.third / 1000}k) → $statusStr\n")
             }
             sb.append("\n")
         }
