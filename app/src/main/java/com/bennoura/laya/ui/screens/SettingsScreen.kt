@@ -11,7 +11,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.bennoura.laya.core.security.AppThemeMode
 import com.bennoura.laya.core.security.LocalBackendChoice
 import com.bennoura.laya.ui.LayaViewModel
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -36,6 +42,7 @@ fun SettingsScreen(vm: LayaViewModel) {
     val orchId by vm.orchestratorModelId.collectAsState()
     val orchOptions by vm.orchestratorOptions.collectAsState()
     val quotaDash by vm.quotaDashboard.collectAsState()
+    val probeSum by vm.probeSummary.collectAsState()
     val ctx = LocalContext.current
 
     var geminiKeys by remember { mutableStateOf(v.getGeminiKeysRaw()) }
@@ -47,6 +54,19 @@ fun SettingsScreen(vm: LayaViewModel) {
     var medDb by remember { mutableStateOf(v.getMedicalDbPath()) }
     var corpus by remember(profile) { mutableStateOf(profile?.corpusText.orEmpty()) }
     var editCfg by remember(savedCfg) { mutableStateOf(savedCfg) }
+    var showQuotaDetails by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (quotaDash == null) vm.refreshQuotaDashboard(forceDiscover = false)
+    }
+
+    var nowTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(quotaDash?.nextResetEpochMs) {
+        while (true) {
+            nowTick = System.currentTimeMillis()
+            delay(30_000L)
+        }
+    }
 
     val tokenSteps = listOf(512, 1024, 2048, 4096)
     val promptSteps = listOf(2048, 4096, 8192, 16384)
@@ -72,7 +92,7 @@ fun SettingsScreen(vm: LayaViewModel) {
 
         HorizontalDivider()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Hyperparamètres & Matériel", style = MaterialTheme.typography.titleMedium)
+            Text("Hyperparamètres & Matériel (Local)", style = MaterialTheme.typography.titleMedium)
             TextButton(onClick = { vm.scanHardwareAndRecommend(applySuggested = true) }) { Text("Config Recommandée") }
         }
 
@@ -102,26 +122,93 @@ fun SettingsScreen(vm: LayaViewModel) {
         Button(onClick = { vm.updateLocalLlmConfig(editCfg) }) { Text("Enregistrer Hyperparamètres") }
 
         HorizontalDivider()
-        Text("Orchestrateur Dynamique (Choix Éclairé)", style = MaterialTheme.typography.titleMedium)
+        Text("Serveurs Google, Quotas & Orchestrateur (Dynamique)", style = MaterialTheme.typography.titleMedium)
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    if (orchId.isBlank()) "État : Désactivé (Routage direct — 0 appel orchestrateur)"
-                    else "Modèle actif : $orchId",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Text("Choisis un modèle ci-dessous après consultation des quotas. Sans sélection, aucune requête orchestrateur n'est envoyée.", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { vm.probeLiveModels(silent = false) }, enabled = quotaDash?.loading != true) {
-                        Text(if (quotaDash?.loading == true) "Sonde..." else "Charger & Tester Quotas")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Découverte Serveurs & Matrice Multi-Clés", style = MaterialTheme.typography.titleSmall)
+                        val qState = quotaDash
+                        if (qState != null) {
+                            val remMs = (qState.nextResetEpochMs - nowTick).coerceAtLeast(0L)
+                            val hrs = remMs / 3_600_000L
+                            val mins = (remMs % 3_600_000L) / 60_000L
+                            Text("Reset dans ${hrs}h ${"%02d".format(mins)}m (${qState.nextResetParisLabel}) • PT ${qState.pacificDay}", style = MaterialTheme.typography.labelSmall)
+                        } else {
+                            Text("Chargement des serveurs...", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
-                    if (orchId.isNotBlank()) {
-                        TextButton(onClick = { vm.setOrchestratorModel("") }) { Text("Désactiver") }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { showQuotaDetails = !showQuotaDetails }, modifier = Modifier.size(32.dp)) {
+                            Icon(if (showQuotaDetails) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, "Détails", Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { vm.refreshQuotaDashboard(forceDiscover = true) }, enabled = quotaDash?.loading != true, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.Refresh, "Actualiser 0-Token", Modifier.size(18.dp))
+                        }
                     }
                 }
-                if (orchOptions.isNotEmpty()) {
+
+                if (quotaDash?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.probeLiveModels(silent = false) }, enabled = quotaDash?.loading != true) {
+                        Text("Sonde Live (Toutes Clés)")
+                    }
+                    if (orchId.isNotBlank()) {
+                        TextButton(onClick = { vm.setOrchestratorModel("") }) { Text("Désactiver Orchestrateur") }
+                    }
+                }
+
+                quotaDash?.let { qState ->
+                    if (qState.mediaModelsSummary.isNotBlank()) {
+                        Text(qState.mediaModelsSummary, style = MaterialTheme.typography.labelSmall)
+                    }
+                    qState.keys.forEach { k ->
+                        val ratio = if (k.geminiTotalRpd > 0) (k.geminiRemainingRpd.toFloat() / k.geminiTotalRpd.toFloat()).coerceIn(0f, 1f) else 0f
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Clé #${k.keyIndex} • ${k.activeModels}/${k.totalModels} modèles", style = MaterialTheme.typography.labelMedium)
+                                Text("Flash/Pro: ${k.geminiRemainingRpd}/${k.geminiTotalRpd} RPD", style = MaterialTheme.typography.labelSmall)
+                            }
+                            LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
+                            if (showQuotaDetails) {
+                                k.models.take(8).forEach { m ->
+                                    Text("   • ${m.id} : ${m.remaining}/${m.rpdLimit}", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                    if (qState.liveAudioModels.isNotEmpty()) {
+                        Text("API Live (Illimités) : ${qState.liveAudioModels.joinToString(", ")}", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
+                probeSum?.let { rep ->
                     HorizontalDivider()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Matrice Multi-Clés Live :", style = MaterialTheme.typography.labelMedium)
+                        Row {
+                            TextButton(onClick = { vm.copyText(ctx, "Matrice Quotas", rep) }, contentPadding = PaddingValues(4.dp, 0.dp)) { Text("Copier", style = MaterialTheme.typography.labelSmall) }
+                            TextButton(onClick = { vm.clearProbeSummary() }, contentPadding = PaddingValues(4.dp, 0.dp)) { Text("Masquer", style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
                     Box(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                        SelectionContainer { Text(rep, style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+
+                HorizontalDivider()
+                Text(
+                    if (orchId.isBlank()) "Orchestrateur : Désactivé (Routage direct — 0 appel extra)"
+                    else "Orchestrateur actif : $orchId",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Text("Modèles filtrés (RPM > 0 et actifs) triés par RPM max → TPM max → RPD max :", style = MaterialTheme.typography.bodySmall)
+
+                if (orchOptions.isEmpty()) {
+                    Text("Lance 'Sonde Live (Toutes Clés)' pour filtrer les modèles 0/0 et choisir ton orchestrateur.", style = MaterialTheme.typography.labelSmall)
+                } else {
+                    Box(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             orchOptions.forEach { opt ->
                                 val isSel = orchId.equals(opt.id, ignoreCase = true)
@@ -133,9 +220,9 @@ fun SettingsScreen(vm: LayaViewModel) {
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(Modifier.padding(8.dp)) {
-                                        Text("${if (isSel) "✅ " else ""}${opt.id}", style = MaterialTheme.typography.labelLarge)
+                                        Text("${if (isSel) "✅ " else ""}${opt.id} [${opt.nature.name}]", style = MaterialTheme.typography.labelLarge)
                                         Text(
-                                            "Clés OK: ${opt.healthyKeys}/${opt.totalKeys} • RPD: ${opt.remainingRpd}/${opt.totalRpd} • RPM/clé: ${opt.rpmPerKey} • in:${opt.inputLimit / 1000}k out:${opt.outputLimit / 1000}k${if (opt.supportsThinking) " • Thinking" else ""}",
+                                            "Clés OK: ${opt.healthyKeys}/${opt.totalKeys} • RPM/clé: ${opt.rpmPerKey} • TPM/clé: ${opt.tpmPerKey / 1000}k • RPD: ${opt.remainingRpd}/${opt.totalRpd} • in:${opt.inputLimit / 1000}k",
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     }
@@ -158,7 +245,7 @@ fun SettingsScreen(vm: LayaViewModel) {
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { vm.saveConfig(geminiKeys, ftId, ftSec, outlookEmail, gemmaPath, medDb) }) { Text("Tout Sauver (.txt)") }
-            OutlinedButton(onClick = { vm.refreshZeroTokenMultiKeyTest() }) { Text("Test Clés (0-Token)") }
+            OutlinedButton(onClick = { vm.refreshZeroTokenMultiKeyTest() }) { Text("Scan Modèles Locaux") }
             OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text("Purger RAM") }
         }
 
@@ -174,7 +261,6 @@ fun SettingsScreen(vm: LayaViewModel) {
                 }
             }
         }
-
 
         HorizontalDivider()
         Text("Logs de Débogage (laya_debug.log)", style = MaterialTheme.typography.titleMedium)

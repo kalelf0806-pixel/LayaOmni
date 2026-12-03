@@ -103,11 +103,15 @@ class UnifiedAiRouter(
         var effectivePreferQuality = (mode == AiMode.HIGH_QUALITY)
 
         val chosenOrchestrator = vault.getOrchestratorModelId()
-        if (chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && media.isEmpty() && mode == AiMode.FAST_ECONOMY && shouldClassifyComplexity(prompt)) {
+        var preferHighRpd = false
+        if (chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && media.isEmpty() && mode == AiMode.FAST_ECONOMY && prompt.isNotBlank()) {
             onProgress?.invoke("Orchestrateur ($chosenOrchestrator)...")
             val (nat, comp) = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, prompt)
             routedNature = nat
-            if (comp == "COMPLEX") effectivePreferQuality = true
+            when (comp) {
+                "TRIVIAL" -> preferHighRpd = true
+                "COMPLEX" -> effectivePreferQuality = true
+            }
         }
 
         if (routedNature == ModelNature.IMAGE_GEN) {
@@ -153,7 +157,7 @@ class UnifiedAiRouter(
 
         val candidates = apiKeys.flatMapIndexed { kIdx, apiKey ->
             val kh = sha8(apiKey)
-            discovery.discoverGeminiModels(apiKey, preferQuality = effectivePreferQuality, forceRefresh = false, keyHash = kh)
+            discovery.discoverGeminiModels(apiKey, preferQuality = effectivePreferQuality, forceRefresh = false, keyHash = kh, preferHighRpd = preferHighRpd)
                 .mapNotNull { spec ->
                     if (encodedMedia.isNotEmpty() && "gemma" in spec.id.lowercase()) return@mapNotNull null
                     if (estInputTokens > spec.inputLimit) return@mapNotNull null
@@ -478,37 +482,87 @@ class UnifiedAiRouter(
         return null
     }
 
-    private fun shouldClassifyComplexity(prompt: String): Boolean {
-        val words = prompt.trim().split(Regex("\\s+")).size
-        return words in 5..160
-    }
-
     private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String): Pair<ModelNature, String> {
-        val allByNature = apiKeys.flatMap { k -> discovery.discoverAllModels(k) }.groupBy { it.nature }
-        val table = buildString {
-            allByNature.forEach { (nat, list) ->
-                val sample = list.map { it.id }.distinct().take(3).joinToString(", ")
-                append("- ${nat.name} : $sample\n")
-            }
-        }
-
-        // Choisit le modele routeur le plus leger et SAIN (Gemma Cloud 14k RPD en priorite si sain, sinon flash-lite sain)
         val fastClient = http.newBuilder().readTimeout(5, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS).build()
         for (key in apiKeys) {
             val kh = sha8(key)
-            val all = discovery.discoverAllModels(key).filter { it.nature == ModelNature.TEXT_CHAT }
+            val all = discovery.discoverAllModels(key)
             val routerSpec = all.firstOrNull { it.id.equals(chosenModelId, ignoreCase = true) } ?: continue
             if (discovery.getPairHealth(kh, routerSpec.id) == false) continue
 
+            // Branche native API Decisions (createDecision : gemini-decision-1, ~300ms, 0 token de sortie)
+            if (routerSpec.nature == ModelNature.DECISION || "createDecision" in routerSpec.supportedMethods) {
+                val pl = buildJsonObject {
+                    put("model", routerSpec.id)
+                    put("input", prompt.take(2000))
+                    put("questions", buildJsonObject {
+                        put("nature", buildJsonObject {
+                            put("type", "choice")
+                            put("instructions", "Which capability should handle this user message?")
+                            put("criteria", buildJsonObject {
+                                put("TEXT_CHAT", "Normal question, explanation, coding, math, translation, conversation.")
+                                put("IMAGE_GEN", "User explicitly asks to draw, paint or generate an image, photo or logo.")
+                                put("TTS_AUDIO", "User asks to generate a spoken audio or voice file.")
+                            })
+                        })
+                        put("complexity", buildJsonObject {
+                            put("type", "choice")
+                            put("instructions", "How complex is this request?")
+                            put("criteria", buildJsonObject {
+                                put("TRIVIAL", "Greeting, thanks, tiny 1-line check or simple acknowledgement.")
+                                put("SIMPLE", "General everyday question, short summary or straightforward explanation.")
+                                put("COMPLEX", "Advanced technical, scientific, coding, math or multi-step architecture.")
+                            })
+                        })
+                    })
+                }.toString()
+
+                val rq = Request.Builder()
+                    .url(discovery.decisionUrlFor(routerSpec.apiVersion))
+                    .addHeader("x-goog-api-key", key)
+                    .post(pl.toRequestBody("application/json".toMediaType())).build()
+
+                val parsed = runCatching {
+                    fastClient.newCall(rq).execute().use { resp ->
+                        if (!resp.isSuccessful) null
+                        else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["answers"]?.jsonObject
+                    }
+                }.getOrNull()
+
+                if (parsed != null) {
+                    discovery.setPairHealth(kh, routerSpec.id, true)
+                    val natStr = parsed["nature"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val compStr = parsed["complexity"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val nat = when (natStr) {
+                        "IMAGE_GEN" -> ModelNature.IMAGE_GEN
+                        "TTS_AUDIO" -> ModelNature.TTS_AUDIO
+                        else -> ModelNature.TEXT_CHAT
+                    }
+                    val comp = when (compStr) {
+                        "TRIVIAL", "COMPLEX" -> compStr
+                        else -> "SIMPLE"
+                    }
+                    return nat to comp
+                }
+                continue
+            }
+
+            // Branche standard generateContent pour tout autre modele choisi comme orchestrateur
+            val allByNature = all.groupBy { it.nature }
+            val table = buildString {
+                allByNature.forEach { (nat, list) ->
+                    append("- ${nat.name} : ${list.map { it.id }.take(3).joinToString(", ")}\n")
+                }
+            }
             val pl = buildJsonObject {
                 put("contents", buildJsonArray {
                     add(buildJsonObject {
                         put("role", "user")
                         put("parts", buildJsonArray {
                             add(buildJsonObject {
-                                put("text", """Ne réponds PAS à la question. Choisis la catégorie et la complexité depuis ce tableau dynamique des capacités disponibles :
+                                put("text", """Ne réponds PAS à la question. Choisis depuis ce tableau dynamique :
 $table
-Réponds STRICTEMENT en JSON sur 1 ligne : {"nature":"TEXT_CHAT|IMAGE_GEN|TTS_AUDIO","complexity":"SIMPLE|COMPLEX"}
+JSON strict 1 ligne : {"nature":"TEXT_CHAT|IMAGE_GEN|TTS_AUDIO","complexity":"TRIVIAL|SIMPLE|COMPLEX"}
 Question : ${prompt.take(450)}""")
                             })
                         })
@@ -538,7 +592,11 @@ Question : ${prompt.take(450)}""")
                     "TTS_AUDIO" in up -> ModelNature.TTS_AUDIO
                     else -> ModelNature.TEXT_CHAT
                 }
-                val comp = if ("COMPLEX" in up) "COMPLEX" else "SIMPLE"
+                val comp = when {
+                    "TRIVIAL" in up -> "TRIVIAL"
+                    "COMPLEX" in up -> "COMPLEX"
+                    else -> "SIMPLE"
+                }
                 return nat to comp
             }
         }

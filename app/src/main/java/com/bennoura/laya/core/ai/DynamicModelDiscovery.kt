@@ -22,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 enum class ProviderKind { GEMINI, OPENAI_COMPAT, LOCAL_LITERT }
-enum class ModelNature { TEXT_CHAT, IMAGE_GEN, TTS_AUDIO, MUSIC_AUDIO, LIVE_BIDI, VIDEO_GEN, SPECIALIZED }
+enum class ModelNature { DECISION, TEXT_CHAT, IMAGE_GEN, TTS_AUDIO, MUSIC_AUDIO, LIVE_BIDI, VIDEO_GEN, SPECIALIZED }
 
 data class DiscoveredModel(
     val id: String,
@@ -37,7 +37,8 @@ data class DiscoveredModel(
     val minGapMs: Long,
     val dynamicScore: Double,
     val nature: ModelNature = ModelNature.TEXT_CHAT,
-    val supportsThinking: Boolean = false
+    val supportsThinking: Boolean = false,
+    val supportedMethods: List<String> = emptyList()
 )
 
 class DynamicModelDiscovery(private val http: OkHttpClient) {
@@ -48,6 +49,11 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
     @Volatile private var cacheByKey = mutableMapOf<String, Pair<Long, List<DiscoveredModel>>>()
     @Volatile var liveAudioModels: List<String> = emptyList()
         private set
+    @Volatile var activeApiVersions: List<String> = listOf("v1alpha", "v1beta", "v1")
+        private set
+    @Volatile var decisionEndpointPathByVer: Map<String, String> = emptyMap()
+        private set
+    @Volatile private var lastVersionScanMs: Long = 0L
 
     // Sante dynamique PAR COUPLE (keyHash|modelId) : true = 200 OK, false = dernier echec, absent = non teste
     private val pairHealth = ConcurrentHashMap<String, Boolean>()
@@ -63,9 +69,56 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
 
     fun clearHealthCache() = pairHealth.clear()
 
+    /**
+     * Decouvre dynamiquement les versions d'API et chemins REST actifs via $discovery/rest
+     * (compatible v1alpha, v1beta, v1, v2*, v3* sans valeurs figees).
+     */
+    suspend fun refreshActiveApiVersions(force: Boolean = false): List<String> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastVersionScanMs) < 3_600_000L && activeApiVersions.isNotEmpty()) {
+            return@withContext activeApiVersions
+        }
+        val probeCandidates = listOf("v1alpha", "v1beta", "v1", "v2alpha", "v2beta", "v2", "v3alpha", "v3beta", "v3")
+        val found = coroutineScope {
+            probeCandidates.map { ver ->
+                async {
+                    val url = "https://generativelanguage.googleapis.com/\$discovery/rest?version=$ver"
+                    val body = runCatching {
+                        probeClient.newCall(Request.Builder().url(url).build()).execute().use {
+                            if (it.isSuccessful) it.body?.string() else null
+                        }
+                    }.getOrNull() ?: return@async null
+
+                    val decPath = runCatching {
+                        val root = json.parseToJsonElement(body).jsonObject
+                        root["resources"]?.jsonObject?.get("decisions")?.jsonObject
+                            ?.get("methods")?.jsonObject?.get("create")?.jsonObject
+                            ?.get("flatPath")?.jsonPrimitive?.content
+                            ?: root["resources"]?.jsonObject?.get("decisions")?.jsonObject
+                                ?.get("methods")?.jsonObject?.get("create")?.jsonObject
+                                ?.get("path")?.jsonPrimitive?.content
+                    }.getOrNull()
+                    ver to decPath
+                }
+            }.awaitAll().filterNotNull()
+        }
+        if (found.isNotEmpty()) {
+            activeApiVersions = found.map { it.first }
+            decisionEndpointPathByVer = found.mapNotNull { (v, p) -> p?.let { v to it.trimStart('/') } }.toMap()
+            lastVersionScanMs = now
+        }
+        activeApiVersions
+    }
+
+    fun decisionUrlFor(ver: String): String {
+        val path = decisionEndpointPathByVer[ver] ?: "$ver/decisions"
+        return "https://generativelanguage.googleapis.com/$path"
+    }
+
     private fun classifyNature(id: String, desc: String, methods: List<String>): ModelNature {
         val low = "$id $desc".lowercase()
         return when {
+            "createDecision" in methods -> ModelNature.DECISION
             "bidiGenerateContent" in methods && "generateContent" !in methods -> ModelNature.LIVE_BIDI
             "-tts" in id.lowercase() || "text-to-speech" in low -> ModelNature.TTS_AUDIO
             "lyria" in id.lowercase() -> ModelNature.MUSIC_AUDIO
@@ -93,9 +146,11 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
             return@withContext cached.second
         }
 
+        val versionsToScan = refreshActiveApiVersions(force = forceRefresh)
         val byId = linkedMapOf<String, DiscoveredModel>()
         val foundLive = linkedSetOf<String>()
-        for (ver in listOf("v1beta", "v1")) {
+
+        for (ver in versionsToScan) {
             val req = Request.Builder()
                 .url("https://generativelanguage.googleapis.com/$ver/models?pageSize=200")
                 .addHeader("x-goog-api-key", apiKey.trim())
@@ -112,7 +167,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
                 val id = obj["name"]?.jsonPrimitive?.content?.removePrefix("models/")?.trim().orEmpty()
                 if (id.isBlank()) continue
                 if ("bidiGenerateContent" in methods) foundLive += id
-                if ("generateContent" !in methods) continue
+                if ("generateContent" !in methods && "createDecision" !in methods) continue
 
                 val disp = obj["displayName"]?.jsonPrimitive?.content.orEmpty()
                 val desc = obj["description"]?.jsonPrimitive?.content.orEmpty()
@@ -123,24 +178,50 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
 
                 if (nature == ModelNature.TEXT_CHAT && (inTok < 8_000 || outTok < 2_048)) continue
 
-                if (id !in byId) {
+                // Choisit la version d'API la plus stable pour l'appel (v1beta/v1 prioritaire sur v1alpha)
+                val existing = byId[id]
+                val betterVer = existing == null || (existing.apiVersion == "v1alpha" && ver != "v1alpha")
+                if (betterVer) {
                     val low = id.lowercase()
+                    val isDecision = nature == ModelNature.DECISION
                     val isLite = "lite" in low
                     val isGemma = "gemma" in low
+                    val effectiveVer = if (isDecision && ver == "v1alpha") {
+                        versionsToScan.firstOrNull { it != "v1alpha" && it in decisionEndpointPathByVer } ?: "v1beta"
+                    } else ver
                     byId[id] = DiscoveredModel(
                         id = id,
                         displayName = disp.ifBlank { id },
                         provider = ProviderKind.GEMINI,
-                        apiVersion = ver,
+                        apiVersion = effectiveVer,
                         inputLimit = inTok,
                         outputLimit = outTok.coerceAtMost(65_536),
-                        rpmLimit = if (isGemma) 25 else if (isLite) 14 else 4,
-                        tpmLimit = if (isGemma) 14_000 else 220_000,
-                        rpdLimit = if (isGemma) 14_000 else if (isLite) 480 else 20,
-                        minGapMs = if (isGemma || isLite) 4_000L else 11_000L,
+                        rpmLimit = when {
+                            isDecision -> 200
+                            isGemma -> 25
+                            isLite -> 14
+                            else -> 4
+                        },
+                        tpmLimit = when {
+                            isDecision -> 50_000
+                            isGemma -> 14_000
+                            else -> 220_000
+                        },
+                        rpdLimit = when {
+                            isDecision -> 10_000
+                            isGemma -> 14_000
+                            isLite -> 480
+                            else -> 20
+                        },
+                        minGapMs = when {
+                            isDecision -> 350L
+                            isGemma || isLite -> 4_000L
+                            else -> 11_000L
+                        },
                         dynamicScore = 0.0,
                         nature = nature,
-                        supportsThinking = thinking
+                        supportsThinking = thinking,
+                        supportedMethods = methods
                     )
                 }
             }
@@ -156,10 +237,11 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         apiKey: String,
         preferQuality: Boolean,
         forceRefresh: Boolean = false,
-        keyHash: String? = null
+        keyHash: String? = null,
+        preferHighRpd: Boolean = false
     ): List<DiscoveredModel> {
         val all = discoverAllModels(apiKey, forceRefresh)
-        return sortTextModels(all.filter { it.nature == ModelNature.TEXT_CHAT }, preferQuality, keyHash)
+        return sortTextModels(all.filter { it.nature == ModelNature.TEXT_CHAT }, preferQuality, keyHash, preferHighRpd)
     }
 
     suspend fun discoverByNature(
@@ -169,7 +251,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         keyHash: String? = null
     ): List<DiscoveredModel> {
         val all = discoverAllModels(apiKey, forceRefresh).filter { it.nature == nature }
-        return if (nature == ModelNature.TEXT_CHAT) sortTextModels(all, preferQuality = false, keyHash)
+        return if (nature == ModelNature.TEXT_CHAT) sortTextModels(all, preferQuality = false, keyHash = keyHash)
         else all.sortedByDescending {
             val hBonus = when (keyHash?.let { kh -> getPairHealth(kh, it.id) }) {
                 true -> 500.0
@@ -182,8 +264,8 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
     }
 
     /**
-     * Sonde Multi-Cles en Matrice Complete : teste TOUTES les cles (dont les cles early-bird)
-     * sur tous les modeles decouverts (Texte, Image, TTS) sans jamais mettre un modele en quarantaine permanente.
+     * Sonde Multi-Cles en Matrice Complete : teste TOUTES les cles sur TOUTES les natures
+     * (DECISION, TEXT_CHAT, IMAGE_GEN, TTS_AUDIO) sans quarantaine.
      */
     suspend fun probeAllKeysMatrix(
         apiKeys: List<String>,
@@ -193,14 +275,15 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
     ): String = withContext(Dispatchers.IO) {
         if (apiKeys.isEmpty()) return@withContext "Aucune clé API."
 
-        // Nettoie les anciens blocages permanents pour repartir sur la matrice reelle
         quotaDao.getAllStates().filter { it.dailyBlocked }.forEach { st ->
             quotaDao.upsert(st.copy(dailyBlocked = false))
         }
 
+        refreshActiveApiVersions(force = true)
+
         val perKeyDiscovered = apiKeys.mapIndexed { idx, k ->
             Triple(idx + 1, k, discoverAllModels(k, forceRefresh = true).filter {
-                it.nature in setOf(ModelNature.TEXT_CHAT, ModelNature.IMAGE_GEN, ModelNature.TTS_AUDIO)
+                it.nature in setOf(ModelNature.DECISION, ModelNature.TEXT_CHAT, ModelNature.IMAGE_GEN, ModelNature.TTS_AUDIO)
             })
         }
 
@@ -208,7 +291,6 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         val payloadImg = """{"contents":[{"role":"user","parts":[{"text":"tiny dot"}]}],"generationConfig":{"responseModalities":["IMAGE","TEXT"]}}"""
         val payloadTts = """{"contents":[{"role":"user","parts":[{"text":"ok"}]}],"generationConfig":{"responseModalities":["AUDIO"]}}"""
 
-        // Stockage des resultats : (modelId, nature, inLimit) -> map(keyNum -> statusEmoji)
         val matrix = linkedMapOf<Triple<String, ModelNature, Int>, MutableMap<Int, String>>()
 
         coroutineScope {
@@ -216,13 +298,15 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
                 val kh = keyHasher(apiKey)
                 models.map { spec ->
                     async {
-                        val pl = when (spec.nature) {
-                            ModelNature.IMAGE_GEN -> payloadImg
-                            ModelNature.TTS_AUDIO -> payloadTts
-                            else -> payloadText
+                        val (url, pl) = when (spec.nature) {
+                            ModelNature.DECISION -> decisionUrlFor(spec.apiVersion) to
+                                """{"model":"${spec.id}","input":"ok","questions":{"c":{"type":"choice","instructions":"Pick","criteria":{"A":"Simple","B":"Complex"}}}}"""
+                            ModelNature.IMAGE_GEN -> "https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent" to payloadImg
+                            ModelNature.TTS_AUDIO -> "https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent" to payloadTts
+                            else -> "https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent" to payloadText
                         }
                         val rq = Request.Builder()
-                            .url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
+                            .url(url)
                             .addHeader("x-goog-api-key", apiKey)
                             .post(pl.toRequestBody("application/json".toMediaType()))
                             .build()
@@ -263,8 +347,8 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
             }
         }
 
-        val sb = StringBuilder()
-        for (nat in listOf(ModelNature.TEXT_CHAT, ModelNature.IMAGE_GEN, ModelNature.TTS_AUDIO)) {
+        val sb = StringBuilder("Versions API actives : ${activeApiVersions.joinToString(", ")}\n\n")
+        for (nat in listOf(ModelNature.DECISION, ModelNature.TEXT_CHAT, ModelNature.IMAGE_GEN, ModelNature.TTS_AUDIO)) {
             val rows = matrix.entries.filter { it.key.second == nat }
                 .sortedByDescending { e -> e.value.values.count { it == "✅" } * 100 - e.value.values.count { it.startsWith("❌") } }
             if (rows.isEmpty()) continue
@@ -296,7 +380,12 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
             .sortedByDescending { it.length() }.toList()
     }
 
-    private fun sortTextModels(models: List<DiscoveredModel>, preferQuality: Boolean, keyHash: String? = null): List<DiscoveredModel> {
+    private fun sortTextModels(
+        models: List<DiscoveredModel>,
+        preferQuality: Boolean,
+        keyHash: String? = null,
+        preferHighRpd: Boolean = false
+    ): List<DiscoveredModel> {
         return models.map { m ->
             val low = m.id.lowercase()
             val isLite = "lite" in low
@@ -310,6 +399,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
                 null -> if (isModelVerifiedHealthy(m.id)) 200.0 else 0.0
             }
             val tier = when {
+                preferHighRpd && m.rpdLimit >= 1000 -> 150.0
                 isGemma -> 20.0
                 !isStandard -> 40.0
                 preferQuality -> if (!isLite) 120.0 else 95.0

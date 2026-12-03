@@ -57,6 +57,7 @@ data class QuotaKeySummary(
 
 data class OrchestratorModelOption(
     val id: String,
+    val nature: ModelNature,
     val healthyKeys: Int,
     val totalKeys: Int,
     val remainingRpd: Int,
@@ -435,31 +436,37 @@ $transcript"""
 
             val firstKey = keys.firstOrNull().orEmpty()
             val allFirst = if (firstKey.isNotBlank()) c.discovery.discoverAllModels(firstKey, forceRefresh = false) else emptyList()
+            val decCnt = allFirst.count { it.nature == ModelNature.DECISION }
             val textCnt = allFirst.count { it.nature == ModelNature.TEXT_CHAT }
             val imgCnt = allFirst.count { it.nature == ModelNature.IMAGE_GEN }
             val ttsCnt = allFirst.count { it.nature == ModelNature.TTS_AUDIO }
             val okCnt = allFirst.count { c.discovery.isModelVerifiedHealthy(it.id) }
-            val summaryTxt = "Natures (Clé #1) : Texte:$textCnt • Image:$imgCnt • TTS:$ttsCnt • Live:${c.discovery.liveAudioModels.size}" +
-                if (okCnt > 0) " | Vérifiés 200 OK: $okCnt" else ""
+            val versStr = c.discovery.activeApiVersions.joinToString(", ")
+            val summaryTxt = "API ($versStr) : Décision:$decCnt • Texte:$textCnt • Image:$imgCnt • TTS:$ttsCnt • Live:${c.discovery.liveAudioModels.size}" +
+                if (okCnt > 0) " | OK: $okCnt" else ""
 
             val byModelId = linkedMapOf<String, MutableList<Pair<DiscoveredModel, QuotaModelRow>>>()
             keys.forEachIndexed { idx, k ->
-                val hash = c.aiRouter.keyHash8(k)
-                val discList = c.discovery.discoverAllModels(k, forceRefresh = false).filter { it.nature == ModelNature.TEXT_CHAT }
+                val discList = c.discovery.discoverAllModels(k, forceRefresh = false)
+                    .filter { it.nature in setOf(ModelNature.DECISION, ModelNature.TEXT_CHAT) }
                 val rowMap = summaries.getOrNull(idx)?.models?.associateBy { it.id }.orEmpty()
                 discList.forEach { sp ->
                     val rw = rowMap[sp.id] ?: QuotaModelRow(sp.id, 0, sp.rpdLimit, sp.rpdLimit, false, 0)
                     byModelId.getOrPut(sp.id) { mutableListOf() } += sp to rw
                 }
             }
-            _orchestratorOptions.value = byModelId.entries.map { (mid, list) ->
+            _orchestratorOptions.value = byModelId.entries.mapNotNull { (mid, list) ->
                 val firstSp = list.first().first
+                if (firstSp.rpmLimit <= 0) return@mapNotNull null
+                val anyProbed = keys.any { k -> c.discovery.getPairHealth(c.aiRouter.keyHash8(k), mid) != null }
                 val healthyCnt = keys.indices.count { i ->
                     val kh = c.aiRouter.keyHash8(keys[i])
                     c.discovery.getPairHealth(kh, mid) == true
                 }
+                if (anyProbed && healthyCnt == 0) return@mapNotNull null
                 OrchestratorModelOption(
                     id = mid,
+                    nature = firstSp.nature,
                     healthyKeys = healthyCnt,
                     totalKeys = list.size,
                     remainingRpd = list.sumOf { it.second.remaining },
@@ -470,7 +477,12 @@ $transcript"""
                     outputLimit = firstSp.outputLimit,
                     supportsThinking = firstSp.supportsThinking
                 )
-            }.sortedWith(compareByDescending<OrchestratorModelOption> { it.healthyKeys }.thenByDescending { it.remainingRpd })
+            }.sortedWith(
+                compareByDescending<OrchestratorModelOption> { it.healthyKeys > 0 }
+                    .thenByDescending { it.rpmPerKey }
+                    .thenByDescending { it.tpmPerKey }
+                    .thenByDescending { it.remainingRpd }
+            )
 
             _quotaDashboard.value = QuotaDashboardState(
                 pacificDay = ptDay,

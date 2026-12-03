@@ -23,12 +23,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bennoura.laya.core.db.SkillEntity
 import com.bennoura.laya.ui.LayaViewModel
-import kotlinx.coroutines.delay
 
 private enum class SkillFilterMode(val label: String) {
     ESSENTIALS("Essentiels"),
     NATIVE("Natifs"),
-    FACTORY("Factory"),
+    FACTORY("Factory/MCP"),
     FAVORITES("Favoris"),
     ALL("Tous")
 }
@@ -57,8 +56,6 @@ private fun markdownToStyledText(raw: String): AnnotatedString = buildAnnotatedS
 fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
     val skills by vm.allSkills.collectAsState()
     val pinnedIds by vm.pinnedSkillIds.collectAsState()
-    val quota by vm.quotaDashboard.collectAsState()
-    val probeSum by vm.probeSummary.collectAsState()
     val activeDirSkill by vm.activeDirectorySkill.collectAsState()
     val toolConv by vm.toolConversation.collectAsState()
     val toolRes by vm.toolResult.collectAsState()
@@ -72,31 +69,17 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
     var selectedSkill by remember { mutableStateOf<SkillEntity?>(null) }
     var showFactory by remember { mutableStateOf(false) }
     var showFiles by remember { mutableStateOf(false) }
-    var showQuotaDetails by remember { mutableStateOf(false) }
     var skillReplyInput by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
-        if (quota == null) vm.refreshQuotaDashboard(forceDiscover = false)
-    }
-
-    var nowTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(quota?.nextResetEpochMs) {
-        while (true) {
-            nowTick = System.currentTimeMillis()
-            delay(30_000L)
-        }
-    }
-
     val immediateNoArgIds = remember {
-        setOf("gemini_quota_diag", "device_health", "storage_cleaner", "voice_briefing", "imap_sync", "job_radar")
+        setOf("device_health", "storage_cleaner", "voice_briefing", "imap_sync", "job_radar")
     }
 
     val quickTiles = remember(skills, pinnedIds) {
         val byId = skills.associateBy { it.id }
-        val pinnedTiles = pinnedIds.mapNotNull { id ->
+        val pinnedTiles = pinnedIds.filter { it != "gemini_quota_diag" }.mapNotNull { id ->
             byId[id]?.let { sk ->
                 val shortTitle = when (sk.id) {
-                    "gemini_quota_diag" -> "Quotas 0-Token"
                     "device_health" -> "Santé RAM"
                     "storage_cleaner" -> "Nettoyer"
                     "polyglot_coder" -> "Codeur GitHub"
@@ -109,7 +92,7 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
         }
         pinnedTiles + listOf(
             QuickTile("Dossiers", "Stockage Laya", specialAction = "FOLDERS"),
-            QuickTile("+ Skill Factory", "Créer outil IA", specialAction = "FACTORY")
+            QuickTile("+ Skill / MCP", "Factory & Connecteurs", specialAction = "FACTORY")
         )
     }
 
@@ -147,10 +130,9 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
         modifier = Modifier.fillMaxSize().padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. En-tête
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Outils (${filtered.size}/${skills.size})", style = MaterialTheme.typography.titleMedium)
+                Text("Outils & Connecteurs (${filtered.size}/${skills.size})", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = { showFiles = !showFiles }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Dossiers") }
                     Button(onClick = { showFactory = true }, enabled = !busy, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("+ Factory") }
@@ -159,7 +141,6 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
         }
 
-        // 2. Carte Dossiers (optionnelle)
         if (showFiles) {
             item {
                 Card(Modifier.fillMaxWidth()) {
@@ -174,7 +155,6 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
             }
         }
 
-        // 3. Espace Interactif du Skill Actif (multi-tours + presets + Copier / Sauver / Quitter)
         if (toolRes != null || toolConv.isNotEmpty()) {
             item {
                 val lastRes = toolRes ?: toolConv.last()
@@ -235,12 +215,11 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
                             }
                         }
 
-                        // Raccourcis de réponse rapide selon le skill actif
                         val presets = when (activeDirSkill?.id) {
                             "polyglot_coder" -> listOf(
                                 "C POSIX Linux" to "C POSIX | Cible: Linux ARM64 | Objectif: ",
                                 "C Embarqué STM32" to "C POSIX | Cible: STM32 | Serial: STM32F407VG | Objectif: ",
-                                "Python Script" to "Python | Cible: Linux/Termux | Objectif: ",
+                                "Python Script" to "Python | Cible: Linux | Objectif: ",
                                 "Ajouter tests" to "Ajoute des tests unitaires complets et vérifie les cas limites."
                             )
                             "elephant_goldfish" -> listOf(
@@ -305,101 +284,6 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
             }
         }
 
-        // 4. Carte Visuelle Quotas 0-Token
-        item {
-            Card(
-                Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Quotas Gemini 0-Token", style = MaterialTheme.typography.titleSmall)
-                            val qState = quota
-                            if (qState != null) {
-                                val remMs = (qState.nextResetEpochMs - nowTick).coerceAtLeast(0L)
-                                val hrs = remMs / 3_600_000L
-                                val mins = (remMs % 3_600_000L) / 60_000L
-                                Text("Reset dans ${hrs}h ${"%02d".format(mins)}m (${qState.nextResetParisLabel}) • PT ${qState.pacificDay}", style = MaterialTheme.typography.labelSmall)
-                            } else {
-                                Text("Chargement des quotas...", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                onClick = { vm.probeLiveModels() },
-                                enabled = quota?.loading != true,
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                            ) { Text("Sonde Live", style = MaterialTheme.typography.labelSmall) }
-                            IconButton(onClick = { showQuotaDetails = !showQuotaDetails }, modifier = Modifier.size(32.dp)) {
-                                Icon(if (showQuotaDetails) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, "Détails", Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = { vm.refreshQuotaDashboard(forceDiscover = true) }, enabled = quota?.loading != true, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.Refresh, "Actualiser 0-Token", Modifier.size(18.dp))
-                            }
-                        }
-                    }
-
-                    val qState = quota
-                    if (qState?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
-
-                    if (qState != null && qState.keys.isEmpty() && !qState.loading) {
-                        Text("Aucune clé API Gemini configurée dans Système.", style = MaterialTheme.typography.bodySmall)
-                    } else if (qState != null) {
-                        qState.keys.forEach { k ->
-                            val ratio = if (k.geminiTotalRpd > 0) (k.geminiRemainingRpd.toFloat() / k.geminiTotalRpd.toFloat()).coerceIn(0f, 1f) else 0f
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Clé #${k.keyIndex} • ${k.activeModels}/${k.totalModels} modèles actifs", style = MaterialTheme.typography.labelMedium)
-                                    Text("Flash/Pro: ${k.geminiRemainingRpd}/${k.geminiTotalRpd} RPD", style = MaterialTheme.typography.labelSmall)
-                                }
-                                LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
-                                val extras = buildList {
-                                    if (k.gemmaTotalRpd > 0) add("Gemma API: ${k.gemmaRemainingRpd}/${k.gemmaTotalRpd}")
-                                    if (k.blockedCount > 0) add("${k.blockedCount} bloqué(s)")
-                                    if (k.cooldownCount > 0) add("${k.cooldownCount} cooldown")
-                                }.joinToString(" • ")
-                                if (extras.isNotBlank()) Text(extras, style = MaterialTheme.typography.labelSmall)
-
-                                if (showQuotaDetails) {
-                                    k.models.take(6).forEach { m ->
-                                        val stTag = when {
-                                            m.blocked -> "BLOQUÉ"
-                                            m.cooldownSec > 0 -> "CD ${m.cooldownSec}s"
-                                            else -> "${m.remaining}/${m.rpdLimit}"
-                                        }
-                                        Text("   • ${m.id} : $stTag", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
-                        }
-                        if (qState.mediaModelsSummary.isNotBlank()) {
-                            Text(qState.mediaModelsSummary, style = MaterialTheme.typography.labelSmall)
-                        }
-                        if (qState.liveAudioModels.isNotEmpty()) {
-                            Text("API Live (Illimités) : ${qState.liveAudioModels.joinToString(", ")}", style = MaterialTheme.typography.labelSmall)
-                        }
-                        probeSum?.let { rep ->
-                            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Matrice Multi-Clés Live :", style = MaterialTheme.typography.labelMedium)
-                                Row {
-                                    TextButton(onClick = { vm.copyText(ctx, "Matrice Quotas", rep) }, contentPadding = PaddingValues(4.dp, 0.dp)) { Text("Copier", style = MaterialTheme.typography.labelSmall) }
-                                    TextButton(onClick = { vm.clearProbeSummary() }, contentPadding = PaddingValues(4.dp, 0.dp)) { Text("Masquer", style = MaterialTheme.typography.labelSmall) }
-                                }
-                            }
-                            Box(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
-                                SelectionContainer {
-                                    Text(rep, style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 5. Bloc Accès Rapide / Épinglés ⭐ (grille 2 colonnes)
         item {
             Text("Accès Rapide / Épinglés ⭐", style = MaterialTheme.typography.titleSmall)
         }
@@ -428,7 +312,6 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
             }
         }
 
-        // 6. Recherche + Filtres
         item {
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             OutlinedTextField(
@@ -448,7 +331,6 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
             }
         }
 
-        // 7. Groupement par Domaines repliables
         groupedByDomain.forEach { (domain, list) ->
             val isExpanded = search.isNotBlank() || domain in expandedDomains
             item(key = "hdr_$domain") {
@@ -534,8 +416,8 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
         var desc by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showFactory = false },
-            title = { Text("Skill Factory") },
-            text = { OutlinedTextField(desc, { desc = it }, label = { Text("Décris le nouvel outil...") }, minLines = 3) },
+            title = { Text("Skill / MCP / Connecteur Factory") },
+            text = { OutlinedTextField(desc, { desc = it }, label = { Text("Décris le skill, connecteur API/RSS/GitHub ou workflow...") }, minLines = 3) },
             confirmButton = { Button(onClick = { val d = desc; showFactory = false; vm.createDynamicSkill(d) }) { Text("Créer") } },
             dismissButton = { TextButton(onClick = { showFactory = false }) { Text("Annuler") } }
         )
