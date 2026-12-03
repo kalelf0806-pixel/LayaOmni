@@ -87,6 +87,8 @@ private fun splitMessageParts(raw: String): List<MsgPart> {
 fun AssistantScreen(vm: LayaViewModel) {
     val chat by vm.chat.collectAsState()
     val savedChats by vm.savedChats.collectAsState()
+    val memEnabled by vm.memoryEnabled.collectAsState()
+    val memTraces by vm.memoryTraces.collectAsState()
     val busy by vm.busy.collectAsState()
     val prog by vm.progressText.collectAsState()
     val execMode by vm.execMode.collectAsState()
@@ -101,6 +103,7 @@ fun AssistantScreen(vm: LayaViewModel) {
 
     var input by remember { mutableStateOf("") }
     var showSaved by remember { mutableStateOf(false) }
+    var showMemory by remember { mutableStateOf(false) }
     var editingIdx by remember { mutableStateOf<Int?>(null) }
     var editingText by remember { mutableStateOf("") }
 
@@ -128,6 +131,9 @@ fun AssistantScreen(vm: LayaViewModel) {
             item { FilterChip(selected = webSearch, onClick = { vm.toggleWebSearch() }, label = { Text("🌐 Web") }) }
             item { AssistChip(onClick = { editingIdx = null; vm.newConversation() }, label = { Text("+ Nouvelle") }) }
             item { AssistChip(onClick = { vm.saveConversationToDb() }, label = { Text("Sauver BDD") }) }
+            item { FilterChip(selected = memEnabled, onClick = { vm.toggleMemoryEnabled() }, label = { Text("🧠 Mémoire") }) }
+            item { AssistChip(onClick = { vm.memorizeCurrentChat() }, enabled = !busy && chat.isNotEmpty(), label = { Text("🧠 Mémoriser") }) }
+            item { AssistChip(onClick = { vm.refreshMemoryTraces(); showMemory = true }, label = { Text("Traces (${memTraces.size})") }) }
             item { AssistChip(onClick = { showSaved = true }, label = { Text("Archives (${savedChats.size})") }) }
             item { AssistChip(onClick = { vm.speakLastAnswer() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(16.dp)) }, label = { Text("Lire") }) }
             item {
@@ -346,6 +352,54 @@ fun AssistantScreen(vm: LayaViewModel) {
                 Button(onClick = { val q = input; input = ""; vm.sendChatMessage(q) }, enabled = input.isNotBlank() || atts.isNotEmpty()) { Text("Go") }
             }
         }
+    }
+
+    if (showMemory) {
+        var newDom by remember { mutableStateOf("") }
+        var newEnt by remember { mutableStateOf("") }
+        var newStatut by remember { mutableStateOf("ACTIF") }
+        var newCont by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showMemory = false },
+            title = { Text("Mémoire Cognitive (Download/LayaOmni/Memoire/)") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(newDom, { newDom = it }, Modifier.weight(1f), label = { Text("Domaine") }, singleLine = true)
+                        OutlinedTextField(newEnt, { newEnt = it }, Modifier.weight(1f), label = { Text("Entités") }, singleLine = true)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(newStatut == "ACTIF", { newStatut = "ACTIF" }, label = { Text("ACTIF") })
+                        FilterChip(newStatut == "ABANDONNÉ", { newStatut = "ABANDONNÉ" }, label = { Text("ABANDONNÉ") })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(newCont, { newCont = it }, Modifier.weight(1f), label = { Text("Nouveau souvenir / fait") }, maxLines = 2)
+                        Button(onClick = {
+                            vm.addManualMemoryTrace(newDom, newEnt, newStatut, newCont)
+                            newCont = ""
+                        }, enabled = newCont.isNotBlank()) { Text("+") }
+                    }
+                    HorizontalDivider()
+                    LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        itemsIndexed(memTraces, key = { _, tr -> tr.rowId }) { _, tr ->
+                            Card(Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("[${tr.statut}] ${tr.domaine} • ${tr.createdAt}", style = MaterialTheme.typography.labelSmall)
+                                        if (tr.entites.isNotBlank()) Text("Entités : ${tr.entites}", style = MaterialTheme.typography.labelSmall)
+                                        Text(tr.contenu, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    IconButton(onClick = { vm.deleteMemoryTrace(tr.rowId) }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Default.Delete, "Supprimer", Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showMemory = false }) { Text("Fermer") } }
+        )
     }
 
     if (showSaved) {

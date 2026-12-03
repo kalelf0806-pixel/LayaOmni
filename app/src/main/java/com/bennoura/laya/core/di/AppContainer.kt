@@ -52,7 +52,8 @@ class AppContainer(context: Context) {
     val scienceEngine = SciencePipelineEngine(httpClient, aiRouter, db.scienceReportDao(), pdfRenderer, storageGuard)
     val medicalAkinator = MedicalAkinatorEngine(vault, offlineReader, aiRouter, pdfRenderer, storageGuard)
     val polyglotCoder = PolyglotCoderEngine(httpClient, vault, aiRouter, storageGuard)
-    val dynamicFactory = DynamicSkillFactory(aiRouter, db.skillDao())
+    val cognitiveMemory = CognitiveMemoryVault(storageGuard)
+    val dynamicFactory = DynamicSkillFactory(aiRouter, db.skillDao(), storageGuard)
 
     private val nativeSkills = listOf(
         JobRadarNativeSkill(),
@@ -71,7 +72,7 @@ class AppContainer(context: Context) {
     )
 
     val skillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills)
-    val skillContext = SkillContext(aiRouter, httpClient, storageGuard, jobRadarEngine, appGenerator)
+    val skillContext = SkillContext(aiRouter, httpClient, storageGuard, jobRadarEngine, appGenerator, vault, cognitiveMemory, offlineReader)
 
     init {
         appScope.launch {

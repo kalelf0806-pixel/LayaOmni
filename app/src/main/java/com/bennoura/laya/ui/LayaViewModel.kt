@@ -20,6 +20,10 @@ import com.bennoura.laya.skills.core.SkillResult
 import com.bennoura.laya.skills.outlook.DeviceAuthChallenge
 import com.bennoura.laya.skills.science.*
 import kotlinx.coroutines.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.flow.*
 import java.io.File
 import java.io.FileOutputStream
@@ -52,6 +56,19 @@ data class QuotaKeySummary(
     val blockedCount: Int,
     val cooldownCount: Int,
     val models: List<QuotaModelRow>
+)
+
+data class OrchestratorModelOption(
+    val id: String,
+    val healthyKeys: Int,
+    val totalKeys: Int,
+    val remainingRpd: Int,
+    val totalRpd: Int,
+    val rpmPerKey: Int,
+    val tpmPerKey: Int,
+    val inputLimit: Int,
+    val outputLimit: Int,
+    val supportsThinking: Boolean
 )
 
 data class QuotaDashboardState(
@@ -117,6 +134,18 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _probeSummary = MutableStateFlow<String?>(null)
     val probeSummary: StateFlow<String?> = _probeSummary.asStateFlow()
 
+    private val _orchestratorModelId = MutableStateFlow(c.vault.getOrchestratorModelId())
+    val orchestratorModelId: StateFlow<String> = _orchestratorModelId.asStateFlow()
+
+    private val _orchestratorOptions = MutableStateFlow<List<OrchestratorModelOption>>(emptyList())
+    val orchestratorOptions: StateFlow<List<OrchestratorModelOption>> = _orchestratorOptions.asStateFlow()
+
+    private val _memoryEnabled = MutableStateFlow(c.vault.getMemoryEnabled())
+    val memoryEnabled: StateFlow<Boolean> = _memoryEnabled.asStateFlow()
+
+    private val _memoryTraces = MutableStateFlow<List<MemoryTrace>>(emptyList())
+    val memoryTraces: StateFlow<List<MemoryTrace>> = _memoryTraces.asStateFlow()
+
     private val _toolResult = MutableStateFlow<ChatEntry?>(null)
     val toolResult: StateFlow<ChatEntry?> = _toolResult.asStateFlow()
 
@@ -176,6 +205,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         ) {
             probeLiveModels(silent = true)
         }
+        refreshMemoryTraces()
     }
 
     fun getVaultSnapshot() = c.vault
@@ -191,6 +221,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _themeMode.value = c.vault.getThemeMode()
             _llmConfig.value = c.vault.getLocalLlmConfig()
             _pinnedSkillIds.value = c.vault.getPinnedSkillIds()
+            _orchestratorModelId.value = c.vault.getOrchestratorModelId()
+            _memoryEnabled.value = c.vault.getMemoryEnabled()
+            refreshMemoryTraces()
             _outlookConnected.value = c.outlookImap.isConnected()
             if (changed) {
                 c.vault.syncToConfigTxt()
@@ -267,6 +300,85 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun clearProbeSummary() { _probeSummary.value = null }
 
+    fun setOrchestratorModel(id: String) {
+        c.vault.setOrchestratorModelId(id)
+        _orchestratorModelId.value = id
+        _statusMessage.value = if (id.isBlank()) "Orchestrateur désactivé (routage direct 0 appel extra)." else "Orchestrateur sélectionné : $id"
+    }
+
+    fun toggleMemoryEnabled() {
+        val next = !_memoryEnabled.value
+        c.vault.setMemoryEnabled(next)
+        _memoryEnabled.value = next
+        _statusMessage.value = if (next) "Mémoire Cognitive activée (FTS5 + BM25)." else "Mémoire Cognitive en pause (0 token injecté)."
+    }
+
+    fun refreshMemoryTraces() {
+        viewModelScope.launch { _memoryTraces.value = c.cognitiveMemory.listAll(40) }
+    }
+
+    fun addManualMemoryTrace(domaine: String, entites: String, statut: String, contenu: String) {
+        if (contenu.isBlank()) return
+        viewModelScope.launch {
+            c.cognitiveMemory.addTrace(domaine, entites, entites, "", statut, 4, "Manuel", contenu)
+                .onSuccess {
+                    refreshMemoryTraces()
+                    _folderStats.value = c.storageGuard.inspectSubfolders()
+                    _statusMessage.value = "Souvenir enregistré dans Memoire/laya_memory_fts.db"
+                }
+                .onFailure { _statusMessage.value = "Erreur mémoire : ${it.message}" }
+        }
+    }
+
+    fun deleteMemoryTrace(rowId: Long) {
+        viewModelScope.launch {
+            c.cognitiveMemory.deleteTrace(rowId)
+            refreshMemoryTraces()
+        }
+    }
+
+    fun memorizeCurrentChat() {
+        val msgs = _chat.value
+        if (msgs.isEmpty() || _busy.value) { _statusMessage.value = "Rien à mémoriser."; return }
+        activeTaskJob = viewModelScope.launch {
+            _busy.value = true
+            _progressText.value = "Consolidation mémoire cognitive..."
+            val transcript = msgs.takeLast(10).joinToString("\n") { "${it.title}: ${it.body.take(800)}" }
+            val prompt = """Extrais UNE trace mnésique structurée de cette discussion en appliquant la Charte Cognitive (Règle de la Mention : si une piste a échoué/été abandonnée, mets statut="ABANDONNÉ", sinon "ACTIF").
+JSON strict : {"domaine":"","entites":"entité1, entité2","mots_cles":"mot1, mot2, mot3","liens_assoc":"concept lié","statut":"ACTIF|ABANDONNÉ","valence":4,"contenu":"résumé factuel concis et datable"}
+
+DISCUSSION :
+$transcript"""
+            val aiRes = c.aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, allowLocalFallback = true)
+            val parsed = aiRes.getOrNull()?.let { r ->
+                runCatching {
+                    val s = r.text.indexOf('{'); val e = r.text.lastIndexOf('}')
+                    val raw = if (s >= 0 && e > s) r.text.substring(s, e + 1) else r.text
+                    Json { ignoreUnknownKeys = true }.parseToJsonElement(raw).jsonObject
+                }.getOrNull()
+            }
+            val dom = parsed?.get("domaine")?.jsonPrimitive?.contentOrNull?.ifBlank { "Discussion" } ?: "Discussion"
+            val ent = parsed?.get("entites")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val kw = parsed?.get("mots_cles")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val liens = parsed?.get("liens_assoc")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val stat = parsed?.get("statut")?.jsonPrimitive?.contentOrNull ?: "ACTIF"
+            val valScore = parsed?.get("valence")?.jsonPrimitive?.intOrNull ?: 3
+            val body = parsed?.get("contenu")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: msgs.lastOrNull { !it.isUser }?.body?.take(500)
+                ?: msgs.last().body.take(500)
+
+            c.cognitiveMemory.addTrace(dom, ent, kw, liens, stat, valScore, "Chat Laya", body)
+                .onSuccess {
+                    refreshMemoryTraces()
+                    _folderStats.value = c.storageGuard.inspectSubfolders()
+                    _statusMessage.value = "Mémoire consolidée [${it.statut}] dans Memoire/ !"
+                }
+                .onFailure { _statusMessage.value = "Erreur mémorisation : ${it.message}" }
+            _progressText.value = null
+            _busy.value = false
+        }
+    }
+
     fun togglePinSkill(skillId: String) {
         _pinnedSkillIds.value = c.vault.togglePinnedSkill(skillId)
     }
@@ -332,6 +444,36 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             val okCnt = allFirst.count { c.discovery.isModelVerifiedHealthy(it.id) }
             val summaryTxt = "Natures (Clé #1) : Texte:$textCnt • Image:$imgCnt • TTS:$ttsCnt • Live:${c.discovery.liveAudioModels.size}" +
                 if (okCnt > 0) " | Vérifiés 200 OK: $okCnt" else ""
+
+            val byModelId = linkedMapOf<String, MutableList<Pair<DiscoveredModel, QuotaModelRow>>>()
+            keys.forEachIndexed { idx, k ->
+                val hash = c.aiRouter.keyHash8(k)
+                val discList = c.discovery.discoverAllModels(k, forceRefresh = false).filter { it.nature == ModelNature.TEXT_CHAT }
+                val rowMap = summaries.getOrNull(idx)?.models?.associateBy { it.id }.orEmpty()
+                discList.forEach { sp ->
+                    val rw = rowMap[sp.id] ?: QuotaModelRow(sp.id, 0, sp.rpdLimit, sp.rpdLimit, false, 0)
+                    byModelId.getOrPut(sp.id) { mutableListOf() } += sp to rw
+                }
+            }
+            _orchestratorOptions.value = byModelId.entries.map { (mid, list) ->
+                val firstSp = list.first().first
+                val healthyCnt = keys.indices.count { i ->
+                    val kh = c.aiRouter.keyHash8(keys[i])
+                    c.discovery.getPairHealth(kh, mid) == true
+                }
+                OrchestratorModelOption(
+                    id = mid,
+                    healthyKeys = healthyCnt,
+                    totalKeys = list.size,
+                    remainingRpd = list.sumOf { it.second.remaining },
+                    totalRpd = list.sumOf { it.second.rpdLimit },
+                    rpmPerKey = firstSp.rpmLimit,
+                    tpmPerKey = firstSp.tpmLimit,
+                    inputLimit = firstSp.inputLimit,
+                    outputLimit = firstSp.outputLimit,
+                    supportsThinking = firstSp.supportsThinking
+                )
+            }.sortedWith(compareByDescending<OrchestratorModelOption> { it.healthyKeys }.thenByDescending { it.remainingRpd })
 
             _quotaDashboard.value = QuotaDashboardState(
                 pacificDay = ptDay,
@@ -508,7 +650,17 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             val history = _chat.value.map { ChatMessageTurn(if (it.isUser) "user" else "model", it.body) }
             _chat.update { (it + ChatEntry(true, if (curSkill != null) "Toi → ${curSkill.name}" else "Toi", labelText)).takeLast(40) }
 
+            val isLocalRun = _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
+            val needMemory = query.isNotBlank() && (_memoryEnabled.value || c.cognitiveMemory.isExplicitRecallQuery(query))
+            val memoryBlock = if (needMemory) {
+                val maxMemChars = if (isLocalRun) ((_llmConfig.value.maxNumTokens - 512) * 0.25 * 3).toInt().coerceAtLeast(350) else Int.MAX_VALUE
+                val limitMem = if (isLocalRun) 3 else 8
+                val traces = c.cognitiveMemory.recallRelevant(query, limit = limitMem, maxChars = maxMemChars)
+                c.cognitiveMemory.formatForPrompt(traces, maxMemChars)
+            } else ""
+
             val effectivePrompt = buildString {
+                if (memoryBlock.isNotBlank()) append(memoryBlock).append("\n")
                 atts.filter { !it.extractedText.isNullOrBlank() }.forEachIndexed { idx, a ->
                     append("=== FICHIER ${idx + 1}: '${a.displayName}' ===\n${a.extractedText}\n\n")
                 }
@@ -936,7 +1088,12 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun deleteScienceReport(report: ScienceReportEntity) {
         viewModelScope.launch(Dispatchers.IO) {
-            File(report.markdownPath).delete(); report.pdfPath?.let { File(it).delete() }
+            val mdF = File(report.markdownPath)
+            val parent = mdF.parentFile
+            mdF.delete(); report.pdfPath?.let { File(it).delete() }
+            if (parent != null && parent.parentFile?.absolutePath == c.storageGuard.scienceRecherchesDir.absolutePath && parent.listFiles().isNullOrEmpty()) {
+                parent.delete()
+            }
             c.db.scienceReportDao().deleteById(report.id); _folderStats.value = c.storageGuard.inspectSubfolders()
         }
     }

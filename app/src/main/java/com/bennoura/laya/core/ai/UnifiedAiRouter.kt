@@ -102,9 +102,10 @@ class UnifiedAiRouter(
         }
         var effectivePreferQuality = (mode == AiMode.HIGH_QUALITY)
 
-        if (routedNature == ModelNature.TEXT_CHAT && !jsonOutput && media.isEmpty() && mode == AiMode.FAST_ECONOMY && shouldClassifyComplexity(prompt)) {
-            onProgress?.invoke("Routage dynamique (tableau capacités)...")
-            val (nat, comp) = classifyIntentAndComplexity(apiKeys, prompt)
+        val chosenOrchestrator = vault.getOrchestratorModelId()
+        if (chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && media.isEmpty() && mode == AiMode.FAST_ECONOMY && shouldClassifyComplexity(prompt)) {
+            onProgress?.invoke("Orchestrateur ($chosenOrchestrator)...")
+            val (nat, comp) = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, prompt)
             routedNature = nat
             if (comp == "COMPLEX") effectivePreferQuality = true
         }
@@ -482,7 +483,7 @@ class UnifiedAiRouter(
         return words in 5..160
     }
 
-    private suspend fun classifyIntentAndComplexity(apiKeys: List<String>, prompt: String): Pair<ModelNature, String> {
+    private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String): Pair<ModelNature, String> {
         val allByNature = apiKeys.flatMap { k -> discovery.discoverAllModels(k) }.groupBy { it.nature }
         val table = buildString {
             allByNature.forEach { (nat, list) ->
@@ -496,9 +497,8 @@ class UnifiedAiRouter(
         for (key in apiKeys) {
             val kh = sha8(key)
             val all = discovery.discoverAllModels(key).filter { it.nature == ModelNature.TEXT_CHAT }
-            val routerSpec = all.firstOrNull { "gemma" in it.id.lowercase() && discovery.getPairHealth(kh, it.id) != false }
-                ?: all.firstOrNull { "lite" in it.id.lowercase() && discovery.getPairHealth(kh, it.id) != false }
-                ?: continue
+            val routerSpec = all.firstOrNull { it.id.equals(chosenModelId, ignoreCase = true) } ?: continue
+            if (discovery.getPairHealth(kh, routerSpec.id) == false) continue
 
             val pl = buildJsonObject {
                 put("contents", buildJsonArray {

@@ -106,6 +106,7 @@ class SciencePipelineEngine(
 
             val created = mutableListOf<ScienceReportEntity>()
             val slug = queryEff.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').take(26).ifBlank { "science" }
+            val atomicDir = File(storageGuard.scienceRecherchesDir, "${slug}_${System.currentTimeMillis() / 1000}").apply { mkdirs() }
 
             deliverables.forEachIndexed { idx, deliv ->
                 onProgress("3/3 Livrable ${idx + 1}/${deliverables.size} ($deliv • ${combined.size} sources)...")
@@ -121,8 +122,8 @@ class SciencePipelineEngine(
                 ).getOrElse { return@withContext Result.failure(it) }
 
                 val reportId = sha16("$queryEff|$deliv|${System.currentTimeMillis()}|$idx")
-                val mdFile = File(storageGuard.scienceDir, "${deliv}_${slug}.md")
-                val pdfFile = File(storageGuard.scienceDir, "${deliv}_${slug}.pdf")
+                val mdFile = File(atomicDir, "${deliv}_${slug}.md")
+                val pdfFile = File(atomicDir, "${deliv}_${slug}.pdf")
                 mdFile.writeText("# $deliv — $queryEff\n\n*Sources : ${combined.size} doc(s) (${localDocs.size} local(aux))*\n\n${synthRes.text}\n", Charsets.UTF_8)
                 pdfRenderer.renderMarkdownToPdf("$deliv — $queryEff", synthRes.text, pdfFile)
 

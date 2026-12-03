@@ -264,7 +264,9 @@ class MedicalAkinatorEngine(
         aiExplanation: String? = null
     ): File {
         val safeSlug = title.replace(Regex("[^A-Za-zÀ-ÿ0-9]+"), "_").trim('_').take(35).ifBlank { "Fiche" }
-        val outFile = File(storageGuard.scienceDir, "Medical_${safeSlug}_${System.currentTimeMillis() / 1000}.pdf")
+        val ts = System.currentTimeMillis() / 1000
+        val atomicMedDir = File(storageGuard.scienceMedicalDir, "${safeSlug}_$ts").apply { mkdirs() }
+        val outFile = File(atomicMedDir, "Medical_${safeSlug}_$ts.pdf")
         val blocks = mutableListOf<PdfBlock>()
         blocks += PdfBlock.Header(
             leftTitle = title,

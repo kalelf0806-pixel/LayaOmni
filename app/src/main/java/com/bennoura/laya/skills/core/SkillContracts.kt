@@ -1,6 +1,9 @@
 package com.bennoura.laya.skills.core
 
 import com.bennoura.laya.core.ai.UnifiedAiRouter
+import com.bennoura.laya.core.db.CognitiveMemoryVault
+import com.bennoura.laya.core.db.OfflineVaultReader
+import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.StorageGuard
 import com.bennoura.laya.skills.career.CareerApplicationGenerator
 import com.bennoura.laya.skills.career.JobRadarEngine
@@ -18,7 +21,10 @@ data class SkillContext(
     val http: OkHttpClient,
     val storageGuard: StorageGuard,
     val jobRadar: JobRadarEngine,
-    val appGenerator: CareerApplicationGenerator
+    val appGenerator: CareerApplicationGenerator,
+    val vault: SecretVault? = null,
+    val memoryVault: CognitiveMemoryVault? = null,
+    val offlineReader: OfflineVaultReader? = null
 )
 
 interface NativeSkill {
@@ -26,5 +32,16 @@ interface NativeSkill {
     suspend fun execute(input: String, ctx: SkillContext): SkillResult
 }
 
-@Serializable data class DynamicWorkflowStep(val type: String, val target: String = "", val promptTemplate: String = "")
-@Serializable data class DynamicWorkflowSpec(val steps: List<DynamicWorkflowStep> = emptyList())
+@Serializable
+data class DynamicWorkflowStep(
+    val type: String,
+    val target: String = "",
+    val promptTemplate: String = "",
+    val bodyTemplate: String = ""
+)
+
+@Serializable
+data class DynamicWorkflowSpec(
+    val mode: String = "SKILL_ONLY",
+    val steps: List<DynamicWorkflowStep> = emptyList()
+)

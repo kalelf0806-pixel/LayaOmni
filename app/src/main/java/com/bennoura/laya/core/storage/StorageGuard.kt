@@ -20,7 +20,15 @@ class StorageGuard(context: Context) {
         }
         return base.apply {
             mkdirs()
-            listOf("Chat", "Emploi/candidatures", "Science", "Skills", "Temp").forEach { File(this, it).mkdirs() }
+            listOf(
+                "Chat",
+                "Emploi/candidatures",
+                "Science/Recherches",
+                "Science/Medical",
+                "Skills",
+                "Memoire",
+                "Temp"
+            ).forEach { File(this, it).mkdirs() }
         }
     }
 
@@ -30,7 +38,10 @@ class StorageGuard(context: Context) {
     val candidaturesDir: File get() = File(emploiDir, "candidatures").apply { mkdirs() }
     val suiviCsvFile: File get() = File(emploiDir, "suivi_candidatures.csv")
     val scienceDir: File get() = File(rootDir(), "Science").apply { mkdirs() }
+    val scienceRecherchesDir: File get() = File(scienceDir, "Recherches").apply { mkdirs() }
+    val scienceMedicalDir: File get() = File(scienceDir, "Medical").apply { mkdirs() }
     val skillsDir: File get() = File(rootDir(), "Skills").apply { mkdirs() }
+    val memoireDir: File get() = File(rootDir(), "Memoire").apply { mkdirs() }
     val tempDir: File get() = File(rootDir(), "Temp").apply { mkdirs() }
 
     suspend inline fun <T> withEphemeralDir(block: (File) -> T): T {
@@ -52,7 +63,7 @@ class StorageGuard(context: Context) {
 
     fun inspectSubfolders(): List<FolderStats> {
         val root = rootDir()
-        return listOf("Chat", "Emploi", "Science", "Skills", "Temp").map { sub ->
+        return listOf("Chat", "Emploi", "Science", "Skills", "Memoire", "Temp").map { sub ->
             val f = File(root, sub)
             val files = f.walkTopDown().filter { it.isFile }.toList()
             FolderStats(sub, f.absolutePath, files.size, files.sumOf { it.length() })

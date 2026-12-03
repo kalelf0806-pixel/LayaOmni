@@ -100,6 +100,12 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getLastProbeDay(): String = prefs.getString("last_probe_pt_day", "").orEmpty()
     fun setLastProbeDay(day: String) { prefs.edit().putString("last_probe_pt_day", day).apply() }
 
+    fun getOrchestratorModelId(): String = prefs.getString("orchestrator_model_id", "").orEmpty()
+    fun setOrchestratorModelId(id: String) { prefs.edit().putString("orchestrator_model_id", id.trim()).apply(); syncToConfigTxt() }
+
+    fun getMemoryEnabled(): Boolean = prefs.getBoolean("cognitive_memory_enabled", false)
+    fun setMemoryEnabled(v: Boolean) { prefs.edit().putBoolean("cognitive_memory_enabled", v).apply(); syncToConfigTxt() }
+
     fun getPinnedSkillIds(): Set<String> {
         val raw = prefs.getString("pinned_skills", null) ?: return DEFAULT_PINNED_SKILLS
         return raw.split(",").map { it.trim() }.filter { it.isNotBlank() }.toSet()
@@ -152,6 +158,8 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
                 "GEMMA_MODEL_PATH=${getLocalModelPath()}",
                 "MEDICAL_DB_PATH=${getMedicalDbPath()}",
                 "PINNED_SKILLS=${getPinnedSkillIds().joinToString(",")}",
+                "ORCHESTRATOR_MODEL=${getOrchestratorModelId()}",
+                "MEMORY_ENABLED=${getMemoryEnabled()}",
                 "LLM_BACKEND=${c.backend.name}",
                 "LLM_MAX_TOKENS=${c.maxNumTokens}",
                 "LLM_MAX_PROMPT=${c.maxPromptChars}",
@@ -185,6 +193,8 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
             map["GEMMA_MODEL_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("gemma_model_path", it) }
             map["MEDICAL_DB_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("medical_db_path", it) }
             map["PINNED_SKILLS"]?.takeIf { it.isNotBlank() }?.let { ed.putString("pinned_skills", it) }
+            map["ORCHESTRATOR_MODEL"]?.let { ed.putString("orchestrator_model_id", it) }
+            map["MEMORY_ENABLED"]?.toBooleanStrictOrNull()?.let { ed.putBoolean("cognitive_memory_enabled", it) }
             map["LLM_BACKEND"]?.let { ed.putString("llm_backend", it) }
             map["LLM_MAX_TOKENS"]?.toIntOrNull()?.let { ed.putInt("llm_max_tokens", it) }
             map["LLM_MAX_PROMPT"]?.toIntOrNull()?.let { ed.putInt("llm_max_prompt", it) }

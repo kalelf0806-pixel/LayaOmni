@@ -33,6 +33,9 @@ fun SettingsScreen(vm: LayaViewModel) {
     val savedCfg by vm.llmConfig.collectAsState()
     val themeMode by vm.themeMode.collectAsState()
     val logs by vm.debugLogs.collectAsState()
+    val orchId by vm.orchestratorModelId.collectAsState()
+    val orchOptions by vm.orchestratorOptions.collectAsState()
+    val quotaDash by vm.quotaDashboard.collectAsState()
     val ctx = LocalContext.current
 
     var geminiKeys by remember { mutableStateOf(v.getGeminiKeysRaw()) }
@@ -97,6 +100,52 @@ fun SettingsScreen(vm: LayaViewModel) {
         Slider(value = editCfg.temperature, onValueChange = { editCfg = editCfg.copy(temperature = it) }, valueRange = 0.0f..1.2f)
         Slider(value = editCfg.autoUnloadSec.toFloat(), onValueChange = { editCfg = editCfg.copy(autoUnloadSec = (it.roundToInt() / 15) * 15) }, valueRange = 15f..300f)
         Button(onClick = { vm.updateLocalLlmConfig(editCfg) }) { Text("Enregistrer Hyperparamètres") }
+
+        HorizontalDivider()
+        Text("Orchestrateur Dynamique (Choix Éclairé)", style = MaterialTheme.typography.titleMedium)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    if (orchId.isBlank()) "État : Désactivé (Routage direct — 0 appel orchestrateur)"
+                    else "Modèle actif : $orchId",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Text("Choisis un modèle ci-dessous après consultation des quotas. Sans sélection, aucune requête orchestrateur n'est envoyée.", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { vm.probeLiveModels(silent = false) }, enabled = quotaDash?.loading != true) {
+                        Text(if (quotaDash?.loading == true) "Sonde..." else "Charger & Tester Quotas")
+                    }
+                    if (orchId.isNotBlank()) {
+                        TextButton(onClick = { vm.setOrchestratorModel("") }) { Text("Désactiver") }
+                    }
+                }
+                if (orchOptions.isNotEmpty()) {
+                    HorizontalDivider()
+                    Box(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            orchOptions.forEach { opt ->
+                                val isSel = orchId.equals(opt.id, ignoreCase = true)
+                                OutlinedCard(
+                                    onClick = { vm.setOrchestratorModel(opt.id) },
+                                    colors = CardDefaults.outlinedCardColors(
+                                        containerColor = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(Modifier.padding(8.dp)) {
+                                        Text("${if (isSel) "✅ " else ""}${opt.id}", style = MaterialTheme.typography.labelLarge)
+                                        Text(
+                                            "Clés OK: ${opt.healthyKeys}/${opt.totalKeys} • RPD: ${opt.remainingRpd}/${opt.totalRpd} • RPM/clé: ${opt.rpmPerKey} • in:${opt.inputLimit / 1000}k out:${opt.outputLimit / 1000}k${if (opt.supportsThinking) " • Thinking" else ""}",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         HorizontalDivider()
         Text("Clés API & Chemins (Sauvegardés dans config_laya.txt)", style = MaterialTheme.typography.titleMedium)
