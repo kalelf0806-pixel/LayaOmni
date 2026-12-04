@@ -39,7 +39,11 @@ data class QuotaModelRow(
     val rpdLimit: Int,
     val remaining: Int,
     val blocked: Boolean,
-    val cooldownSec: Int
+    val cooldownSec: Int,
+    val rpmUsed: Int = 0,
+    val rpmLimit: Int = 0,
+    val tpmUsed: Int = 0,
+    val tpmLimit: Int = 0
 )
 
 data class QuotaKeySummary(
@@ -63,7 +67,9 @@ data class OrchestratorModelOption(
     val remainingRpd: Int,
     val totalRpd: Int,
     val rpmPerKey: Int,
+    val rpmRemainingSum: Int,
     val tpmPerKey: Int,
+    val maxCooldownSec: Int,
     val inputLimit: Int,
     val outputLimit: Int,
     val supportsThinking: Boolean
@@ -377,6 +383,31 @@ $transcript"""
         }
     }
 
+    private fun detectDeterministicSkill(rawQuery: String): Pair<String, String>? {
+        val q = rawQuery.trim()
+        val low = q.lowercase()
+        return when {
+            low.startsWith("ping ") -> "ping_diag" to q.drop(5).trim()
+            low.startsWith("scrape ") || (Regex("https?://\\S+").containsMatchIn(q) && ("scrape" in low || "extrai" in low || "résume cette page" in low)) ->
+                "web_scrape" to q
+            low.startsWith("météo") || low.startsWith("meteo") ->
+                "weather_now" to q.replace(Regex("^(météo|meteo)\\s*(à|a|de|pour)?\\s*", RegexOption.IGNORE_CASE), "").trim()
+            low == "job radar" || low.startsWith("lance le job radar") || low.startsWith("scanne les offres") ->
+                "job_radar" to ""
+            low == "synchro outlook" || low == "sync outlook" || low.startsWith("synchronise outlook") ->
+                "imap_sync" to ""
+            low == "briefing vocal" || low == "briefing emploi" ->
+                "voice_briefing" to ""
+            low in setOf("nettoyer ram", "nettoie ram", "purger ram", "vider cache") ->
+                "storage_cleaner" to ""
+            low in setOf("santé système", "sante systeme", "état système", "etat systeme", "état ram") ->
+                "device_health" to ""
+            low.startsWith("medical:") || low.startsWith("médical:") ->
+                "medical_fts_lookup" to q.substringAfter(":").trim()
+            else -> null
+        }
+    }
+
     fun togglePinSkill(skillId: String) {
         _pinnedSkillIds.value = c.vault.togglePinnedSkill(skillId)
     }
@@ -408,7 +439,8 @@ $transcript"""
             val nowMs = System.currentTimeMillis()
 
             val summaries = keys.mapIndexed { idx, apiKey ->
-                val discovered = c.discovery.discoverGeminiModels(apiKey, preferQuality = false, forceRefresh = forceDiscover)
+                val discovered = c.discovery.discoverAllModels(apiKey, forceRefresh = forceDiscover)
+                    .filter { it.nature in setOf(ModelNature.DECISION, ModelNature.TEXT_CHAT) }
                 val hash = c.aiRouter.keyHash8(apiKey)
                 val rows = discovered.map { spec ->
                     val st = states["$hash|${spec.id}"]?.takeIf { it.pacificDay == ptDay }
@@ -416,7 +448,9 @@ $transcript"""
                     val blocked = st?.dailyBlocked == true
                     val cdSec = (((st?.cooldownUntilMs ?: 0L) - nowMs) / 1000L).coerceAtLeast(0L).toInt()
                     val rem = if (blocked) 0 else (spec.rpdLimit - used).coerceAtLeast(0)
-                    QuotaModelRow(spec.id, used, spec.rpdLimit, rem, blocked, cdSec)
+                    val hist = runCatching { Json.decodeFromString<List<QuotaCallEntry>>(st?.minuteCallsJson ?: "[]") }
+                        .getOrDefault(emptyList()).filter { nowMs - it.ts < 60_500L }
+                    QuotaModelRow(spec.id, used, spec.rpdLimit, rem, blocked, cdSec, hist.size, spec.rpmLimit, hist.sumOf { it.tokens }, spec.tpmLimit)
                 }
                 val geminiRows = rows.filter { "gemma" !in it.id.lowercase() }
                 val gemmaRows = rows.filter { "gemma" in it.id.lowercase() }
@@ -464,6 +498,8 @@ $transcript"""
                     c.discovery.getPairHealth(kh, mid) == true
                 }
                 if (anyProbed && healthyCnt == 0) return@mapNotNull null
+                val rpmRem = list.sumOf { (sp, rw) -> if (rw.cooldownSec > 0) 0 else (sp.rpmLimit - rw.rpmUsed).coerceAtLeast(0) }
+                val maxCd = list.maxOfOrNull { it.second.cooldownSec } ?: 0
                 OrchestratorModelOption(
                     id = mid,
                     nature = firstSp.nature,
@@ -472,7 +508,9 @@ $transcript"""
                     remainingRpd = list.sumOf { it.second.remaining },
                     totalRpd = list.sumOf { it.second.rpdLimit },
                     rpmPerKey = firstSp.rpmLimit,
+                    rpmRemainingSum = rpmRem,
                     tpmPerKey = firstSp.tpmLimit,
+                    maxCooldownSec = maxCd,
                     inputLimit = firstSp.inputLimit,
                     outputLimit = firstSp.outputLimit,
                     supportsThinking = firstSp.supportsThinking
@@ -512,7 +550,15 @@ $transcript"""
 
     fun attachUri(uri: Uri) = attachUris(listOf(uri))
 
-    private fun compressImageToTemp(cr: ContentResolver, uri: Uri, tag: Int): File? {
+    private fun sanitizeFileName(raw: String): String =
+        raw.replace(Regex("[/\\\\:*?\"<>|\\r\\n]+"), "_").trim().ifBlank { "fichier" }
+
+    private fun ephemeralFileFor(originalName: String): File {
+        val slotDir = File(c.storageGuard.tempDir, "slot_${System.nanoTime()}").apply { mkdirs() }
+        return File(slotDir, sanitizeFileName(originalName))
+    }
+
+    private fun compressImageToTemp(cr: ContentResolver, uri: Uri, originalName: String): File? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
@@ -521,7 +567,8 @@ $transcript"""
         while (maxDim / sample > 1280) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         val bmp = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
-        val outFile = File(c.storageGuard.tempDir, "img_${System.currentTimeMillis()}_$tag.jpg")
+        val cleanBase = sanitizeFileName(originalName).substringBeforeLast('.')
+        val outFile = ephemeralFileFor("$cleanBase.jpg")
         try {
             val w = bmp.width; val h = bmp.height
             val finalBmp = if (maxOf(w, h) > 1280) {
@@ -565,27 +612,27 @@ $transcript"""
                             PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = txt.take(16_000))
                         }
                         mime.startsWith("image/") -> {
-                            val jpg = compressImageToTemp(cr, uri, added.size)
+                            val jpg = compressImageToTemp(cr, uri, name)
                             if (jpg != null) PendingAttachment(displayName = name, file = jpg, mimeType = "image/jpeg")
                             else {
-                                val tmp = File(c.storageGuard.tempDir, "att_${System.currentTimeMillis()}_${added.size}.${name.substringAfterLast('.', "jpg")}")
+                                val tmp = ephemeralFileFor(name)
                                 cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmp).use { inp.copyTo(it) } }
                                 PendingAttachment(displayName = name, file = tmp, mimeType = mime)
                             }
                         }
                         mime.startsWith("video/") -> {
-                            val tmpVid = File(c.storageGuard.tempDir, "vid_${System.currentTimeMillis()}_${added.size}.mp4")
+                            val tmpVid = ephemeralFileFor(name)
                             cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmpVid).use { inp.copyTo(it) } }
                             if (c.vault.getExecutionMode() == ExecutionMode.LOCAL_ONLY || tmpVid.length() > 10_000_000L) {
                                 val mmr = MediaMetadataRetriever()
-                                val bmp = try { mmr.setDataSource(tmpVid.absolutePath); mmr.getFrameAtTime(1_000_000L) } finally { runCatching { mmr.release() }; tmpVid.delete() }
-                                val frame = File(c.storageGuard.tempDir, "frame_${System.currentTimeMillis()}_${added.size}.jpg")
+                                val bmp = try { mmr.setDataSource(tmpVid.absolutePath); mmr.getFrameAtTime(1_000_000L) } finally { runCatching { mmr.release() }; tmpVid.parentFile?.deleteRecursively() }
+                                val frame = ephemeralFileFor("${sanitizeFileName(name).substringBeforeLast('.')}_keyframe.jpg")
                                 bmp?.let { FileOutputStream(frame).use { out -> it.compress(Bitmap.CompressFormat.JPEG, 82, out) }; it.recycle() }
                                 PendingAttachment(displayName = "$name (image)", file = frame, mimeType = "image/jpeg")
                             } else PendingAttachment(displayName = name, file = tmpVid, mimeType = mime)
                         }
                         else -> {
-                            val tmp = File(c.storageGuard.tempDir, "att_${System.currentTimeMillis()}_${added.size}.${name.substringAfterLast('.', "bin")}")
+                            val tmp = ephemeralFileFor(name)
                             cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmp).use { inp.copyTo(it) } }
                             PendingAttachment(displayName = name, file = tmp, mimeType = mime)
                         }
@@ -614,13 +661,13 @@ $transcript"""
 
     fun removePendingAttachment(index: Int) {
         _pendingAttachments.update { list ->
-            list.getOrNull(index)?.file?.delete()
+            list.getOrNull(index)?.file?.let { f -> f.delete(); if (f.parentFile?.name?.startsWith("slot_") == true) f.parentFile?.deleteRecursively() }
             list.filterIndexed { i, _ -> i != index }
         }
     }
 
     fun clearAllPendingAttachments() {
-        _pendingAttachments.value.forEach { it.file?.delete() }
+        _pendingAttachments.value.forEach { it.file?.let { f -> f.delete(); if (f.parentFile?.name?.startsWith("slot_") == true) f.parentFile?.deleteRecursively() } }
         _pendingAttachments.value = emptyList()
     }
 
@@ -628,15 +675,19 @@ $transcript"""
         if (_busy.value) return
         if (!_isRecordingVoice.value) {
             c.voiceEngine.stopOnly()
-            val wavFile = File(c.storageGuard.tempDir, "voice_${System.currentTimeMillis()}.wav")
-            c.wavRecorder.start(wavFile)
+            val isLocal = _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
+            val ext = if (isLocal) "wav" else "m4a"
+            val ts = java.text.SimpleDateFormat("HHmmss", java.util.Locale.FRANCE).format(java.util.Date())
+            val recFile = ephemeralFileFor("note_vocale_$ts.$ext")
+            c.wavRecorder.start(recFile, compressedM4a = !isLocal)
                 .onSuccess { _isRecordingVoice.value = true; _statusMessage.value = "Parle maintenant, puis appuie sur Envoyer Vocal." }
                 .onFailure { c.logger.error("Voice", "Start rec failed", it); _statusMessage.value = it.message }
         } else {
-            val wav = c.wavRecorder.stop()
+            val audio = c.wavRecorder.stop()
             _isRecordingVoice.value = false
-            if (wav == null) { _statusMessage.value = "Audio trop court ou vide."; return }
-            _pendingAttachments.update { (it + PendingAttachment(displayName = "Message vocal", file = wav, mimeType = "audio/wav")) }
+            if (audio == null) { _statusMessage.value = "Audio trop court ou vide."; return }
+            val mime = if (audio.extension.equals("m4a", true)) "audio/mp4" else "audio/wav"
+            _pendingAttachments.update { (it + PendingAttachment(displayName = audio.name, file = audio, mimeType = mime)) }
             sendChatMessage("Écoute cet enregistrement vocal et réponds directement à l'utilisateur en français de façon concise et naturelle.", autoSpeakReply = true)
         }
     }
@@ -714,23 +765,51 @@ $transcript"""
                     if (autoSpeakReply && res is SkillResult.Markdown) c.voiceEngine.speakFrench(res.content.take(900))
                 }
             } else {
-                _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
-                val res = c.aiRouter.generate(
-                    prompt = effectivePrompt,
-                    systemInstruction = "Tu es LayaOmni, assistant expert polyvalent. Date du jour : ${LocalDate.now()}. Conserve le fil de la discussion, cite les numéros exacts d'images/fichiers (#1, #2...) si joints, et réponds avec précision.",
-                    mode = AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(),
-                    history = history, media = media, keepLocalConversation = true,
-                    useGoogleSearch = _webSearchEnabled.value,
-                    onProgress = { _progressText.value = it }
-                )
-                _progressText.value = null
-                atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                res.onSuccess { r ->
-                    _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath)).takeLast(40) }
-                    if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900))
-                }.onFailure { e ->
-                    c.logger.error("Chat", "Erreur génération", e)
-                    _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) }
+                val deterministicSkill = if (media.isEmpty()) detectDeterministicSkill(query) else null
+                if (deterministicSkill != null) {
+                    val (sid, sArg) = deterministicSkill
+                    _progressText.value = "Orchestrateur Maître → $sid..."
+                    val sRes = c.skillRegistry.executeSkillById(sid, sArg, c.skillContext)
+                    _progressText.value = null
+                    val reply = when (sRes) {
+                        is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Natifs (0 token)")
+                        is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}")
+                        is SkillResult.Error -> ChatEntry(false, "Erreur ($sid)", sRes.message)
+                    }
+                    _chat.update { (it + reply).takeLast(40) }
+                } else {
+                    _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
+                    val res = c.aiRouter.generate(
+                        prompt = effectivePrompt,
+                        systemInstruction = "Tu es LayaOmni, assistant expert polyvalent. Date du jour : ${LocalDate.now()}. Conserve le fil de la discussion, cite les numéros exacts et noms d'images/fichiers si joints, et réponds avec précision.",
+                        mode = AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(),
+                        history = history, media = media, keepLocalConversation = true,
+                        useGoogleSearch = _webSearchEnabled.value,
+                        onProgress = { _progressText.value = it }
+                    )
+                    atts.forEach { it.file?.let { f -> f.delete(); if (f.parentFile?.name?.startsWith("slot_") == true) f.parentFile?.deleteRecursively() } }
+                    _pendingAttachments.value = emptyList()
+                    res.onSuccess { r ->
+                        if (!r.skillDispatchId.isNullOrBlank()) {
+                            _progressText.value = "Skill routé → ${r.skillDispatchId}..."
+                            val sRes = c.skillRegistry.executeSkillById(r.skillDispatchId, query, c.skillContext)
+                            _progressText.value = null
+                            val reply = when (sRes) {
+                                is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, "${r.modelUsed} → ${sRes.modelUsed ?: "Natif"}")
+                                is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", r.modelUsed)
+                                is SkillResult.Error -> ChatEntry(false, "Erreur (${r.skillDispatchId})", sRes.message)
+                            }
+                            _chat.update { (it + reply).takeLast(40) }
+                        } else {
+                            _progressText.value = null
+                            _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath)).takeLast(40) }
+                            if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900))
+                        }
+                    }.onFailure { e ->
+                        _progressText.value = null
+                        c.logger.error("Chat", "Erreur génération", e)
+                        _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) }
+                    }
                 }
             }
             _hwReport.value = c.hardwareProfiler.inspect(); _busy.value = false
@@ -1136,16 +1215,17 @@ $transcript"""
         viewModelScope.launch {
             val keys = c.vault.getGeminiApiKeys()
             _busy.value = true
-            val sb = StringBuilder()
+            c.discovery.refreshActiveApiVersions(force = true)
+            val sb = StringBuilder("Versions API actives (0 token) : ${c.discovery.activeApiVersions.joinToString(", ")}\n")
             keys.forEachIndexed { idx, k ->
-                val list = c.discovery.discoverGeminiModels(k, preferQuality = false, forceRefresh = true)
-                sb.append("Clé #${idx + 1}: ${list.size} modèles (0 token)")
-                if (list.isNotEmpty()) sb.append(" [${list.take(3).joinToString { it.id }}]")
-                sb.append("\n")
+                val all = c.discovery.discoverAllModels(k, forceRefresh = true)
+                val byNat = all.groupBy { it.nature }.entries.joinToString(" • ") { "${it.key.name}:${it.value.size}" }
+                sb.append("Clé #${idx + 1}: ${all.size} modèles → $byNat\n")
             }
-            if (c.discovery.liveAudioModels.isNotEmpty()) sb.append("API Live (Illimité): ${c.discovery.liveAudioModels.joinToString()}")
+            if (c.discovery.liveAudioModels.isNotEmpty()) sb.append("API Live: ${c.discovery.liveAudioModels.joinToString()}")
             _localModels.value = c.discovery.discoverLocalModels(File("/storage/emulated/0/Download"))
             _discoveredInfo.value = sb.toString().trim().ifBlank { "Aucune clé API Gemini renseignée." }
+            refreshQuotaDashboard(forceDiscover = true)
             _busy.value = false
         }
     }

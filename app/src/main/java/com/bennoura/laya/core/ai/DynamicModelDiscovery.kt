@@ -22,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 enum class ProviderKind { GEMINI, OPENAI_COMPAT, LOCAL_LITERT }
-enum class ModelNature { DECISION, TEXT_CHAT, IMAGE_GEN, TTS_AUDIO, MUSIC_AUDIO, LIVE_BIDI, VIDEO_GEN, SPECIALIZED }
+enum class ModelNature { DECISION, TEXT_CHAT, IMAGE_GEN, TTS_AUDIO, MUSIC_AUDIO, LIVE_BIDI, VIDEO_GEN, EMBEDDING, SPECIALIZED }
 
 data class DiscoveredModel(
     val id: String,
@@ -70,41 +70,91 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
     fun clearHealthCache() = pairHealth.clear()
 
     /**
-     * Decouvre dynamiquement les versions d'API et chemins REST actifs via $discovery/rest
-     * (compatible v1alpha, v1beta, v1, v2*, v3* sans valeurs figees).
+     * Decouvre dynamiquement les versions d'API et chemins REST depuis :
+     * 1) Le depot racine /$discovery/rest (sans version figee)
+     * 2) L'annuaire global googleapis.com/discovery/v1/apis
+     * 3) Une recherche progressive/degressive dynamique (v1..vN jusqu'au premier 404)
      */
     suspend fun refreshActiveApiVersions(force: Boolean = false): List<String> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         if (!force && (now - lastVersionScanMs) < 3_600_000L && activeApiVersions.isNotEmpty()) {
             return@withContext activeApiVersions
         }
-        val probeCandidates = listOf("v1alpha", "v1beta", "v1", "v2alpha", "v2beta", "v2", "v3alpha", "v3beta", "v3")
-        val found = coroutineScope {
-            probeCandidates.map { ver ->
-                async {
-                    val url = "https://generativelanguage.googleapis.com/\$discovery/rest?version=$ver"
-                    val body = runCatching {
-                        probeClient.newCall(Request.Builder().url(url).build()).execute().use {
-                            if (it.isSuccessful) it.body?.string() else null
-                        }
-                    }.getOrNull() ?: return@async null
 
-                    val decPath = runCatching {
-                        val root = json.parseToJsonElement(body).jsonObject
-                        root["resources"]?.jsonObject?.get("decisions")?.jsonObject
-                            ?.get("methods")?.jsonObject?.get("create")?.jsonObject
-                            ?.get("flatPath")?.jsonPrimitive?.content
-                            ?: root["resources"]?.jsonObject?.get("decisions")?.jsonObject
-                                ?.get("methods")?.jsonObject?.get("create")?.jsonObject
-                                ?.get("path")?.jsonPrimitive?.content
-                    }.getOrNull()
-                    ver to decPath
-                }
-            }.awaitAll().filterNotNull()
+        val discoveredVersions = linkedSetOf<String>()
+        val decPaths = mutableMapOf<String, String>()
+
+        fun parseDiscoveryDoc(body: String): Pair<String?, String?> {
+            return runCatching {
+                val root = json.parseToJsonElement(body).jsonObject
+                val v = root["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                val dp = root["resources"]?.jsonObject?.get("decisions")?.jsonObject
+                    ?.get("methods")?.jsonObject?.get("create")?.jsonObject
+                    ?.let { m -> m["flatPath"]?.jsonPrimitive?.content ?: m["path"]?.jsonPrimitive?.content }
+                v to dp
+            }.getOrDefault(null to null)
         }
-        if (found.isNotEmpty()) {
-            activeApiVersions = found.map { it.first }
-            decisionEndpointPathByVer = found.mapNotNull { (v, p) -> p?.let { v to it.trimStart('/') } }.toMap()
+
+        // 1. Racine $discovery/rest sans parametre version
+        runCatching {
+            probeClient.newCall(Request.Builder().url("https://generativelanguage.googleapis.com/\$discovery/rest").build())
+                .execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+        }.getOrNull()?.let { rootBody ->
+            val (v, dp) = parseDiscoveryDoc(rootBody)
+            if (v != null) {
+                discoveredVersions += v
+                if (dp != null) decPaths[v] = dp.trimStart('/')
+            }
+        }
+
+        // 2. Annuaire global Discovery (filtre client-side sur generativelanguage)
+        runCatching {
+            probeClient.newCall(Request.Builder().url("https://www.googleapis.com/discovery/v1/apis").build())
+                .execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+        }.getOrNull()?.let { dirBody ->
+            runCatching {
+                val items = json.parseToJsonElement(dirBody).jsonObject["items"]?.jsonArray.orEmpty()
+                items.forEach { el ->
+                    val o = el.jsonObject
+                    if (o["name"]?.jsonPrimitive?.content == "generativelanguage") {
+                        o["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let { discoveredVersions += it }
+                    }
+                }
+            }
+        }
+
+        // 3. Probe dynamique v1* + escalade progressive v2, v3... tant que l'API repond 200
+        val seedVers = (discoveredVersions + listOf("v1alpha", "v1beta", "v1")).toList()
+        val foundMap = linkedMapOf<String, String?>()
+
+        suspend fun probeVersion(ver: String): Boolean {
+            val url = "https://generativelanguage.googleapis.com/\$discovery/rest?version=$ver"
+            val body = runCatching {
+                probeClient.newCall(Request.Builder().url(url).build()).execute().use {
+                    if (it.isSuccessful) it.body?.string() else null
+                }
+            }.getOrNull() ?: return false
+            val (_, dp) = parseDiscoveryDoc(body)
+            foundMap[ver] = dp?.trimStart('/')
+            return true
+        }
+
+        coroutineScope {
+            seedVers.map { ver -> async { ver to probeVersion(ver) } }.awaitAll()
+        }
+
+        // Escalade progressive v2, v3, ..., vN sans plafond code en dur
+        var major = 2
+        while (major <= 40) {
+            val candidates = listOf("v$major", "v${major}beta", "v${major}alpha")
+            val hits = coroutineScope { candidates.map { c -> async { probeVersion(c) } }.awaitAll() }
+            if (hits.none { it }) break
+            major++
+        }
+
+        if (foundMap.isNotEmpty()) {
+            activeApiVersions = foundMap.keys.toList()
+            decisionEndpointPathByVer = foundMap.mapNotNull { (v, p) -> p?.let { v to it } }.toMap()
             lastVersionScanMs = now
         }
         activeApiVersions
@@ -119,6 +169,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         val low = "$id $desc".lowercase()
         return when {
             "createDecision" in methods -> ModelNature.DECISION
+            "embedContent" in methods && "generateContent" !in methods -> ModelNature.EMBEDDING
             "bidiGenerateContent" in methods && "generateContent" !in methods -> ModelNature.LIVE_BIDI
             "-tts" in id.lowercase() || "text-to-speech" in low -> ModelNature.TTS_AUDIO
             "lyria" in id.lowercase() -> ModelNature.MUSIC_AUDIO
@@ -167,7 +218,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
                 val id = obj["name"]?.jsonPrimitive?.content?.removePrefix("models/")?.trim().orEmpty()
                 if (id.isBlank()) continue
                 if ("bidiGenerateContent" in methods) foundLive += id
-                if ("generateContent" !in methods && "createDecision" !in methods) continue
+                // Aucun filtrage : tous les modeles exposes sont conserves
 
                 val disp = obj["displayName"]?.jsonPrimitive?.content.orEmpty()
                 val desc = obj["description"]?.jsonPrimitive?.content.orEmpty()
@@ -283,13 +334,13 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
 
         val perKeyDiscovered = apiKeys.mapIndexed { idx, k ->
             Triple(idx + 1, k, discoverAllModels(k, forceRefresh = true).filter {
-                it.nature in setOf(ModelNature.DECISION, ModelNature.TEXT_CHAT, ModelNature.IMAGE_GEN, ModelNature.TTS_AUDIO)
+                it.nature in setOf(ModelNature.DECISION, ModelNature.TEXT_CHAT, ModelNature.IMAGE_GEN, ModelNature.TTS_AUDIO, ModelNature.SPECIALIZED)
             })
         }
 
         val payloadText = """{"contents":[{"role":"user","parts":[{"text":"ok"}]}],"generationConfig":{"maxOutputTokens":4}}"""
         val payloadImg = """{"contents":[{"role":"user","parts":[{"text":"tiny dot"}]}],"generationConfig":{"responseModalities":["IMAGE","TEXT"]}}"""
-        val payloadTts = """{"contents":[{"role":"user","parts":[{"text":"ok"}]}],"generationConfig":{"responseModalities":["AUDIO"]}}"""
+        val payloadTts = """{"contents":[{"role":"user","parts":[{"text":"Read aloud: Bonjour."}]}],"generationConfig":{"responseModalities":["AUDIO"]}}"""
 
         val matrix = linkedMapOf<Triple<String, ModelNature, Int>, MutableMap<Int, String>>()
 
@@ -348,7 +399,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         }
 
         val sb = StringBuilder("Versions API actives : ${activeApiVersions.joinToString(", ")}\n\n")
-        for (nat in listOf(ModelNature.DECISION, ModelNature.TEXT_CHAT, ModelNature.IMAGE_GEN, ModelNature.TTS_AUDIO)) {
+        for (nat in listOf(ModelNature.DECISION, ModelNature.TEXT_CHAT, ModelNature.IMAGE_GEN, ModelNature.TTS_AUDIO, ModelNature.SPECIALIZED)) {
             val rows = matrix.entries.filter { it.key.second == nat }
                 .sortedByDescending { e -> e.value.values.count { it == "✅" } * 100 - e.value.values.count { it.startsWith("❌") } }
             if (rows.isEmpty()) continue
@@ -360,6 +411,17 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
                 sb.append("$star${meta.first} (${meta.third / 1000}k) → $statusStr\n")
             }
             sb.append("\n")
+        }
+        val fullFirst = discoverAllModels(apiKeys.first(), forceRefresh = false)
+        for (nat in listOf(ModelNature.LIVE_BIDI, ModelNature.MUSIC_AUDIO, ModelNature.VIDEO_GEN, ModelNature.EMBEDDING)) {
+            val list = fullFirst.filter { it.nature == nat }
+            if (list.isNotEmpty()) {
+                sb.append("### ${nat.name} (${list.size} découverts)\n")
+                list.forEach { sp ->
+                    sb.append("• ${sp.id} (${sp.apiVersion} | in:${sp.inputLimit / 1000}k | ${sp.supportedMethods.joinToString(",")})\n")
+                }
+                sb.append("\n")
+            }
         }
         sb.toString().trim()
     }

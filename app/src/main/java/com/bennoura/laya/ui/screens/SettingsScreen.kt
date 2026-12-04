@@ -150,13 +150,16 @@ fun SettingsScreen(vm: LayaViewModel) {
 
                 if (quotaDash?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = { vm.refreshZeroTokenMultiKeyTest() }, enabled = quotaDash?.loading != true) {
+                        Text("Découverte 0-Token")
+                    }
                     OutlinedButton(onClick = { vm.probeLiveModels(silent = false) }, enabled = quotaDash?.loading != true) {
-                        Text("Sonde Live (Toutes Clés)")
+                        Text("Sonde Live")
                     }
-                    if (orchId.isNotBlank()) {
-                        TextButton(onClick = { vm.setOrchestratorModel("") }) { Text("Désactiver Orchestrateur") }
-                    }
+                }
+                if (orchId.isNotBlank()) {
+                    TextButton(onClick = { vm.setOrchestratorModel("") }) { Text("Désactiver Orchestrateur") }
                 }
 
                 quotaDash?.let { qState ->
@@ -173,7 +176,7 @@ fun SettingsScreen(vm: LayaViewModel) {
                             LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
                             if (showQuotaDetails) {
                                 k.models.take(8).forEach { m ->
-                                    Text("   • ${m.id} : ${m.remaining}/${m.rpdLimit}", style = MaterialTheme.typography.labelSmall)
+                                    Text("   • ${m.id} : RPD ${m.remaining}/${m.rpdLimit} | RPM ${m.rpmUsed}/${m.rpmLimit} | TPM ${m.tpmUsed / 1000}/${m.tpmLimit / 1000}k${if (m.cooldownSec > 0) " | CD ${m.cooldownSec}s" else ""}", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -222,7 +225,7 @@ fun SettingsScreen(vm: LayaViewModel) {
                                     Column(Modifier.padding(8.dp)) {
                                         Text("${if (isSel) "✅ " else ""}${opt.id} [${opt.nature.name}]", style = MaterialTheme.typography.labelLarge)
                                         Text(
-                                            "Clés OK: ${opt.healthyKeys}/${opt.totalKeys} • RPM/clé: ${opt.rpmPerKey} • TPM/clé: ${opt.tpmPerKey / 1000}k • RPD: ${opt.remainingRpd}/${opt.totalRpd} • in:${opt.inputLimit / 1000}k",
+                                            "Clés OK: ${opt.healthyKeys}/${opt.totalKeys} • RPM dispo: ${opt.rpmRemainingSum}/${opt.rpmPerKey * opt.totalKeys} • TPM/clé: ${opt.tpmPerKey / 1000}k • RPD: ${opt.remainingRpd}/${opt.totalRpd} • in:${opt.inputLimit / 1000}k${if (opt.maxCooldownSec > 0) " • CD ${opt.maxCooldownSec}s" else ""}",
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     }
@@ -245,7 +248,7 @@ fun SettingsScreen(vm: LayaViewModel) {
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { vm.saveConfig(geminiKeys, ftId, ftSec, outlookEmail, gemmaPath, medDb) }) { Text("Tout Sauver (.txt)") }
-            OutlinedButton(onClick = { vm.refreshZeroTokenMultiKeyTest() }) { Text("Scan Modèles Locaux") }
+            OutlinedButton(onClick = { vm.refreshZeroTokenMultiKeyTest() }) { Text("Test Clés (0-Token)") }
             OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text("Purger RAM") }
         }
 

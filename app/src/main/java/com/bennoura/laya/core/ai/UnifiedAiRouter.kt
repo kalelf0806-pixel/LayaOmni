@@ -38,7 +38,8 @@ data class RouterResponse(
     val text: String,
     val modelUsed: String,
     val generatedImagePath: String? = null,
-    val generatedAudioPath: String? = null
+    val generatedAudioPath: String? = null,
+    val skillDispatchId: String? = null
 )
 
 class UnifiedAiRouter(
@@ -104,12 +105,16 @@ class UnifiedAiRouter(
 
         val chosenOrchestrator = vault.getOrchestratorModelId()
         var preferHighRpd = false
+        var isTrivial = false
         if (chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && media.isEmpty() && mode == AiMode.FAST_ECONOMY && prompt.isNotBlank()) {
             onProgress?.invoke("Orchestrateur ($chosenOrchestrator)...")
-            val (nat, comp) = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, prompt)
+            val (nat, comp, skillId) = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, prompt)
+            if (skillId != null) {
+                return@withContext Result.success(RouterResponse("", chosenOrchestrator, skillDispatchId = skillId))
+            }
             routedNature = nat
             when (comp) {
-                "TRIVIAL" -> preferHighRpd = true
+                "TRIVIAL" -> { preferHighRpd = true; isTrivial = true }
                 "COMPLEX" -> effectivePreferQuality = true
             }
         }
@@ -123,8 +128,8 @@ class UnifiedAiRouter(
             if (ttsRes != null) return@withContext ttsRes
         }
 
-        // 2. Enrichissement Web gratuit (DDG Lite + Google News RSS) si 🌐 Web actif
-        val effectivePrompt = if (useGoogleSearch && !jsonOutput && prompt.isNotBlank()) {
+        // 2. Enrichissement Web gratuit (DDG Lite + Google News RSS) si 🌐 Web actif et question non triviale
+        val effectivePrompt = if (useGoogleSearch && !isTrivial && !jsonOutput && prompt.isNotBlank()) {
             onProgress?.invoke("Recherche Web gratuite en direct...")
             val webCtx = fetchFreeWebContext(prompt)
             if (webCtx.isNotBlank()) {
@@ -247,9 +252,8 @@ class UnifiedAiRouter(
                     lastErr = "HTTP $code (${cand.spec.id} [Clé #${cand.keyIdx + 1}]) : ${rawBody.take(120)}"
                     logger?.info("CloudRouter", lastErr)
                     discovery.setPairHealth(cand.keyHash, cand.spec.id, false)
-                    // Aucun verrouillage permanent : juste un court cooldown sur ce couple cle+modele pour passer a la cle suivante
-                    val cdMs = if (code == 503) 30_000L else 15_000L
-                    quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + cdMs))
+                    val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 503) 20_000L else 10_000L
+                    quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + retryMs))
                 }
             }
         }
@@ -482,7 +486,7 @@ class UnifiedAiRouter(
         return null
     }
 
-    private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String): Pair<ModelNature, String> {
+    private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String): Triple<ModelNature, String, String?> {
         val fastClient = http.newBuilder().readTimeout(5, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS).build()
         for (key in apiKeys) {
             val kh = sha8(key)
@@ -500,9 +504,12 @@ class UnifiedAiRouter(
                             put("type", "choice")
                             put("instructions", "Which capability should handle this user message?")
                             put("criteria", buildJsonObject {
-                                put("TEXT_CHAT", "Normal question, explanation, coding, math, translation, conversation.")
+                                put("TEXT_CHAT", "Normal question, greeting, explanation, coding, math, translation, conversation.")
                                 put("IMAGE_GEN", "User explicitly asks to draw, paint or generate an image, photo or logo.")
                                 put("TTS_AUDIO", "User asks to generate a spoken audio or voice file.")
+                                put("TOOL_WEATHER", "User asks for current weather or forecast of a city.")
+                                put("TOOL_WEB_SCRAPE", "User gives an http/https URL and asks to extract or read its page.")
+                                put("TOOL_MEDICAL", "User asks for medical encyclopedia lookup of a disease or symptoms offline.")
                             })
                         })
                         put("complexity", buildJsonObject {
@@ -533,6 +540,12 @@ class UnifiedAiRouter(
                     discovery.setPairHealth(kh, routerSpec.id, true)
                     val natStr = parsed["nature"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
                     val compStr = parsed["complexity"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val skillId = when (natStr) {
+                        "TOOL_WEATHER" -> "weather_now"
+                        "TOOL_WEB_SCRAPE" -> "web_scrape"
+                        "TOOL_MEDICAL" -> "medical_fts_lookup"
+                        else -> null
+                    }
                     val nat = when (natStr) {
                         "IMAGE_GEN" -> ModelNature.IMAGE_GEN
                         "TTS_AUDIO" -> ModelNature.TTS_AUDIO
@@ -542,7 +555,7 @@ class UnifiedAiRouter(
                         "TRIVIAL", "COMPLEX" -> compStr
                         else -> "SIMPLE"
                     }
-                    return nat to comp
+                    return Triple(nat, comp, skillId)
                 }
                 continue
             }
@@ -597,10 +610,10 @@ Question : ${prompt.take(450)}""")
                     "COMPLEX" in up -> "COMPLEX"
                     else -> "SIMPLE"
                 }
-                return nat to comp
+                return Triple(nat, comp, null)
             }
         }
-        return ModelNature.TEXT_CHAT to "SIMPLE"
+        return Triple(ModelNature.TEXT_CHAT, "SIMPLE", null)
     }
 
     private fun fetchFreeWebContext(query: String): String = runCatching {
@@ -701,6 +714,12 @@ Question : ${prompt.take(450)}""")
             if (jsonOut) put("responseMimeType", "application/json")
         })
     }.toString()
+
+    private fun parseRetryDelayMs(rawBody: String): Long? {
+        val m = Regex(""retryDelay"\s*:\s*"(\\d+)(?:\\.\\d+)?s"").find(rawBody) ?: return null
+        val sec = m.groupValues[1].toLongOrNull() ?: return null
+        return (sec * 1000L).coerceIn(2_000L, 120_000L)
+    }
 
     fun keyHash8(apiKey: String): String = sha8(apiKey)
     private fun sha8(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
