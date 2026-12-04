@@ -43,6 +43,8 @@ fun SettingsScreen(vm: LayaViewModel) {
     val orchOptions by vm.orchestratorOptions.collectAsState()
     val quotaDash by vm.quotaDashboard.collectAsState()
     val probeSum by vm.probeSummary.collectAsState()
+    val ttsVoice by vm.ttsVoiceName.collectAsState()
+    val busy by vm.busy.collectAsState()
     val ctx = LocalContext.current
 
     var geminiKeys by remember { mutableStateOf(v.getGeminiKeysRaw()) }
@@ -184,6 +186,20 @@ fun SettingsScreen(vm: LayaViewModel) {
                     if (qState.liveAudioModels.isNotEmpty()) {
                         Text("API Live (Illimités) : ${qState.liveAudioModels.joinToString(", ")}", style = MaterialTheme.typography.labelSmall)
                     }
+
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Voix Google TTS : $ttsVoice", style = MaterialTheme.typography.labelLarge)
+                    OutlinedButton(onClick = { vm.testTtsVoice(ttsVoice) }, enabled = !busy, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                        Text("🔊 Écouter")
+                    }
+                }
+                val voices = listOf("Kore", "Aoede", "Puck", "Charon", "Fenrir", "Leda", "Orus", "Zephyr")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(voices) { voice ->
+                        FilterChip(selected = ttsVoice == voice, onClick = { vm.setTtsVoice(voice) }, label = { Text(voice) })
+                    }
+                }
                 }
 
                 probeSum?.let { rep ->

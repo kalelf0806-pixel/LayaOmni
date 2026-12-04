@@ -227,6 +227,22 @@ fun AssistantScreen(vm: LayaViewModel) {
                                         ) { Text("Ouvrir image") }
                                     }
                                 }
+                                item.webContext?.let { webCtx ->
+                                    var showWeb by remember { mutableStateOf(false) }
+                                    TextButton(
+                                        onClick = { showWeb = !showWeb },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(if (showWeb) "🌐 Masquer sources Web ▲" else "🌐 Voir sources Web envoyées ▼", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    if (showWeb) {
+                                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                            SelectionContainer {
+                                                Text(webCtx, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(8.dp))
+                                            }
+                                        }
+                                    }
+                                }
                                 item.audioPath?.let { audPath ->
                                     OutlinedButton(
                                         onClick = { vm.openFile(ctx, audPath, "audio/*") },

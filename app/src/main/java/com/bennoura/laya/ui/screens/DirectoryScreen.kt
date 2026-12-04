@@ -132,7 +132,7 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
     ) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Outils & Connecteurs (${filtered.size}/${skills.size})", style = MaterialTheme.typography.titleMedium)
+                Text("Outils & Connecteurs (${filtered.size}/${skills.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = { showFiles = !showFiles }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Dossiers") }
                     Button(onClick = { showFactory = true }, enabled = !busy, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("+ Factory") }

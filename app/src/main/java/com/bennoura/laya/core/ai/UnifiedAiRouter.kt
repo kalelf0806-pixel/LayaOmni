@@ -39,7 +39,8 @@ data class RouterResponse(
     val modelUsed: String,
     val generatedImagePath: String? = null,
     val generatedAudioPath: String? = null,
-    val skillDispatchId: String? = null
+    val skillDispatchId: String? = null,
+    val webContextUsed: String? = null
 )
 
 class UnifiedAiRouter(
@@ -78,7 +79,7 @@ class UnifiedAiRouter(
         onProgress: ((String) -> Unit)? = null
     ): Result<RouterResponse> = withContext(Dispatchers.IO) {
         val globalMode = vault.getExecutionMode()
-        if (mode == AiMode.OFFLINE_LOCAL || (allowLocalFallback && globalMode == ExecutionMode.LOCAL_ONLY)) {
+        if (mode == AiMode.OFFLINE_LOCAL || globalMode == ExecutionMode.LOCAL_ONLY) {
             onProgress?.invoke("Pipeline Local Gemma 4...")
             return@withContext runLocal(systemInstruction, prompt, keepLocalConversation, media)
         }
@@ -105,16 +106,17 @@ class UnifiedAiRouter(
 
         val chosenOrchestrator = vault.getOrchestratorModelId()
         var preferHighRpd = false
-        var isTrivial = false
-        if (chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && media.isEmpty() && mode == AiMode.FAST_ECONOMY && prompt.isNotBlank()) {
+        var decisionAllowsWeb: Boolean? = null
+        if (chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && mode == AiMode.FAST_ECONOMY && prompt.isNotBlank()) {
             onProgress?.invoke("Orchestrateur ($chosenOrchestrator)...")
-            val (nat, comp, skillId) = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, prompt)
-            if (skillId != null) {
-                return@withContext Result.success(RouterResponse("", chosenOrchestrator, skillDispatchId = skillId))
+            val dec = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, prompt, hasMedia = media.isNotEmpty())
+            if (dec.skillId != null) {
+                return@withContext Result.success(RouterResponse("", chosenOrchestrator, skillDispatchId = dec.skillId))
             }
-            routedNature = nat
-            when (comp) {
-                "TRIVIAL" -> { preferHighRpd = true; isTrivial = true }
+            routedNature = dec.nature
+            decisionAllowsWeb = dec.needsWeb
+            when (dec.complexity) {
+                "TRIVIAL" -> { preferHighRpd = true; decisionAllowsWeb = false }
                 "COMPLEX" -> effectivePreferQuality = true
             }
         }
@@ -128,11 +130,19 @@ class UnifiedAiRouter(
             if (ttsRes != null) return@withContext ttsRes
         }
 
-        // 2. Enrichissement Web gratuit (DDG Lite + Google News RSS) si 🌐 Web actif et question non triviale
-        val effectivePrompt = if (useGoogleSearch && !isTrivial && !jsonOutput && prompt.isNotBlank()) {
+        // 2. Enrichissement Web uniquement si 🌐 Web actif ET besoin reel de Web (0 bruit sur bonjour/fichiers)
+        val shouldRunWeb = useGoogleSearch && !jsonOutput && prompt.isNotBlank() && when {
+            decisionAllowsWeb != null -> decisionAllowsWeb
+            media.isNotEmpty() -> false
+            prompt.trim().split(Regex("\\s+")).size <= 3 -> false
+            else -> true
+        }
+        var webCtxUsed: String? = null
+        val effectivePrompt = if (shouldRunWeb) {
             onProgress?.invoke("Recherche Web gratuite en direct...")
             val webCtx = fetchFreeWebContext(prompt)
             if (webCtx.isNotBlank()) {
+                webCtxUsed = webCtx
                 "$prompt\n\n=== RÉSULTATS WEB EN DIRECT (${java.time.LocalDate.now()}) ===\n$webCtx\n(Appuie-toi sur ces données récentes vérifiées si pertinentes.)"
             } else prompt
         } else prompt
@@ -241,7 +251,7 @@ class UnifiedAiRouter(
                             )
                         )
                         val keyTag = if (apiKeys.size > 1) " [Clé #${cand.keyIdx + 1}]" else ""
-                        return@withContext Result.success(RouterResponse(clean, "${cand.spec.id}$keyTag"))
+                        return@withContext Result.success(RouterResponse(clean, "${cand.spec.id}$keyTag", webContextUsed = webCtxUsed))
                     } else {
                         lastErr = "Réponse vide (${cand.spec.id} [Clé #${cand.keyIdx + 1}])"
                         logger?.info("CloudRouter", lastErr)
@@ -307,6 +317,13 @@ class UnifiedAiRouter(
                 })
                 put("generationConfig", buildJsonObject {
                     put("responseModalities", buildJsonArray { add(JsonPrimitive("AUDIO")) })
+                    put("speechConfig", buildJsonObject {
+                        put("voiceConfig", buildJsonObject {
+                            put("prebuiltVoiceConfig", buildJsonObject {
+                                put("voiceName", vault.getTtsVoiceName())
+                            })
+                        })
+                    })
                 })
             }.toString()
 
@@ -419,19 +436,20 @@ class UnifiedAiRouter(
             }
         }
 
-        // 2. Toutes les cles & modeles Google Image ont echoue -> prompt optimise par Google + repli Pollinations (avec 1 retry si 503)
-        onProgress?.invoke("Toutes clés Google Image indispos → repli ouvert...")
+        // 2. Prompt optimise par Google puis repli Pollinations (model=flux) puis AI Horde anonyme
+        onProgress?.invoke("Google Image 429 → repli Pollinations Flux...")
         val refinedPrompt = refineVisualPromptViaGoogleText(apiKeys, ptDay, prompt) ?: prompt
         val enc = URLEncoder.encode(refinedPrompt.take(350), "UTF-8")
-        val url = "https://image.pollinations.ai/prompt/$enc?width=768&height=768&nologo=true"
+        val url = "https://image.pollinations.ai/prompt/$enc?model=flux&width=512&height=512&nologo=true"
 
-        var lastFbErr: Throwable? = null
+        var lastFbErr = ""
         for (attempt in 1..2) {
             val attemptRes = runCatching {
-                val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
+                val req = Request.Builder().url(url).header("User-Agent", "LayaOmni/1.0").build()
                 callClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                     val bytes = resp.body?.bytes() ?: error("Corps vide")
+                    if (bytes.size < 1500) error("Image invalide")
                     val outFile = File(vault.chatDir(), "img_${System.currentTimeMillis() / 1000}.jpg")
                     outFile.writeBytes(bytes)
                     outFile
@@ -441,16 +459,30 @@ class UnifiedAiRouter(
                 val file = attemptRes.getOrThrow()
                 return Result.success(
                     RouterResponse(
-                        text = "Image générée dans `Download/LayaOmni/Chat/${file.name}` *(toutes les clés Google Image ont retourné $lastImgErr ; prompt optimisé par Google puis rendu via repli ouvert)*.\n\n**Prompt utilisé :** $refinedPrompt",
-                        modelUsed = "Google Prompt + Pollinations (repli gratuit)",
+                        text = "Image générée dans `Download/LayaOmni/Chat/${file.name}` *(Google Image: $lastImgErr ; prompt optimisé par Google)*.\n\n**Prompt utilisé :** $refinedPrompt",
+                        modelUsed = "Google Prompt + Pollinations Flux",
                         generatedImagePath = file.absolutePath
                     )
                 )
             }
-            lastFbErr = attemptRes.exceptionOrNull()
-            if (attempt == 1) delay(1500L)
+            lastFbErr = attemptRes.exceptionOrNull()?.message.orEmpty()
+            if (attempt == 1) delay(1200L)
         }
-        return Result.failure(IllegalStateException("Google Image indisponible ($lastImgErr) et repli échoué : ${lastFbErr?.message}"))
+
+        // 3. Dernier repli gratuit sans cle : AI Horde (stablehorde.net)
+        onProgress?.invoke("Repli AI Horde en cours...")
+        val hordeFile = generateViaAiHorde(refinedPrompt)
+        if (hordeFile.isSuccess) {
+            val file = hordeFile.getOrThrow()
+            return Result.success(
+                RouterResponse(
+                    text = "Image générée dans `Download/LayaOmni/Chat/${file.name}` *(via AI Horde gratuit ; prompt optimisé par Google)*.\n\n**Prompt utilisé :** $refinedPrompt",
+                    modelUsed = "Google Prompt + AI Horde",
+                    generatedImagePath = file.absolutePath
+                )
+            )
+        }
+        return Result.failure(IllegalStateException("Google Image indisponible ($lastImgErr), Pollinations ($lastFbErr) & AI Horde (${hordeFile.exceptionOrNull()?.message})"))
     }
 
     private suspend fun refineVisualPromptViaGoogleText(apiKeys: List<String>, ptDay: String, userPrompt: String): String? {
@@ -486,7 +518,35 @@ class UnifiedAiRouter(
         return null
     }
 
-    private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String): Triple<ModelNature, String, String?> {
+    private data class OrchestratorDecision(val nature: ModelNature, val complexity: String, val skillId: String? = null, val needsWeb: Boolean = false)
+
+    private suspend fun generateViaAiHorde(promptText: String): Result<File> = runCatching {
+        val reqBody = buildJsonObject {
+            put("prompt", promptText.take(400))
+            put("params", buildJsonObject { put("width", 512); put("height", 512); put("steps", 16) })
+        }.toString()
+        val submitReq = Request.Builder()
+            .url("https://stablehorde.net/api/v2/generate/async")
+            .addHeader("apikey", "0000000000")
+            .addHeader("Client-Agent", "LayaOmni:3.3:android")
+            .post(reqBody.toRequestBody("application/json".toMediaType())).build()
+        val idJson = callClient.newCall(submitReq).execute().use { if (!it.isSuccessful) error("Horde HTTP ${it.code}"); it.body?.string().orEmpty() }
+        val jobId = json.parseToJsonElement(idJson).jsonObject["id"]?.jsonPrimitive?.contentOrNull ?: error("Horde ID absent")
+        for (i in 1..15) {
+            delay(2_000L)
+            val chk = webClient.newCall(Request.Builder().url("https://stablehorde.net/api/v2/generate/check/$jobId").build())
+                .execute().use { it.body?.string().orEmpty() }
+            if (runCatching { json.parseToJsonElement(chk).jsonObject["done"]?.jsonPrimitive?.booleanOrNull == true }.getOrDefault(false)) break
+        }
+        val stRaw = callClient.newCall(Request.Builder().url("https://stablehorde.net/api/v2/generate/status/$jobId").build())
+            .execute().use { it.body?.string().orEmpty() }
+        val imgUrl = json.parseToJsonElement(stRaw).jsonObject["generations"]?.jsonArray?.firstOrNull()?.jsonObject?.get("img")?.jsonPrimitive?.contentOrNull
+            ?: error("Aucune image retournée par AI Horde")
+        val bytes = callClient.newCall(Request.Builder().url(imgUrl).build()).execute().use { it.body?.bytes() ?: error("Téléchargement vide") }
+        File(vault.chatDir(), "img_${System.currentTimeMillis() / 1000}.webp").apply { writeBytes(bytes) }
+    }
+
+    private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String, hasMedia: Boolean): OrchestratorDecision {
         val fastClient = http.newBuilder().readTimeout(5, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS).build()
         for (key in apiKeys) {
             val kh = sha8(key)
@@ -521,6 +581,14 @@ class UnifiedAiRouter(
                                 put("COMPLEX", "Advanced technical, scientific, coding, math or multi-step architecture.")
                             })
                         })
+                        put("needs_web", buildJsonObject {
+                            put("type", "choice")
+                            put("instructions", "Does this message need live internet web search?")
+                            put("criteria", buildJsonObject {
+                                put("WEB_NO", "Greeting, pure chat, coding, math, analyzing attached files/images, or timeless general knowledge.")
+                                put("WEB_YES", "Needs recent 2026 facts, current news, live product comparisons/prices or online lookup.")
+                            })
+                        })
                     })
                 }.toString()
 
@@ -540,10 +608,12 @@ class UnifiedAiRouter(
                     discovery.setPairHealth(kh, routerSpec.id, true)
                     val natStr = parsed["nature"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
                     val compStr = parsed["complexity"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val skillId = when (natStr) {
-                        "TOOL_WEATHER" -> "weather_now"
-                        "TOOL_WEB_SCRAPE" -> "web_scrape"
-                        "TOOL_MEDICAL" -> "medical_fts_lookup"
+                    val webStr = parsed["needs_web"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val skillId = when {
+                        hasMedia -> null
+                        natStr == "TOOL_WEATHER" -> "weather_now"
+                        natStr == "TOOL_WEB_SCRAPE" -> "web_scrape"
+                        natStr == "TOOL_MEDICAL" -> "medical_fts_lookup"
                         else -> null
                     }
                     val nat = when (natStr) {
@@ -555,7 +625,8 @@ class UnifiedAiRouter(
                         "TRIVIAL", "COMPLEX" -> compStr
                         else -> "SIMPLE"
                     }
-                    return Triple(nat, comp, skillId)
+                    val needsWeb = (webStr == "WEB_YES") && !hasMedia && comp != "TRIVIAL"
+                    return OrchestratorDecision(nat, comp, skillId, needsWeb)
                 }
                 continue
             }
@@ -610,10 +681,10 @@ Question : ${prompt.take(450)}""")
                     "COMPLEX" in up -> "COMPLEX"
                     else -> "SIMPLE"
                 }
-                return Triple(nat, comp, null)
+                return OrchestratorDecision(nat, comp, null, needsWeb = (comp == "COMPLEX" && !hasMedia))
             }
         }
-        return Triple(ModelNature.TEXT_CHAT, "SIMPLE", null)
+        return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", null, needsWeb = false)
     }
 
     private fun fetchFreeWebContext(query: String): String = runCatching {

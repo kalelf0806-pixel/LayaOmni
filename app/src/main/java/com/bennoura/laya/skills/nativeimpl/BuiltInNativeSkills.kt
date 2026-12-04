@@ -233,13 +233,59 @@ class PingDiagNativeSkill : NativeSkill {
 
 class WeatherNativeSkill : NativeSkill {
     override val id = "weather_now"
+
+    private fun extractCity(raw: String): String {
+        var c = raw.trim()
+        c = c.replace(Regex("""[?!.,]+"""), " ")
+        c = c.replace(
+            Regex("""\b(quel|quelle|temps|fait-il|fait|il|m[eé]t[eé]o|pr[eé]visions?|en ce moment|aujourd'hui|actuellement|maintenant|demain|donne|moi|la|le|du|de|pour|sur|à|a)\b""", RegexOption.IGNORE_CASE),
+            " "
+        )
+        c = c.replace(Regex("\\s+"), " ").trim()
+        return c.ifBlank { "Paris" }
+    }
+
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult = withContext(Dispatchers.IO) {
-        val city = input.trim().ifBlank { "Paris" }
+        val city = extractCity(input)
+        val wttr = runCatching {
+            ctx.http.newCall(Request.Builder().url("https://wttr.in/${URLEncoder.encode(city, "UTF-8")}?format=3").header("User-Agent", "curl/8.0").build())
+                .execute().use { resp ->
+                    val b = resp.body?.string().orEmpty().trim()
+                    if (!resp.isSuccessful || "error" in b.lowercase() || "not found" in b.lowercase() || "unknown" in b.lowercase()) null else b
+                }
+        }.getOrNull()
+
+        if (!wttr.isNullOrBlank()) {
+            return@withContext SkillResult.Markdown("Météo $city", wttr)
+        }
+
+        // Repli gratuit Open-Meteo (sans cle, sans OpenCage)
         runCatching {
-            ctx.http.newCall(Request.Builder().url("https://wttr.in/${URLEncoder.encode(city, "UTF-8")}?format=3").header("User-Agent", "curl/8.0").build()).execute().use {
-                SkillResult.Markdown("Météo $city", it.body?.string().orEmpty().trim())
-            }
-        }.getOrElse { SkillResult.Error("Erreur météo : ${it.message}") }
+            val geoRaw = ctx.http.newCall(
+                Request.Builder().url("https://geocoding-api.open-meteo.com/v1/search?name=${URLEncoder.encode(city, "UTF-8")}&count=1&language=fr").build()
+            ).execute().use { it.body?.string().orEmpty() }
+            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            val first = kotlinx.serialization.json.Json.parseToJsonElement(geoRaw)
+                .let { it as? kotlinx.serialization.json.JsonObject }
+                ?.get("results")?.let { it as? kotlinx.serialization.json.JsonArray }
+                ?.firstOrNull()?.let { it as? kotlinx.serialization.json.JsonObject }
+                ?: error("Ville '$city' introuvable")
+            val lat = first["latitude"]?.toString() ?: error("Latitude absente")
+            val lon = first["longitude"]?.toString() ?: error("Longitude absente")
+            val label = first["name"]?.toString()?.trim('"') ?: city
+
+            val wRaw = ctx.http.newCall(
+                Request.Builder().url("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,wind_speed_10m,relative_humidity_2m").build()
+            ).execute().use { it.body?.string().orEmpty() }
+            val cur = kotlinx.serialization.json.Json.parseToJsonElement(wRaw)
+                .let { it as? kotlinx.serialization.json.JsonObject }
+                ?.get("current")?.let { it as? kotlinx.serialization.json.JsonObject }
+                ?: error("Données météo absentes")
+            val temp = cur["temperature_2m"]?.toString() ?: "?"
+            val wind = cur["wind_speed_10m"]?.toString() ?: "?"
+            val hum = cur["relative_humidity_2m"]?.toString() ?: "?"
+            SkillResult.Markdown("Météo $label (Open-Meteo)", "🌡️ Température : ${temp}°C • 💨 Vent : ${wind} km/h • 💧 Humidité : ${hum}%")
+        }.getOrElse { SkillResult.Error("Erreur météo ($city) : ${it.message}") }
     }
 }
 

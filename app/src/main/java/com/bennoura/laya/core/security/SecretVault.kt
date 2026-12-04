@@ -103,6 +103,9 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getOrchestratorModelId(): String = prefs.getString("orchestrator_model_id", "").orEmpty()
     fun setOrchestratorModelId(id: String) { prefs.edit().putString("orchestrator_model_id", id.trim()).apply(); syncToConfigTxt() }
 
+    fun getTtsVoiceName(): String = prefs.getString("tts_voice_name", "Kore").orEmpty().ifBlank { "Kore" }
+    fun setTtsVoiceName(v: String) { prefs.edit().putString("tts_voice_name", v.trim()).apply(); syncToConfigTxt() }
+
     fun getMemoryEnabled(): Boolean = prefs.getBoolean("cognitive_memory_enabled", false)
     fun setMemoryEnabled(v: Boolean) { prefs.edit().putBoolean("cognitive_memory_enabled", v).apply(); syncToConfigTxt() }
 
@@ -160,6 +163,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
                 "PINNED_SKILLS=${getPinnedSkillIds().joinToString(",")}",
                 "ORCHESTRATOR_MODEL=${getOrchestratorModelId()}",
                 "MEMORY_ENABLED=${getMemoryEnabled()}",
+                "TTS_VOICE=${getTtsVoiceName()}",
                 "LLM_BACKEND=${c.backend.name}",
                 "LLM_MAX_TOKENS=${c.maxNumTokens}",
                 "LLM_MAX_PROMPT=${c.maxPromptChars}",
@@ -195,6 +199,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
             map["PINNED_SKILLS"]?.takeIf { it.isNotBlank() }?.let { ed.putString("pinned_skills", it) }
             map["ORCHESTRATOR_MODEL"]?.let { ed.putString("orchestrator_model_id", it) }
             map["MEMORY_ENABLED"]?.toBooleanStrictOrNull()?.let { ed.putBoolean("cognitive_memory_enabled", it) }
+            map["TTS_VOICE"]?.takeIf { it.isNotBlank() }?.let { ed.putString("tts_voice_name", it) }
             map["LLM_BACKEND"]?.let { ed.putString("llm_backend", it) }
             map["LLM_MAX_TOKENS"]?.toIntOrNull()?.let { ed.putInt("llm_max_tokens", it) }
             map["LLM_MAX_PROMPT"]?.toIntOrNull()?.let { ed.putInt("llm_max_prompt", it) }

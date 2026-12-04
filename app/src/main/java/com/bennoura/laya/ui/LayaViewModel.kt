@@ -4,6 +4,7 @@ import android.content.*
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -30,7 +31,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-data class ChatEntry(val isUser: Boolean, val title: String, val body: String, val meta: String = "", val imagePath: String? = null, val audioPath: String? = null)
+data class ChatEntry(val isUser: Boolean, val title: String, val body: String, val meta: String = "", val imagePath: String? = null, val audioPath: String? = null, val webContext: String? = null)
 data class PendingAttachment(val id: String = UUID.randomUUID().toString(), val displayName: String, val file: File?, val mimeType: String, val extractedText: String? = null)
 
 data class QuotaModelRow(
@@ -144,6 +145,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _orchestratorOptions = MutableStateFlow<List<OrchestratorModelOption>>(emptyList())
     val orchestratorOptions: StateFlow<List<OrchestratorModelOption>> = _orchestratorOptions.asStateFlow()
 
+    private val _ttsVoiceName = MutableStateFlow(c.vault.getTtsVoiceName())
+    val ttsVoiceName: StateFlow<String> = _ttsVoiceName.asStateFlow()
+
     private val _memoryEnabled = MutableStateFlow(c.vault.getMemoryEnabled())
     val memoryEnabled: StateFlow<Boolean> = _memoryEnabled.asStateFlow()
 
@@ -226,6 +230,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _llmConfig.value = c.vault.getLocalLlmConfig()
             _pinnedSkillIds.value = c.vault.getPinnedSkillIds()
             _orchestratorModelId.value = c.vault.getOrchestratorModelId()
+            _ttsVoiceName.value = c.vault.getTtsVoiceName()
             _memoryEnabled.value = c.vault.getMemoryEnabled()
             refreshMemoryTraces()
             _outlookConnected.value = c.outlookImap.isConnected()
@@ -308,6 +313,43 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         c.vault.setOrchestratorModelId(id)
         _orchestratorModelId.value = id
         _statusMessage.value = if (id.isBlank()) "Orchestrateur désactivé (routage direct 0 appel extra)." else "Orchestrateur sélectionné : $id"
+    }
+
+    fun setTtsVoice(name: String) {
+        c.vault.setTtsVoiceName(name)
+        _ttsVoiceName.value = name
+        _statusMessage.value = "Voix Google TTS sélectionnée : $name"
+    }
+
+    fun testTtsVoice(name: String) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            _progressText.value = "Test voix $name..."
+            c.vault.setTtsVoiceName(name)
+            _ttsVoiceName.value = name
+            val res = c.aiRouter.generate(
+                prompt = "génère un audio : Bonjour Ali, voici la voix $name de LayaOmni.",
+                mode = AiMode.FAST_ECONOMY,
+                allowLocalFallback = false
+            )
+            _progressText.value = null
+            _busy.value = false
+            res.onSuccess { r ->
+                val p = r.generatedAudioPath
+                if (!p.isNullOrBlank()) {
+                    runCatching {
+                        MediaPlayer().apply {
+                            setDataSource(p)
+                            prepare()
+                            setOnCompletionListener { it.release() }
+                            setOnErrorListener { mp, _, _ -> mp.release(); true }
+                            start()
+                        }
+                    }.onFailure { _statusMessage.value = "Audio créé : ${File(p).name}" }
+                }
+            }.onFailure { _statusMessage.value = "Erreur TTS : ${it.message}" }
+        }
     }
 
     fun toggleMemoryEnabled() {
@@ -720,11 +762,14 @@ $transcript"""
             } else ""
 
             val effectivePrompt = buildString {
-                if (memoryBlock.isNotBlank()) append(memoryBlock).append("\n")
                 atts.filter { !it.extractedText.isNullOrBlank() }.forEachIndexed { idx, a ->
                     append("=== FICHIER ${idx + 1}: '${a.displayName}' ===\n${a.extractedText}\n\n")
                 }
                 append(query.ifBlank { "Analyse ces pièces jointes de manière précise et structurée." })
+            }
+            val sysBase = buildString {
+                append("Tu es LayaOmni, assistant expert polyvalent. Date du jour : ${LocalDate.now()}. Conserve le fil de la discussion, cite les numéros exacts et noms d'images/fichiers si joints, et réponds avec précision.")
+                if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
             }
             val media = atts.mapNotNull { a -> a.file?.let { MultimodalMedia(it, a.mimeType) } }
 
@@ -781,10 +826,11 @@ $transcript"""
                     _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
                     val res = c.aiRouter.generate(
                         prompt = effectivePrompt,
-                        systemInstruction = "Tu es LayaOmni, assistant expert polyvalent. Date du jour : ${LocalDate.now()}. Conserve le fil de la discussion, cite les numéros exacts et noms d'images/fichiers si joints, et réponds avec précision.",
-                        mode = AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(),
+                        systemInstruction = sysBase,
+                        mode = if (isLocalRun) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY,
+                        allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(),
                         history = history, media = media, keepLocalConversation = true,
-                        useGoogleSearch = _webSearchEnabled.value,
+                        useGoogleSearch = if (isLocalRun) false else _webSearchEnabled.value,
                         onProgress = { _progressText.value = it }
                     )
                     atts.forEach { it.file?.let { f -> f.delete(); if (f.parentFile?.name?.startsWith("slot_") == true) f.parentFile?.deleteRecursively() } }
@@ -802,7 +848,7 @@ $transcript"""
                             _chat.update { (it + reply).takeLast(40) }
                         } else {
                             _progressText.value = null
-                            _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath)).takeLast(40) }
+                            _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed)).takeLast(40) }
                             if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900))
                         }
                     }.onFailure { e ->
