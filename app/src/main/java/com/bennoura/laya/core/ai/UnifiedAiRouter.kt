@@ -716,7 +716,7 @@ Question : ${prompt.take(450)}""")
     }.toString()
 
     private fun parseRetryDelayMs(rawBody: String): Long? {
-        val m = Regex(""retryDelay"\s*:\s*"(\\d+)(?:\\.\\d+)?s"").find(rawBody) ?: return null
+        val m = Regex("""retryDelay"\s*:\s*"(\d+)(?:\.\d+)?s""").find(rawBody) ?: return null
         val sec = m.groupValues[1].toLongOrNull() ?: return null
         return (sec * 1000L).coerceIn(2_000L, 120_000L)
     }
