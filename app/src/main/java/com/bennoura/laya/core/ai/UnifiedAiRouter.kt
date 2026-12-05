@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
 enum class AiMode { FAST_ECONOMY, HIGH_QUALITY, OFFLINE_LOCAL }
 
 data class ChatMessageTurn(val role: String, val text: String)
-data class MultimodalMedia(val file: File, val mimeType: String)
+data class MultimodalMedia(val file: File, val mimeType: String, val displayName: String = file.name)
 
 @Serializable data class QuotaCallEntry(val ts: Long, val tokens: Int)
 data class RoutableToolSpec(val id: String, val name: String, val description: String)
@@ -159,7 +159,7 @@ class UnifiedAiRouter(
         //    ZERO quarantaine : chaque modele peut etre tente sur chaque cle (notamment les cles early-bird)
         val encodedMedia = media.mapIndexedNotNull { idx, m ->
             if (m.file.exists() && m.file.length() <= 14_000_000L) {
-                Triple("Image #${idx + 1} (${m.file.name}) :", m.mimeType, Base64.encodeToString(m.file.readBytes(), Base64.NO_WRAP))
+                Triple("Image #${idx + 1} (${m.displayName}) :", m.mimeType, Base64.encodeToString(m.file.readBytes(), Base64.NO_WRAP))
             } else null
         }
 
@@ -767,8 +767,8 @@ Question : ${prompt.take(450)}""")
     private suspend fun runLocal(sys: String, prompt: String, keepConv: Boolean, media: List<MultimodalMedia>): Result<RouterResponse> {
         val localAtts = media.mapNotNull { m ->
             when {
-                m.mimeType.startsWith("image/") -> LocalAttachment(m.file.absolutePath, AttachmentKind.IMAGE)
-                m.mimeType.startsWith("audio/") -> LocalAttachment(m.file.absolutePath, AttachmentKind.AUDIO)
+                m.mimeType.startsWith("image/") -> LocalAttachment(m.file.absolutePath, AttachmentKind.IMAGE, m.displayName)
+                m.mimeType.startsWith("audio/") -> LocalAttachment(m.file.absolutePath, AttachmentKind.AUDIO, m.displayName)
                 else -> null
             }
         }

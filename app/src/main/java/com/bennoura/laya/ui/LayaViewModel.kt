@@ -854,7 +854,7 @@ $transcript"""
                 append(" RÈGLE STRICTE : N'invente et n'analyse JAMAIS le contenu d'un fichier local s'il n'est pas explicitement affiché dans l'historique récent.")
                 if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
             }
-            val media = atts.mapNotNull { a -> a.file?.let { MultimodalMedia(it, a.mimeType) } }
+            val media = atts.mapNotNull { a -> a.file?.let { MultimodalMedia(it, a.mimeType, a.displayName) } }
 
             if (curSkill != null) {
                 val lastBot = _chat.value.lastOrNull { !it.isUser }
@@ -912,9 +912,8 @@ $transcript"""
                             is SkillResult.Files -> "${sRes.message}\n${sRes.paths.joinToString("\n")}"
                             is SkillResult.Error -> sRes.message
                         }
-                        val enrichedPrompt = """=== RÉSULTAT RÉEL DE L'OUTIL $sid ===
+                        val enrichedPrompt = """[Fichier ou outil local ouvert avec succès ($sid) — voici son contenu réel :] 
 $toolOut
-==========================================
 
 Demande de l'utilisateur : $query
 (Réponds directement et précisément en te basant sur le contenu réel ci-dessus.)"""

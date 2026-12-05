@@ -14,7 +14,7 @@ import kotlinx.coroutines.*
 import java.io.File
 import java.util.concurrent.Executors
 
-data class LocalAttachment(val path: String, val kind: AttachmentKind)
+data class LocalAttachment(val path: String, val kind: AttachmentKind, val displayName: String = File(path).name)
 enum class AttachmentKind { IMAGE, AUDIO }
 data class LocalGenerationResult(val text: String, val backendUsed: String, val thermalWarning: Boolean)
 
@@ -93,12 +93,12 @@ class LocalGemmaEngine(
 
                 val limit = if (attempt == 1) safeChars else (safeChars / 2).coerceAtLeast(600)
                 val parts = buildList {
-                    attachments.forEach { att ->
+                    attachments.forEachIndexed { idx, att ->
                         val f = File(att.path)
                         if (f.exists()) {
                             when (att.kind) {
-                                AttachmentKind.IMAGE -> add(Content.ImageBytes(f.readBytes()))
-                                AttachmentKind.AUDIO -> add(Content.AudioFile(att.path))
+                                AttachmentKind.IMAGE -> { add(Content.Text("Image #${idx + 1} (${att.displayName}) :")); add(Content.ImageBytes(f.readBytes())) }
+                                AttachmentKind.AUDIO -> { add(Content.Text("Audio #${idx + 1} (${att.displayName}) :")); add(Content.AudioFile(att.path)) }
                             }
                         }
                     }
