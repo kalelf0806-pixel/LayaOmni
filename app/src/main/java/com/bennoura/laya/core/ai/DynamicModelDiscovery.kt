@@ -70,7 +70,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         }
     }
 
-    fun isMarkovStale(maxAgeMs: Long = 7_200_000L): Boolean =
+    fun isMarkovStale(maxAgeMs: Long = 300_000L): Boolean =
         pairHealth.isEmpty() || (System.currentTimeMillis() - lastMarkovRefreshMs) > maxAgeMs
 
     fun invalidateAllCaches() {
@@ -105,7 +105,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
      */
     suspend fun refreshActiveApiVersions(force: Boolean = false): List<String> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        if (!force && (now - lastVersionScanMs) < 3_600_000L && activeApiVersions.isNotEmpty()) {
+        if (!force && (now - lastVersionScanMs) < 30_000L && activeApiVersions.isNotEmpty()) {
             return@withContext activeApiVersions
         }
 
@@ -221,7 +221,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         if (apiKey.isBlank()) return@withContext emptyList()
         val now = System.currentTimeMillis()
         val cached = cacheByKey[apiKey]
-        if (!forceRefresh && cached != null && (now - cached.first) < 1_800_000L && cached.second.isNotEmpty()) {
+        if (!forceRefresh && cached != null && (now - cached.first) < 30_000L && cached.second.isNotEmpty()) {
             return@withContext cached.second
         }
 

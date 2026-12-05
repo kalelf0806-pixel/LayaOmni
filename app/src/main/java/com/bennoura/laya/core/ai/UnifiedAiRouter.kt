@@ -104,11 +104,9 @@ class UnifiedAiRouter(
         val ptDay = pacificDay()
         quotaDao.purgeStaleDays(ptDay)
 
-        // Auto-sonde universelle (Laya, Science, Emploi, Outils, Studio) : recalibre serveurs & modeles si Markov vide ou >2h
-        if (discovery.isMarkovStale()) {
-            onProgress?.invoke("Auto-sonde serveurs & modèles Google...")
-            runCatching { discovery.probeAllKeysMatrix(apiKeys, ::sha8, ptDay, quotaDao) }
-        }
+        // Sonde 0-token temps reel (Laya, Science, Emploi, Outils, Studio) : decouvre serveurs & modeles actifs avant de choisir la caisse
+        onProgress?.invoke("Sonde serveurs & modèles disponibles...")
+        apiKeys.forEach { k -> runCatching { discovery.discoverAllModels(k, forceRefresh = false) } }
 
         // 1. Routage dynamique par nature + complexite (0 token si evident, sinon petit modele Cloud + tableau dynamique)
         var routedNature = when {
@@ -193,7 +191,6 @@ class UnifiedAiRouter(
                 .mapNotNull { spec ->
                     if ((encodedMedia.isNotEmpty() || estInputTokens > 8_000) && "gemma" in spec.id.lowercase()) return@mapNotNull null
                     if (estInputTokens > spec.inputLimit) return@mapNotNull null
-                    if (discovery.getPairHealth(kh, spec.id) == false) return@mapNotNull null
 
                     val stateKey = "$kh|${spec.id}"
                     val st = statesMap[stateKey]?.takeIf { it.pacificDay == ptDay } ?: AiModelStateEntity(stateKey, ptDay)
@@ -285,7 +282,7 @@ class UnifiedAiRouter(
                     logger?.info("CloudRouter", lastErr)
                     discovery.setPairHealth(cand.keyHash, cand.spec.id, false)
                     if (code == 503) skip503ThisCall += cand.spec.id
-                    val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 503) 20_000L else 10_000L
+                    val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 503) 10_000L else 12_000L
                     quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + retryMs))
                 }
             }
