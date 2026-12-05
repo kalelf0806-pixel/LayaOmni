@@ -57,6 +57,7 @@ class UnifiedAiRouter(
     private val json = Json { ignoreUnknownKeys = true }
     private val pacificZone = ZoneId.of("America/Los_Angeles")
     private val versionRegex = Regex("""(\d+(?:\.\d+)?)""")
+    @Volatile private var lastPollinationsCallMs = 0L
     private val callClient = http.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(22, TimeUnit.SECONDS)
@@ -316,7 +317,17 @@ class UnifiedAiRouter(
         }.sortedByDescending { (_, key, spec) -> spec.dynamicScore + (if (discovery.getPairHealth(sha8(key), spec.id) == true) 500.0 else 0.0) }
 
         if (candidates.isEmpty()) return null
-        val cleanScript = prompt.replace(Regex("""^(g[eé]n[eè]re|cr[eé]e|fais|produis)[^:]*:\s*""", RegexOption.IGNORE_CASE), "").trim()
+        val fullScript = prompt.replace(Regex("""^(g[eé]n[eè]re|cr[eé]e|fais|produis)[^:]*:\s*""", RegexOption.IGNORE_CASE), "").trim()
+        // Decoupage intelligent en blocs pleins de ~5200 caracteres (~7800 tokens max, 0 gaspillage de quota RPD)
+        val chunks = mutableListOf<String>()
+        var rem = fullScript
+        while (rem.length > 5200) {
+            val cut = rem.lastIndexOf('.', 5200).takeIf { it > 2500 } ?: rem.lastIndexOf(' ', 5200).takeIf { it > 2500 } ?: 5200
+            chunks += rem.substring(0, cut + 1).trim()
+            rem = rem.substring(cut + 1).trim()
+        }
+        if (rem.isNotBlank()) chunks += rem
+        val cleanScript = chunks.firstOrNull().orEmpty()
 
         for ((kIdx, apiKey, spec) in candidates) {
             val kh = sha8(apiKey)
@@ -449,11 +460,43 @@ class UnifiedAiRouter(
             }
         }
 
-        // 2. Prompt optimise par Google puis repli Pollinations (model=flux) puis AI Horde anonyme
-        onProgress?.invoke("Google Image 429 → repli Pollinations Flux...")
+        // 2. Routage intelligent par univers (Photorealisme -> AI Horde | Fantasy/Art -> Pollinations Flux + Chrono anti-429)
+        onProgress?.invoke("Optimisation du prompt visuel...")
         val refinedPrompt = refineVisualPromptViaGoogleText(apiKeys, ptDay, prompt) ?: prompt
+        val isPhotoReal = Regex(
+            """\b(voiture|car|auto|moto|avion|renard|fox|animal|chien|chat|cheval|oiseau|loup|paysage|for[êe]t|montagne|mer|plage|ville|rue|b[âa]timent|maison|produit|objet|photo|r[eé]aliste|photorealistic|portrait d['’]un homme|portrait d['’]une femme)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn("$prompt $refinedPrompt")
+
+        if (isPhotoReal) {
+            onProgress?.invoke("Sujet photoréaliste → AI Horde HD...")
+            val hordeFile = generateViaAiHorde(refinedPrompt, photoStyle = true)
+            if (hordeFile.isSuccess) {
+                val file = hordeFile.getOrThrow()
+                return Result.success(
+                    RouterResponse(
+                        text = "Image photoréaliste générée dans `Download/LayaOmni/Images/${file.name}` *(via AI Horde HD)*.
+
+**Prompt :** $refinedPrompt",
+                        modelUsed = "Google Prompt + AI Horde Photo",
+                        generatedImagePath = file.absolutePath
+                    )
+                )
+            }
+        }
+
+        // Chronometre anti-429 sur Pollinations (minimum 5.5s entre deux requetes)
+        val nowP = System.currentTimeMillis()
+        val waitP = (lastPollinationsCallMs + 5_500L - nowP).coerceAtLeast(0L)
+        if (waitP > 0L) {
+            onProgress?.invoke("Chrono anti-429 Pollinations (${waitP / 1000.0}s)...")
+            delay(waitP)
+        }
+        lastPollinationsCallMs = System.currentTimeMillis()
+
+        onProgress?.invoke("Génération Pollinations Flux HD...")
         val enc = URLEncoder.encode(refinedPrompt.take(350), "UTF-8")
-        val url = "https://image.pollinations.ai/prompt/$enc?model=flux&width=512&height=512&nologo=true"
+        val url = "https://pollinations.ai"
 
         var lastFbErr = ""
         for (attempt in 1..2) {
@@ -472,24 +515,31 @@ class UnifiedAiRouter(
                 val file = attemptRes.getOrThrow()
                 return Result.success(
                     RouterResponse(
-                        text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(Google Image: $lastImgErr ; prompt optimisé par Google)*.\n\n**Prompt utilisé :** $refinedPrompt",
+                        text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(Pollinations Flux ; chrono anti-429 actif)*.
+
+**Prompt :** $refinedPrompt",
                         modelUsed = "Google Prompt + Pollinations Flux",
                         generatedImagePath = file.absolutePath
                     )
                 )
             }
             lastFbErr = attemptRes.exceptionOrNull()?.message.orEmpty()
-            if (attempt == 1) delay(1200L)
+            if (attempt == 1) {
+                delay(6_000L)
+                lastPollinationsCallMs = System.currentTimeMillis()
+            }
         }
 
-        // 3. Dernier repli gratuit sans cle : AI Horde (stablehorde.net)
+        // 3. Repli de secours AI Horde si Pollinations est indisponible
         onProgress?.invoke("Repli AI Horde en cours...")
-        val hordeFile = generateViaAiHorde(refinedPrompt)
+        val hordeFile = generateViaAiHorde(refinedPrompt, photoStyle = isPhotoReal)
         if (hordeFile.isSuccess) {
             val file = hordeFile.getOrThrow()
             return Result.success(
                 RouterResponse(
-                    text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(via AI Horde gratuit ; prompt optimisé par Google)*.\n\n**Prompt utilisé :** $refinedPrompt",
+                    text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(via AI Horde)*.
+
+**Prompt :** $refinedPrompt",
                     modelUsed = "Google Prompt + AI Horde",
                     generatedImagePath = file.absolutePath
                 )
@@ -533,10 +583,11 @@ class UnifiedAiRouter(
 
     private data class OrchestratorDecision(val nature: ModelNature, val complexity: String, val skillId: String? = null, val needsWeb: Boolean = false, val preSkillId: String? = null)
 
-    private suspend fun generateViaAiHorde(promptText: String): Result<File> = runCatching {
+    private suspend fun generateViaAiHorde(promptText: String, photoStyle: Boolean = false): Result<File> = runCatching {
         val reqBody = buildJsonObject {
-            put("prompt", promptText.take(400))
-            put("params", buildJsonObject { put("width", 512); put("height", 512); put("steps", 16) })
+            put("prompt", if (photoStyle) "${promptText.take(360)}, photorealistic, 8k uhd, sharp focus" else promptText.take(400))
+            if (photoStyle) put("models", buildJsonArray { add(JsonPrimitive("AlbedoBase XL (SDXL)")); add(JsonPrimitive("Deliberate")) })
+            put("params", buildJsonObject { put("width", 640); put("height", 640); put("steps", 22) })
         }.toString()
         val submitReq = Request.Builder()
             .url("https://stablehorde.net/api/v2/generate/async")
