@@ -97,6 +97,7 @@ fun AssistantScreen(vm: LayaViewModel) {
     val atts by vm.pendingAttachments.collectAsState()
     val activeSkill by vm.activeSkill.collectAsState()
     val recVoice by vm.isRecordingVoice.collectAsState()
+    val isDictating by vm.isDictating.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -145,6 +146,18 @@ fun AssistantScreen(vm: LayaViewModel) {
                     },
                     leadingIcon = { Icon(Icons.Default.Mic, null, Modifier.size(16.dp)) },
                     label = { Text(if (recVoice) "Envoyer Vocal" else "Parler (Audio)") }
+                )
+            }
+            item {
+                FilterChip(
+                    selected = isDictating,
+                    onClick = {
+                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            vm.toggleVoiceDictation { recognized -> input = if (input.isBlank()) recognized else "$input $recognized" }
+                        } else micPerm.launch(Manifest.permission.RECORD_AUDIO)
+                    },
+                    leadingIcon = { Icon(Icons.Default.RecordVoiceOver, null, Modifier.size(16.dp)) },
+                    label = { Text(if (isDictating) "Écoute..." else "Dictée 0-Tok") }
                 )
             }
         }
@@ -242,6 +255,12 @@ fun AssistantScreen(vm: LayaViewModel) {
                                             }
                                         }
                                     }
+                                }
+                                item.filePathToOpen?.let { fp ->
+                                    OutlinedButton(
+                                        onClick = { vm.openFile(ctx, fp, if (fp.endsWith(".pdf", true)) "application/pdf" else "*/*") },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                    ) { Text("📄 Ouvrir fichier") }
                                 }
                                 item.audioPath?.let { audPath ->
                                     OutlinedButton(

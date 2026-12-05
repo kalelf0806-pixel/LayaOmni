@@ -7,6 +7,7 @@ import com.bennoura.laya.core.hardware.HardwareProfiler
 import com.bennoura.laya.core.pdf.NativePdfRenderer
 import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.*
+import com.bennoura.laya.core.voice.SpeechListenHelper
 import com.bennoura.laya.core.voice.VoiceBriefingEngine
 import com.bennoura.laya.core.voice.WavAudioRecorder
 import com.bennoura.laya.skills.career.*
@@ -37,6 +38,7 @@ class AppContainer(context: Context) {
     val logger = LayaLogger(storageGuard)
     val vault = SecretVault(appContext, storageGuard)
     val voiceEngine = VoiceBriefingEngine(appContext)
+    val speechHelper = SpeechListenHelper(appContext)
     val wavRecorder = WavAudioRecorder(appContext)
     val db = LayaDatabase.build(appContext)
     val offlineReader = OfflineVaultReader()
@@ -68,7 +70,10 @@ class AppContainer(context: Context) {
         WeatherNativeSkill(),
         StorageCleanerNativeSkill(localGemma, voiceEngine),
         DeviceHealthNativeSkill(appContext),
-        GeminiQuotaDiagNativeSkill(vault, discovery)
+        GeminiQuotaDiagNativeSkill(vault, discovery),
+        MathCalcNativeSkill(),
+        FileVaultNativeSkill(pdfRenderer),
+        AgentChainNativeSkill({ skillRegistry }, pdfRenderer)
     )
 
     val skillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills)

@@ -229,6 +229,20 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
                                 "Durcir la spec" to "Approfondis les cas d'erreur, contraintes mémoire et sécurité.",
                                 "Plan de code" to "Transforme maintenant cette Spec Finale Durcie en plan d'implémentation étape par étape."
                             )
+                            "math_calc" -> listOf(
+                                "20 dBm -> mW" to "convertis 20 dBm en mW",
+                                "100 Mbps -> Mo/s" to "convertis 100 Mbps en Mo/s",
+                                "Stats exemple" to "stats 12 15 18 22 30"
+                            )
+                            "laya_files" -> listOf(
+                                "Lister LayaOmni/" to "lister",
+                                "Lister Chat/" to "lister Chat",
+                                "Lister Science/" to "lister Science"
+                            )
+                            "agent_chain" -> listOf(
+                                "GitHub + Synthèse" to "Cherche google/litert sur GitHub puis résume ses points forts",
+                                "Météo + PDF" to "Récupère la météo de Paris et exporte en PDF"
+                            )
                             "medical_fts_lookup" -> listOf(
                                 "Traitements" to "Détaille les traitements et contre-indications documentés.",
                                 "Diagnostic diff." to "Compare avec les diagnostics différentiels principaux."

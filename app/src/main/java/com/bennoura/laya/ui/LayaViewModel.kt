@@ -31,7 +31,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-data class ChatEntry(val isUser: Boolean, val title: String, val body: String, val meta: String = "", val imagePath: String? = null, val audioPath: String? = null, val webContext: String? = null)
+data class ChatEntry(val isUser: Boolean, val title: String, val body: String, val meta: String = "", val imagePath: String? = null, val audioPath: String? = null, val webContext: String? = null, val filePathToOpen: String? = null)
 data class PendingAttachment(val id: String = UUID.randomUUID().toString(), val displayName: String, val file: File?, val mimeType: String, val extractedText: String? = null)
 
 data class QuotaModelRow(
@@ -169,6 +169,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _isRecordingVoice = MutableStateFlow(false)
     val isRecordingVoice: StateFlow<Boolean> = _isRecordingVoice.asStateFlow()
 
+    private val _isDictating = MutableStateFlow(false)
+    val isDictating: StateFlow<Boolean> = _isDictating.asStateFlow()
+
     private val _progressText = MutableStateFlow<String?>(null)
     val progressText: StateFlow<String?> = _progressText.asStateFlow()
 
@@ -251,6 +254,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         activeTaskJob?.cancel(); activeTaskJob = null
         c.httpClient.dispatcher.cancelAll()
         if (_isRecordingVoice.value) { c.wavRecorder.stop(); _isRecordingVoice.value = false }
+        if (_isDictating.value) { c.speechHelper.stop(); _isDictating.value = false }
         c.voiceEngine.stopOnly()
         c.localGemma.unload(); c.storageGuard.cleanOrphanedTempFiles()
         _busy.value = false; _progressText.value = null
@@ -479,6 +483,15 @@ $transcript"""
                 "device_health" to ""
             low.startsWith("medical:") || low.startsWith("médical:") ->
                 "medical_fts_lookup" to q.substringAfter(":").trim()
+            low.startsWith("calc ") || low.startsWith("calcule ") || low.startsWith("=") || low.startsWith("stats ") ||
+                Regex("^[-+*/^()0-9.,\\s]+$").matches(q) && q.any { it in "+-*/^" } && q.any { it.isDigit() } ||
+                Regex("^convert(is|ir)?\\s+[-0-9.,]+\\s+\\S+\\s+(en|to|->|vers)\\s+\\S+", RegexOption.IGNORE_CASE).containsMatchIn(q) ->
+                "math_calc" to q
+            low.startsWith("lister fichiers") || low == "lister" || low.startsWith("ls ") ||
+                low.startsWith("cherche fichier ") || low.startsWith("où se trouve ") || low.startsWith("ou se trouve ") ->
+                "laya_files" to q.replace(Regex("^(cherche fichier|o[ùu] se trouve)\\s+", RegexOption.IGNORE_CASE), "cherche ")
+            low.startsWith("chaîne ") || low.startsWith("chaine ") || low.startsWith("enchaîne ") || low.startsWith("enchaine ") ->
+                "agent_chain" to q.substringAfter(" ").trim()
             else -> null
         }
     }
@@ -746,6 +759,26 @@ $transcript"""
         _pendingAttachments.value = emptyList()
     }
 
+    fun toggleVoiceDictation(onResultText: (String) -> Unit) {
+        if (_isDictating.value) {
+            c.speechHelper.stop()
+            _isDictating.value = false
+            return
+        }
+        c.voiceEngine.stopOnly()
+        _isDictating.value = true
+        c.speechHelper.startListening(
+            onResult = { txt ->
+                _isDictating.value = false
+                onResultText(txt)
+            },
+            onError = { err ->
+                _isDictating.value = false
+                _statusMessage.value = err
+            }
+        )
+    }
+
     fun toggleVoicePushToTalk() {
         if (_busy.value) return
         if (!_isRecordingVoice.value) {
@@ -851,7 +884,7 @@ $transcript"""
                     _progressText.value = null
                     val reply = when (sRes) {
                         is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Natifs (0 token)")
-                        is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}")
+                        is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", "Natif (0 token)", filePathToOpen = sRes.paths.firstOrNull())
                         is SkillResult.Error -> ChatEntry(false, "Erreur ($sid)", sRes.message)
                     }
                     _chat.update { (it + reply).takeLast(40) }
@@ -881,7 +914,7 @@ $transcript"""
                             _progressText.value = null
                             val reply = when (sRes) {
                                 is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, "${r.modelUsed} → ${sRes.modelUsed ?: "Natif"}")
-                                is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", r.modelUsed)
+                                is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", r.modelUsed, filePathToOpen = sRes.paths.firstOrNull())
                                 is SkillResult.Error -> ChatEntry(false, "Erreur (${r.skillDispatchId})", sRes.message)
                             }
                             _chat.update { (it + reply).takeLast(40) }
