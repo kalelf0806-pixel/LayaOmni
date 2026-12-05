@@ -79,7 +79,8 @@ class UnifiedAiRouter(
         keepLocalConversation: Boolean = false,
         useGoogleSearch: Boolean = false,
         onProgress: ((String) -> Unit)? = null,
-        routableTools: List<RoutableToolSpec> = emptyList()
+        routableTools: List<RoutableToolSpec> = emptyList(),
+        enableOrchestrator: Boolean = false
     ): Result<RouterResponse> = withContext(Dispatchers.IO) {
         val globalMode = vault.getExecutionMode()
         if (mode == AiMode.OFFLINE_LOCAL || globalMode == ExecutionMode.LOCAL_ONLY) {
@@ -101,8 +102,8 @@ class UnifiedAiRouter(
 
         // 1. Routage dynamique par nature + complexite (0 token si evident, sinon petit modele Cloud + tableau dynamique)
         var routedNature = when {
-            !jsonOutput && media.isEmpty() && isImageGenerationIntent(prompt) -> ModelNature.IMAGE_GEN
-            !jsonOutput && media.isEmpty() && isTtsAudioIntent(prompt) -> ModelNature.TTS_AUDIO
+            enableOrchestrator && !jsonOutput && media.isEmpty() && isImageGenerationIntent(prompt) -> ModelNature.IMAGE_GEN
+            enableOrchestrator && !jsonOutput && media.isEmpty() && isTtsAudioIntent(prompt) -> ModelNature.TTS_AUDIO
             else -> ModelNature.TEXT_CHAT
         }
         var effectivePreferQuality = (mode == AiMode.HIGH_QUALITY)
@@ -110,7 +111,7 @@ class UnifiedAiRouter(
         val chosenOrchestrator = vault.getOrchestratorModelId()
         var preferHighRpd = false
         var decisionAllowsWeb: Boolean? = null
-        if (chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && mode == AiMode.FAST_ECONOMY && prompt.isNotBlank()) {
+        if (enableOrchestrator && chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && mode == AiMode.FAST_ECONOMY && prompt.isNotBlank()) {
             onProgress?.invoke("Orchestrateur ($chosenOrchestrator)...")
             val dec = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, prompt, hasMedia = media.isNotEmpty(), routableTools = routableTools)
             if (dec.skillId != null) {
@@ -177,7 +178,7 @@ class UnifiedAiRouter(
             val kh = sha8(apiKey)
             discovery.discoverGeminiModels(apiKey, preferQuality = effectivePreferQuality, forceRefresh = false, keyHash = kh, preferHighRpd = preferHighRpd)
                 .mapNotNull { spec ->
-                    if (encodedMedia.isNotEmpty() && "gemma" in spec.id.lowercase()) return@mapNotNull null
+                    if ((encodedMedia.isNotEmpty() || estInputTokens > 8_000) && "gemma" in spec.id.lowercase()) return@mapNotNull null
                     if (estInputTokens > spec.inputLimit) return@mapNotNull null
 
                     val stateKey = "$kh|${spec.id}"
@@ -199,13 +200,15 @@ class UnifiedAiRouter(
                 }
         }.sortedByDescending { it.rankScore }
 
-        val deadlineMs = System.currentTimeMillis() + 85_000L
+        val deadlineMs = System.currentTimeMillis() + 140_000L
         var networkAttempts = 0
         var timeoutCount = 0
+        val skip503ThisCall = mutableSetOf<String>()
         var lastErr = "Aucun couple (clé, modèle) disponible dans les quotas actuels."
 
         for (cand in candidates) {
-            if (networkAttempts >= 20 || timeoutCount >= 3 || System.currentTimeMillis() > deadlineMs) break
+            if (networkAttempts >= 24 || timeoutCount >= 4 || System.currentTimeMillis() > deadlineMs) break
+            if (cand.spec.id in skip503ThisCall) continue
             if (cand.needWaitMs > 8_000L) continue
             if (cand.needWaitMs > 0L) delay(cand.needWaitMs)
 
@@ -265,6 +268,7 @@ class UnifiedAiRouter(
                     lastErr = "HTTP $code (${cand.spec.id} [Clé #${cand.keyIdx + 1}]) : ${rawBody.take(120)}"
                     logger?.info("CloudRouter", lastErr)
                     discovery.setPairHealth(cand.keyHash, cand.spec.id, false)
+                    if (code == 503) skip503ThisCall += cand.spec.id
                     val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 503) 20_000L else 10_000L
                     quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + retryMs))
                 }

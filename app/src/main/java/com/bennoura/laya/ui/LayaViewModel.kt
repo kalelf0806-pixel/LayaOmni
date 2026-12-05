@@ -233,7 +233,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _ttsVoiceName.value = c.vault.getTtsVoiceName()
             _memoryEnabled.value = c.vault.getMemoryEnabled()
             refreshMemoryTraces()
-            viewModelScope.launch { c.dynamicFactory.syncSkillsFromDisk() }
+            viewModelScope.launch { c.dynamicFactory.syncSkillsFromDisk(); c.legacyImporter.autoImportFromEmploiDirIfNeeded(c.storageGuard.emploiDir) }
             _outlookConnected.value = c.outlookImap.isConnected()
             if (changed) {
                 c.vault.syncToConfigTxt()
@@ -374,6 +374,38 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
                     _statusMessage.value = "Souvenir enregistré dans Memoire/laya_memory_fts.db"
                 }
                 .onFailure { _statusMessage.value = "Erreur mémoire : ${it.message}" }
+        }
+    }
+
+    fun toggleMemoryTraceStatus(rowId: Long) {
+        viewModelScope.launch {
+            val next = c.cognitiveMemory.toggleStatus(rowId)
+            refreshMemoryTraces()
+            if (next != null) _statusMessage.value = "Souvenir passé en statut : $next"
+        }
+    }
+
+    fun deleteSavedChat(sc: SavedChatEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            File(sc.filePath).delete()
+            c.db.savedChatDao().deleteById(sc.id)
+            _folderStats.value = c.storageGuard.inspectSubfolders()
+            _statusMessage.value = "Archive supprimée."
+        }
+    }
+
+    fun loadSavedChatIntoChat(sc: SavedChatEntity) {
+        val blocks = sc.markdownBody.split(Regex("(?=^### )", RegexOption.MULTILINE)).map { it.trim() }.filter { it.isNotBlank() }
+        val entries = blocks.map { blk ->
+            val nl = blk.indexOf('\n')
+            val hdr = (if (nl >= 0) blk.substring(0, nl) else blk).removePrefix("### ").trim()
+            val body = if (nl >= 0) blk.substring(nl + 1).trim() else ""
+            ChatEntry(isUser = hdr.startsWith("Toi"), title = hdr, body = body)
+        }
+        if (entries.isNotEmpty()) {
+            _chat.value = entries.takeLast(40)
+            _activeSkill.value = null
+            _statusMessage.value = "Archive « ${sc.title} » rechargée dans Laya."
         }
     }
 
@@ -837,7 +869,8 @@ $transcript"""
                         history = history, media = media, keepLocalConversation = true,
                         useGoogleSearch = if (isLocalRun) false else _webSearchEnabled.value,
                         onProgress = { _progressText.value = it },
-                        routableTools = routable
+                        routableTools = routable,
+                        enableOrchestrator = !isLocalRun
                     )
                     atts.forEach { it.file?.let { f -> f.delete(); if (f.parentFile?.name?.startsWith("slot_") == true) f.parentFile?.deleteRecursively() } }
                     _pendingAttachments.value = emptyList()

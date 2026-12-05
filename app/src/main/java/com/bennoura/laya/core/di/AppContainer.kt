@@ -79,6 +79,7 @@ class AppContainer(context: Context) {
             storageGuard.cleanOrphanedTempFiles()
             SkillCatalogSeeder.seedIfEmpty(db.skillDao())
             dynamicFactory.syncSkillsFromDisk()
+            legacyImporter.autoImportFromEmploiDirIfNeeded(storageGuard.emploiDir)
             if (db.careerProfileDao().getProfile() == null) {
                 db.careerProfileDao().saveProfile(
                     CareerProfileEntity(1, "Ali Bennoura", "+33 7 67 59 82 45 | ali.bennoura@hotmail.fr", "191 Rue Saint-Charles, 75015 Paris, France", "Disponibilité immédiate | RQTH", "Importe ton Corpus_Carriere_Consolide depuis l'onglet Système (1 clic).")

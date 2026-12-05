@@ -216,7 +216,7 @@ class SkillRegistry(private val skillDao: SkillDao, private val aiRouter: Unifie
         val routable = allSkills.filter { it.isNative || it.isDynamic }.map {
             RoutableToolSpec(it.id, it.name, it.description)
         }
-        val res = aiRouter.generate(query, mode = AiMode.FAST_ECONOMY, routableTools = routable)
+        val res = aiRouter.generate(query, mode = AiMode.FAST_ECONOMY, routableTools = routable, enableOrchestrator = true)
         return res.fold(
             onSuccess = { r ->
                 if (!r.skillDispatchId.isNullOrBlank()) executeSkillById(r.skillDispatchId, query, ctx)

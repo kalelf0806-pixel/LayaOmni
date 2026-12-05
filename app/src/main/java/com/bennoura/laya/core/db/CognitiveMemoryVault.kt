@@ -202,6 +202,33 @@ class CognitiveMemoryVault(private val storageGuard: StorageGuard) {
         }.getOrDefault(emptyList())
     }
 
+    suspend fun toggleStatus(rowId: Long): String? = withContext(Dispatchers.IO) {
+        val file = dbFile()
+        if (!file.exists()) return@withContext null
+        runCatching {
+            driver.open(file.absolutePath).use { conn ->
+                ensureSchema(conn)
+                var curStat = "ACTIF"
+                var dom = ""; var cont = ""
+                conn.prepare("SELECT statut, domaine, contenu FROM memory_fts WHERE rowid = ?").use { st ->
+                    st.bindLong(1, rowId)
+                    if (!st.step()) return@withContext null
+                    curStat = st.getText(0); dom = st.getText(1); cont = st.getText(2)
+                }
+                val nextStat = if (curStat.uppercase() == "ACTIF") "ABANDONNÉ" else "ACTIF"
+                conn.prepare("UPDATE memory_fts SET statut = ? WHERE rowid = ?").use { st ->
+                    st.bindText(1, nextStat); st.bindLong(2, rowId); st.step()
+                }
+                val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.FRANCE).format(Date())
+                val jf = journalFile()
+                if (jf.exists()) {
+                    jf.appendText("- **$nowStr** [STATUT MIS À JOUR → $nextStat] `[$dom]` : ${cont.take(120)}\n\n", Charsets.UTF_8)
+                }
+                nextStat
+            }
+        }.getOrNull()
+    }
+
     suspend fun deleteTrace(rowId: Long): Unit = withContext(Dispatchers.IO) {
         val file = dbFile()
         if (!file.exists()) return@withContext

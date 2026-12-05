@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
+import java.io.File
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
@@ -41,32 +42,66 @@ class LegacyImporter(
         }
     }
 
+    suspend fun autoImportFromEmploiDirIfNeeded(emploiDir: File): Pair<Int, Boolean> = withContext(Dispatchers.IO) {
+        var importedJobs = 0
+        var importedCorpus = false
+        val csvFile = File(emploiDir, "suivi_candidatures.csv")
+        if (jobDao.getAllKnownUids().isEmpty() && csvFile.exists() && csvFile.canRead()) {
+            importedJobs = parseAndInsertCsvLines(csvFile.readLines(Charsets.UTF_8))
+        }
+        val curProf = careerDao.getProfile()
+        if (curProf != null && curProf.corpusText.startsWith("Importe ton Corpus_Carriere")) {
+            val corpusFile = emploiDir.listFiles()?.firstOrNull { f ->
+                f.isFile && f.name.contains("Corpus", ignoreCase = true) &&
+                    (f.extension.equals("txt", true) || f.extension.equals("pdf", true))
+            }
+            if (corpusFile != null) {
+                runCatching {
+                    val txt = if (corpusFile.extension.equals("pdf", true)) {
+                        corpusFile.inputStream().use { pdfRenderer.extractTextFromPdfStream(it) }
+                    } else {
+                        corpusFile.readText(Charsets.UTF_8)
+                    }.trim()
+                    if (txt.length >= 50) {
+                        careerDao.saveProfile(curProf.copy(corpusText = txt.take(45_000), updatedAt = System.currentTimeMillis()))
+                        importedCorpus = true
+                    }
+                }
+            }
+        }
+        importedJobs to importedCorpus
+    }
+
+    private suspend fun parseAndInsertCsvLines(lines: List<String>): Int {
+        val imported = mutableListOf<JobEntity>()
+        for (raw in lines) {
+            val clean = raw.removePrefix("\uFEFF").trim()
+            if (clean.isBlank() || clean.startsWith("UID;")) continue
+            val cols = clean.split(';')
+            if (cols.size < 7) continue
+            val uid = cols[0].trim().ifBlank { sha16(cols.getOrElse(5) { clean }) }
+            val score = cols[2].trim().toIntOrNull() ?: 8
+            val title = cols[3].trim()
+            val statusStr = cols[6].trim().uppercase()
+            val status = when {
+                "ENTRETIEN" in statusStr -> JobStatus.INTERVIEW
+                "ACCUSE" in statusStr -> JobStatus.ACK_RECEIVED
+                "REFUS" in statusStr -> JobStatus.REJECTED
+                "IGNORE" in statusStr -> JobStatus.IGNORED
+                else -> JobStatus.APPLIED
+            }
+            if (title.isNotBlank()) {
+                imported += JobEntity(uid, "csv_import", title, cols[4].trim(), "Paris", cols[5].trim(), "", "", score, status, appliedAt = System.currentTimeMillis())
+            }
+        }
+        if (imported.isNotEmpty()) jobDao.insertNewJobs(imported)
+        return imported.size
+    }
+
     suspend fun importCandidaturesCsvFromUri(uri: Uri): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val lines = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.readLines().orEmpty()
-            val imported = mutableListOf<JobEntity>()
-            for (raw in lines) {
-                val clean = raw.removePrefix("\uFEFF").trim()
-                if (clean.isBlank() || clean.startsWith("UID;")) continue
-                val cols = clean.split(';')
-                if (cols.size < 7) continue
-                val uid = cols[0].trim().ifBlank { sha16(cols.getOrElse(5) { clean }) }
-                val score = cols[2].trim().toIntOrNull() ?: 8
-                val title = cols[3].trim()
-                val statusStr = cols[6].trim().uppercase()
-                val status = when {
-                    "ENTRETIEN" in statusStr -> JobStatus.INTERVIEW
-                    "ACCUSE" in statusStr -> JobStatus.ACK_RECEIVED
-                    "REFUS" in statusStr -> JobStatus.REJECTED
-                    "IGNORE" in statusStr -> JobStatus.IGNORED
-                    else -> JobStatus.APPLIED
-                }
-                if (title.isNotBlank()) {
-                    imported += JobEntity(uid, "csv_import", title, cols[4].trim(), "Paris", cols[5].trim(), "", "", score, status, appliedAt = System.currentTimeMillis())
-                }
-            }
-            if (imported.isNotEmpty()) jobDao.insertNewJobs(imported)
-            imported.size
+            parseAndInsertCsvLines(lines)
         }
     }
 

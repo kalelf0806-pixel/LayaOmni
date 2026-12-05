@@ -371,34 +371,32 @@ fun AssistantScreen(vm: LayaViewModel) {
     }
 
     if (showMemory) {
-        var newDom by remember { mutableStateOf("") }
-        var newEnt by remember { mutableStateOf("") }
-        var newStatut by remember { mutableStateOf("ACTIF") }
         var newCont by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showMemory = false },
-            title = { Text("Mémoire Cognitive (Download/LayaOmni/Memoire/)") },
+            title = { Text("Mémoire Cognitive (Memoire/)") },
             text = {
                 Column(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(newDom, { newDom = it }, Modifier.weight(1f), label = { Text("Domaine") }, singleLine = true)
-                        OutlinedTextField(newEnt, { newEnt = it }, Modifier.weight(1f), label = { Text("Entités") }, singleLine = true)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(newStatut == "ACTIF", { newStatut = "ACTIF" }, label = { Text("ACTIF") })
-                        FilterChip(newStatut == "ABANDONNÉ", { newStatut = "ABANDONNÉ" }, label = { Text("ABANDONNÉ") })
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(newCont, { newCont = it }, Modifier.weight(1f), label = { Text("Nouveau souvenir / fait") }, maxLines = 2)
+                        OutlinedTextField(newCont, { newCont = it }, Modifier.weight(1f), label = { Text("Ajouter un souvenir / fait") }, maxLines = 2)
                         Button(onClick = {
-                            vm.addManualMemoryTrace(newDom, newEnt, newStatut, newCont)
+                            vm.addManualMemoryTrace("Note", "", "ACTIF", newCont)
                             newCont = ""
                         }, enabled = newCont.isNotBlank()) { Text("+") }
                     }
+                    Text("Appuie sur un souvenir pour basculer ACTIF ↔ ABANDONNÉ :", style = MaterialTheme.typography.labelSmall)
                     HorizontalDivider()
                     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(memTraces, key = { _, tr -> tr.rowId }) { _, tr ->
-                            Card(Modifier.fillMaxWidth()) {
+                            val isActive = tr.statut.uppercase() == "ACTIF"
+                            Card(
+                                onClick = { vm.toggleMemoryTraceStatus(tr.rowId) },
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isActive) MaterialTheme.colorScheme.secondaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text("[${tr.statut}] ${tr.domaine} • ${tr.createdAt}", style = MaterialTheme.typography.labelSmall)
@@ -418,23 +416,61 @@ fun AssistantScreen(vm: LayaViewModel) {
         )
     }
 
+    var previewArchive by remember { mutableStateOf<com.bennoura.laya.core.db.SavedChatEntity?>(null) }
+
     if (showSaved) {
         AlertDialog(
             onDismissRequest = { showSaved = false },
             title = { Text("Discussions sauvegardées") },
             text = {
-                LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     itemsIndexed(savedChats, key = { _, sc -> sc.id }) { _, sc ->
-                        Card(onClick = { showSaved = false; vm.openFile(ctx, sc.filePath, "text/markdown") }, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(8.dp)) {
-                                Text(sc.title, style = MaterialTheme.typography.titleSmall)
-                                Text(sc.markdownBody.take(120), style = MaterialTheme.typography.bodySmall)
+                        Card(
+                            onClick = { previewArchive = sc },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(sc.title, style = MaterialTheme.typography.titleSmall)
+                                    Text(sc.markdownBody.take(110), style = MaterialTheme.typography.bodySmall)
+                                }
+                                IconButton(onClick = { vm.deleteSavedChat(sc) }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Default.Delete, "Supprimer archive", Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
                 }
             },
             confirmButton = { TextButton(onClick = { showSaved = false }) { Text("Fermer") } }
+        )
+    }
+
+    previewArchive?.let { sc ->
+        AlertDialog(
+            onDismissRequest = { previewArchive = null },
+            title = { Text(sc.title) },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    item {
+                        SelectionContainer {
+                            Text(chatMdStyled(sc.markdownBody), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { vm.copyText(ctx, sc.title, sc.markdownBody) }) { Text("Copier") }
+                    Button(onClick = {
+                        val target = sc
+                        previewArchive = null
+                        showSaved = false
+                        vm.loadSavedChatIntoChat(target)
+                    }) { Text("Charger") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { previewArchive = null }) { Text("Fermer") } }
         )
     }
 }
