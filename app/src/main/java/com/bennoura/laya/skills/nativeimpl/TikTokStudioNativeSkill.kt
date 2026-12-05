@@ -60,7 +60,7 @@ Rédige un JSON STRICT (sans markdown autour) avec cette structure :
             prompt = researchPrompt,
             mode = AiMode.HIGH_QUALITY,
             jsonOutput = true,
-            useGoogleSearch = true,
+            useGoogleSearch = false,
             temperature = 0.4
         ).getOrElse {
             return@withContext SkillResult.Error("Échec de l'enquête journalistique TikTok Studio : ${it.message}")

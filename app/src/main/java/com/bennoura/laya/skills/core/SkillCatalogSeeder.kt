@@ -19,7 +19,8 @@ object SkillCatalogSeeder {
             ,
             s("math_calc", "Calculateur Scientifique (0-Token)", "Données & Analytics", "Calculs algébriques, trigo, binaire/hexa, stats et conversions d'unités ingénieur (dBm, bar, Mbps) en 0 token.", "calcul|math|convert|sqrt|dbm|hex|stats", native = true, offline = true),
             s("laya_files", "Gestionnaire Fichiers (Sandbox LayaOmni)", "Android & Système", "Liste, cherche, lit, modifie, renomme et exporte en PDF des fichiers strictement dans Download/LayaOmni/.", "fichier|dossier|renommer|chercher|layaomni|pdf", native = true, offline = true),
-            s("agent_chain", "Chaîneur Multi-Outils (Max 3 étapes)", "Méta-Skills & IA", "Décompose et enchaîne 2 à 3 outils/connecteurs puis synthétise ou exporte le résultat en PDF.", "chainer|enchainer|multi etapes|workflow|puis exporte", native = true)
+            s("agent_chain", "Chaîneur Multi-Outils (Max 3 étapes)", "Méta-Skills & IA", "Décompose et enchaîne 2 à 3 outils/connecteurs puis synthétise ou exporte le résultat en PDF.", "chainer|enchainer|multi etapes|workflow|puis exporte", native = true),
+            s("tiktok_studio", "Studio TikTok & Documentaire (Enquête + Aoede + Images)", "Rédaction & Contenu", "Enquête journalistique approfondie, script calibré 7800 tokens, audio Aoede et visuels des moments forts.", "tiktok|documentaire|video tiktok|script tiktok", native = true)
         ))
         if (dao.count() >= 200) return
         val catalog = listOf(
