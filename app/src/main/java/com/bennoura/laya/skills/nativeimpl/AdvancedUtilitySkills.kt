@@ -240,7 +240,7 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
         val opIntent = when {
             trimmed.isBlank() || low == "lister" || low == "ls" -> FileOpIntent(op = "list", path = "")
             low.startsWith("lister ") || low.startsWith("ls ") -> FileOpIntent(op = "list", path = trimmed.substringAfter(" "))
-            low.startsWith("lis ") || low.startsWith("lire ") -> FileOpIntent(op = "read", path = trimmed.substringAfter(" "))
+            low.startsWith("lis ") || low.startsWith("lit ") || low.startsWith("lire ") -> FileOpIntent(op = "read", path = trimmed.substringAfter(" "))
             low.startsWith("cherche ") || low.startsWith("trouve ") -> FileOpIntent(op = "find", query = trimmed.substringAfter(" "))
             low.startsWith("exporte pdf ") -> FileOpIntent(op = "export_pdf", path = trimmed.removePrefix("exporte pdf ").trim())
             low.startsWith("renomme ") && (" -> " in trimmed || " en " in trimmed) -> {

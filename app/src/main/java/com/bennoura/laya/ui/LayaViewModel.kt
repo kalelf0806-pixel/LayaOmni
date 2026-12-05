@@ -487,6 +487,8 @@ $transcript"""
                 Regex("^[-+*/^()0-9.,\\s]+$").matches(q) && q.any { it in "+-*/^" } && q.any { it.isDigit() } ||
                 Regex("^convert(is|ir)?\\s+[-0-9.,]+\\s+\\S+\\s+(en|to|->|vers)\\s+\\S+", RegexOption.IGNORE_CASE).containsMatchIn(q) ->
                 "math_calc" to q
+            low.startsWith("lis ") || low.startsWith("lit ") || low.startsWith("lire ") ->
+                "laya_files" to q
             low.startsWith("lister fichiers") || low == "lister" || low.startsWith("ls ") ||
                 low.startsWith("cherche fichier ") || low.startsWith("où se trouve ") || low.startsWith("ou se trouve ") ->
                 "laya_files" to q.replace(Regex("^(cherche fichier|o[ùu] se trouve)\\s+", RegexOption.IGNORE_CASE), "cherche ")
@@ -835,6 +837,7 @@ $transcript"""
             }
             val sysBase = buildString {
                 append("Tu es LayaOmni, assistant expert polyvalent. Date du jour : ${LocalDate.now()}. Conserve le fil de la discussion, cite les numéros exacts et noms d'images/fichiers si joints, et réponds avec précision.")
+                append(" RÈGLE STRICTE : N'invente et n'analyse JAMAIS le contenu d'un fichier local s'il n'est pas explicitement affiché dans l'historique récent.")
                 if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
             }
             val media = atts.mapNotNull { a -> a.file?.let { MultimodalMedia(it, a.mimeType) } }
@@ -910,7 +913,7 @@ $transcript"""
                     res.onSuccess { r ->
                         if (!r.skillDispatchId.isNullOrBlank()) {
                             _progressText.value = "Skill routé → ${r.skillDispatchId}..."
-                            val sRes = c.skillRegistry.executeSkillById(r.skillDispatchId, query, c.skillContext)
+                            val sRes = c.skillRegistry.executeSkillById(r.skillDispatchId, if (r.skillDispatchId == "laya_files" && history.isNotEmpty()) "Contexte récent :\n" + history.takeLast(2).joinToString("\n") { it.text.take(400) } + "\n\nDemande : $query" else query, c.skillContext)
                             _progressText.value = null
                             val reply = when (sRes) {
                                 is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, "${r.modelUsed} → ${sRes.modelUsed ?: "Natif"}")
