@@ -2,6 +2,7 @@ package com.bennoura.laya.skills.core
 
 import android.util.Xml
 import com.bennoura.laya.core.ai.AiMode
+import com.bennoura.laya.core.ai.RoutableToolSpec
 import com.bennoura.laya.core.ai.UnifiedAiRouter
 import com.bennoura.laya.core.db.SkillDao
 import com.bennoura.laya.core.db.SkillEntity
