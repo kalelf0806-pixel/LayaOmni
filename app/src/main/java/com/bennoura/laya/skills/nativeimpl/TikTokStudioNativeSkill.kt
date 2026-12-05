@@ -20,17 +20,17 @@ class TikTokStudioNativeSkill : NativeSkill {
             .ifBlank { input.trim() }
 
         val slug = topic.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(28).ifBlank { "sujet" }
-        val studioDir = File(ctx.storageGuard.rootDir(), "Studio/\({slug}_\){System.currentTimeMillis() / 1000}").apply { mkdirs() }
+        val studioDir = File(ctx.storageGuard.rootDir(), "Studio/${slug}_${System.currentTimeMillis() / 1000}").apply { mkdirs() }
 
         val webFacts = ctx.aiRouter.fetchFreeWebContext(topic)
         val nl = "\n"
         val webSection = if (webFacts.isNotBlank()) {
-            "\${nl}SOURCES WEB VÉRIFIÉES SUR "\$topic" :nlwebFactsnl(Base impérativement ton récit sur ces faits réels et précis.)nl"
+            "${nl}SOURCES WEB VÉRIFIÉES SUR "$topic" :nlwebFactsnl(Base impérativement ton récit sur ces faits réels et précis.)nl"
         } else ""
 
         val researchPrompt = """Tu es un grand reporter d'investigation et scénariste documentaire d'élite.
-Sujet imposé : "\$topic"
-\$webSection
+Sujet imposé : "$topic"
+$webSection
 Rédige un dossier documentaire captivant en respectant STRICTEMENT ce format à balises (sans JSON, sans blocs ```) :
 
 [HOOK]
