@@ -12,7 +12,7 @@ class VoiceBriefingEngine(context: Context) {
     @Volatile private var onDoneCallback: (() -> Unit)? = null
 
     private fun cleanForSpeech(raw: String): String = raw
-        .replace(Regex("```[\\s\\S]*?```"), " Bloc de code affiché à l'écran. ")
+        .replace(Regex("```.*?```", RegexOption.DOT_MATCHES_ALL), " Bloc de code affiché à l'écran. ")
         .replace(Regex("[*#`~_>|]+"), " ")
         .replace(Regex("\\[([^\\]]+)\\]\[^)]+\"), "$1")
         .replace(Regex("\\s+"), " ")
