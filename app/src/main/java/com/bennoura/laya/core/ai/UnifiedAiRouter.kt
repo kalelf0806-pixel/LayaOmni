@@ -58,8 +58,9 @@ class UnifiedAiRouter(
     private val pacificZone = ZoneId.of("America/Los_Angeles")
     private val versionRegex = Regex("""(\d+(?:\.\d+)?)""")
     private val callClient = http.newBuilder()
-        .readTimeout(45, TimeUnit.SECONDS)
-        .callTimeout(55, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(11, TimeUnit.SECONDS)
+        .callTimeout(16, TimeUnit.SECONDS)
         .build()
     private val webClient = http.newBuilder()
         .readTimeout(10, TimeUnit.SECONDS)
@@ -233,6 +234,7 @@ class UnifiedAiRouter(
                 lastErr = "Réseau/Timeout (${cand.spec.id} [Clé #${cand.keyIdx + 1}]) : ${ex?.message}"
                 logger?.error("CloudRouter", lastErr, ex)
                 discovery.setPairHealth(cand.keyHash, cand.spec.id, false)
+                if (ex is java.net.SocketTimeoutException || ex is java.io.InterruptedIOException) skip503ThisCall += cand.spec.id
                 quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + 20_000L))
                 continue
             }

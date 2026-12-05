@@ -851,7 +851,7 @@ $transcript"""
             }
             val sysBase = buildString {
                 append("Tu es LayaOmni, assistant expert polyvalent. Date du jour : ${LocalDate.now()}. Conserve le fil de la discussion, cite les numéros exacts et noms d'images/fichiers si joints, et réponds avec précision.")
-                append(" RÈGLE STRICTE : N'invente et n'analyse JAMAIS le contenu d'un fichier local s'il n'est pas explicitement affiché dans l'historique récent.")
+                append(" RÈGLE STRICTE : N'invente JAMAIS le contenu d'un fichier absent. Si le contenu d'un fichier ou d'un outil est affiché dans le message courant, traite-le directement comme le vrai contenu du fichier demandé.")
                 if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
             }
             val media = atts.mapNotNull { a -> a.file?.let { MultimodalMedia(it, a.mimeType, a.displayName) } }
