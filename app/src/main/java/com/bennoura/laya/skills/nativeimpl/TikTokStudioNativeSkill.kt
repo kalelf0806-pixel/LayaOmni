@@ -119,37 +119,20 @@ Rédige un JSON STRICT (sans markdown autour) avec cette structure :
         }
 
         // Etape 4 : Sauvegarde du dossier de production complet
+        val nl = "\n"
         val mdReport = buildString {
-            append("# 🎬 Dossier Studio TikTok : $topic
-
-")
-            append("**Accroche (Hook) :** ${plan.hook}
-")
-            append("**Dossier projet :** `LayaOmni/Studio/${studioDir.name}/`
-
-")
-            append("## 🎙️ Pistes Audio Générées (${generatedAudios.size} bloc(s) calibrés ~7800 tokens)
-")
-            if (generatedAudios.isEmpty()) append("- *(Aucun fichier WAV généré — vérifie quota TTS)*
-")
-            else generatedAudios.forEach { append("- `LayaOmni/$it`
-") }
-            append("
-## 🖼️ Visuels des Moments Forts (${generatedImgs.size} scène(s))
-")
-            if (generatedImgs.isEmpty()) append("- *(Aucune image générée)*
-")
-            else generatedImgs.forEach { append("- `LayaOmni/$it`
-") }
-            append("
-## 📜 Script Journalistique Complet (${plan.fullNarration.length} caractères)
-
-")
+            append("# 🎬 Dossier Studio TikTok : $topic$nl$nl")
+            append("**Accroche (Hook) :** ${plan.hook}$nl")
+            append("**Dossier projet :** `LayaOmni/Studio/${studioDir.name}/`$nl$nl")
+            append("## 🎙️ Pistes Audio Générées (${generatedAudios.size} bloc(s) calibrés ~7800 tokens)$nl")
+            if (generatedAudios.isEmpty()) append("- *(Aucun fichier WAV généré — vérifie quota TTS)*$nl")
+            else generatedAudios.forEach { append("- `LayaOmni/$it`$nl") }
+            append("$nl## 🖼️ Visuels des Moments Forts (${generatedImgs.size} scène(s))$nl")
+            if (generatedImgs.isEmpty()) append("- *(Aucune image générée)*$nl")
+            else generatedImgs.forEach { append("- `LayaOmni/$it`$nl") }
+            append("$nl## 📜 Script Journalistique Complet (${plan.fullNarration.length} caractères)$nl$nl")
             append(plan.fullNarration)
-            append("
-
-**Hashtags :** ${plan.hashtags}
-")
+            append("$nl$nl**Hashtags :** ${plan.hashtags}$nl")
         }
         File(studioDir, "script_tiktok.md").writeText(mdReport, Charsets.UTF_8)
 
