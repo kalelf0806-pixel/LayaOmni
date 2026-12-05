@@ -489,8 +489,9 @@ $transcript"""
                 "math_calc" to q
             low.startsWith("lis ") || low.startsWith("lit ") || low.startsWith("lire ") ->
                 "laya_files" to q
-            low.startsWith("lister fichiers") || low == "lister" || low.startsWith("ls ") ||
-                low.startsWith("cherche fichier ") || low.startsWith("où se trouve ") || low.startsWith("ou se trouve ") ->
+            low in setOf("lister fichiers", "lister les fichiers", "lister", "ls") ->
+                "laya_files" to "lister"
+            low.startsWith("ls ") || low.startsWith("cherche fichier ") || low.startsWith("où se trouve ") || low.startsWith("ou se trouve ") ->
                 "laya_files" to q.replace(Regex("^(cherche fichier|o[ùu] se trouve)\\s+", RegexOption.IGNORE_CASE), "cherche ")
             low.startsWith("chaîne ") || low.startsWith("chaine ") || low.startsWith("enchaîne ") || low.startsWith("enchaine ") ->
                 "agent_chain" to q.substringAfter(" ").trim()
@@ -911,7 +912,41 @@ $transcript"""
                     atts.forEach { it.file?.let { f -> f.delete(); if (f.parentFile?.name?.startsWith("slot_") == true) f.parentFile?.deleteRecursively() } }
                     _pendingAttachments.value = emptyList()
                     res.onSuccess { r ->
-                        if (!r.skillDispatchId.isNullOrBlank()) {
+                        if (!r.preSkillId.isNullOrBlank()) {
+                            _progressText.value = "Lecture outil (${r.preSkillId}) → Analyse IA..."
+                            val ctxInput = if (history.isNotEmpty()) {
+                                "Contexte récent :\n" + history.takeLast(2).joinToString("\n") { it.text.take(400) } + "\n\nDemande : $query"
+                            } else query
+                            val toolOut = when (val sRes = c.skillRegistry.executeSkillById(r.preSkillId, ctxInput, c.skillContext)) {
+                                is SkillResult.Markdown -> sRes.content
+                                is SkillResult.Files -> "${sRes.message}\n${sRes.paths.joinToString("\n")}"
+                                is SkillResult.Error -> "Erreur outil (${r.preSkillId}) : ${sRes.message}"
+                            }
+                            val enrichedPrompt = """=== RÉSULTAT RÉEL DE L'OUTIL ${r.preSkillId} ===
+$toolOut
+==========================================
+
+Demande de l'utilisateur : $query
+(Réponds directement en te basant uniquement sur les données réelles ci-dessus.)"""
+                            val finalRes = c.aiRouter.generate(
+                                prompt = enrichedPrompt,
+                                systemInstruction = sysBase,
+                                mode = AiMode.HIGH_QUALITY,
+                                allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(),
+                                history = history,
+                                keepLocalConversation = true,
+                                useGoogleSearch = false,
+                                onProgress = { _progressText.value = it },
+                                enableOrchestrator = false
+                            )
+                            _progressText.value = null
+                            finalRes.onSuccess { fr ->
+                                _chat.update { (it + ChatEntry(false, "Laya", fr.text, "${r.modelUsed} → ${r.preSkillId} → ${fr.modelUsed}")).takeLast(40) }
+                                if (autoSpeakReply) c.voiceEngine.speakFrench(fr.text.take(900))
+                            }.onFailure { fe ->
+                                _chat.update { (it + ChatEntry(false, "Laya (${r.preSkillId})", toolOut, r.modelUsed)).takeLast(40) }
+                            }
+                        } else if (!r.skillDispatchId.isNullOrBlank()) {
                             _progressText.value = "Skill routé → ${r.skillDispatchId}..."
                             val sRes = c.skillRegistry.executeSkillById(r.skillDispatchId, if (r.skillDispatchId == "laya_files" && history.isNotEmpty()) "Contexte récent :\n" + history.takeLast(2).joinToString("\n") { it.text.take(400) } + "\n\nDemande : $query" else query, c.skillContext)
                             _progressText.value = null

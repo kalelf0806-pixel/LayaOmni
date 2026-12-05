@@ -42,6 +42,7 @@ data class RouterResponse(
     val generatedImagePath: String? = null,
     val generatedAudioPath: String? = null,
     val skillDispatchId: String? = null,
+    val preSkillId: String? = null,
     val webContextUsed: String? = null
 )
 
@@ -116,6 +117,9 @@ class UnifiedAiRouter(
             val dec = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, prompt, hasMedia = media.isNotEmpty(), routableTools = routableTools)
             if (dec.skillId != null) {
                 return@withContext Result.success(RouterResponse("", chosenOrchestrator, skillDispatchId = dec.skillId))
+            }
+            if (dec.preSkillId != null) {
+                return@withContext Result.success(RouterResponse("", chosenOrchestrator, preSkillId = dec.preSkillId))
             }
             routedNature = dec.nature
             decisionAllowsWeb = dec.needsWeb
@@ -525,7 +529,7 @@ class UnifiedAiRouter(
         return null
     }
 
-    private data class OrchestratorDecision(val nature: ModelNature, val complexity: String, val skillId: String? = null, val needsWeb: Boolean = false)
+    private data class OrchestratorDecision(val nature: ModelNature, val complexity: String, val skillId: String? = null, val needsWeb: Boolean = false, val preSkillId: String? = null)
 
     private suspend fun generateViaAiHorde(promptText: String): Result<File> = runCatching {
         val reqBody = buildJsonObject {
@@ -604,6 +608,14 @@ class UnifiedAiRouter(
                                 put("WEB_YES", "Needs recent 2026 facts, current news, live product comparisons/prices or online lookup.")
                             })
                         })
+                        put("needs_files", buildJsonObject {
+                            put("type", "choice")
+                            put("instructions", "Does this message ask to read, inspect, list, find, analyze or fix a local file or folder in LayaOmni (e.g. Images/, Chat/, Docs/, .md, .py, .txt)?")
+                            put("criteria", buildJsonObject {
+                                put("FILE_NO", "No local file or folder path mentioned.")
+                                put("FILE_YES", "User mentions a local file or folder to read, list, search, analyze or fix.")
+                            })
+                        })
                     })
                 }.toString()
 
@@ -641,8 +653,10 @@ class UnifiedAiRouter(
                         "TRIVIAL", "COMPLEX" -> compStr
                         else -> "SIMPLE"
                     }
-                    val needsWeb = (webStr == "WEB_YES") && !hasMedia && comp != "TRIVIAL"
-                    return OrchestratorDecision(nat, comp, skillId, needsWeb)
+                    val fileStr = parsed["needs_files"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val preSkill = if (!hasMedia && skillId == null && fileStr == "FILE_YES") "laya_files" else null
+                    val needsWeb = (webStr == "WEB_YES") && !hasMedia && comp != "TRIVIAL" && preSkill == null
+                    return OrchestratorDecision(nat, comp, skillId, needsWeb, preSkill)
                 }
                 continue
             }
