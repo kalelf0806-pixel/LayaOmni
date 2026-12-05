@@ -205,7 +205,7 @@ class UnifiedAiRouter(
                 }
         }.sortedByDescending { it.rankScore }
 
-        val deadlineMs = System.currentTimeMillis() + 65_000L
+        val deadlineMs = System.currentTimeMillis() + (apiKeys.size.coerceAtLeast(1) * 35_000L).coerceIn(45_000L, 180_000L)
         var networkAttempts = 0
         var timeoutCount = 0
         val skip503ThisCall = mutableSetOf<String>()
