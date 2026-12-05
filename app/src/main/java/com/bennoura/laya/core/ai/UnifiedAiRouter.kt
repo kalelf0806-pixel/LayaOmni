@@ -104,6 +104,12 @@ class UnifiedAiRouter(
         val ptDay = pacificDay()
         quotaDao.purgeStaleDays(ptDay)
 
+        // Auto-sonde universelle (Laya, Science, Emploi, Outils, Studio) : recalibre serveurs & modeles si Markov vide ou >2h
+        if (discovery.isMarkovStale()) {
+            onProgress?.invoke("Auto-sonde serveurs & modèles Google...")
+            runCatching { discovery.probeAllKeysMatrix(apiKeys, ::sha8, ptDay, quotaDao) }
+        }
+
         // 1. Routage dynamique par nature + complexite (0 token si evident, sinon petit modele Cloud + tableau dynamique)
         var routedNature = when {
             enableOrchestrator && !jsonOutput && media.isEmpty() && isImageGenerationIntent(prompt) -> ModelNature.IMAGE_GEN
@@ -269,7 +275,8 @@ class UnifiedAiRouter(
                     } else {
                         lastErr = "Réponse vide (${cand.spec.id} [Clé #${cand.keyIdx + 1}])"
                         logger?.info("CloudRouter", lastErr)
-                        discovery.setPairHealth(cand.keyHash, cand.spec.id, false)
+                        if (discovery.getPairHealth(cand.keyHash, cand.spec.id) == true) discovery.invalidateAllCaches()
+                    discovery.setPairHealth(cand.keyHash, cand.spec.id, false)
                     }
                 }
                 else -> {

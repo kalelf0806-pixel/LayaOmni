@@ -58,14 +58,25 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
     // Chaine de Markov persistante PAR COUPLE (keyHash|modelId) : true = 200 OK, false = dernier echec
     private val pairHealth = ConcurrentHashMap<String, Boolean>()
     private val markovFile = File("/storage/emulated/0/Download/LayaOmni/markov_health.json")
+    @Volatile private var lastMarkovRefreshMs: Long = 0L
 
     init {
         runCatching {
             if (markovFile.exists()) {
+                lastMarkovRefreshMs = markovFile.lastModified()
                 val obj = json.parseToJsonElement(markovFile.readText()).jsonObject
                 obj.forEach { (k, v) -> v.jsonPrimitive.booleanOrNull?.let { pairHealth[k] = it } }
             }
         }
+    }
+
+    fun isMarkovStale(maxAgeMs: Long = 7_200_000L): Boolean =
+        pairHealth.isEmpty() || (System.currentTimeMillis() - lastMarkovRefreshMs) > maxAgeMs
+
+    fun invalidateAllCaches() {
+        cacheByKey.clear()
+        lastVersionScanMs = 0L
+        lastMarkovRefreshMs = 0L
     }
 
     fun setPairHealth(keyHash: String, modelId: String, healthy: Boolean) {
@@ -440,6 +451,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
                 sb.append("\n")
             }
         }
+        lastMarkovRefreshMs = System.currentTimeMillis()
         sb.toString().trim()
     }
 
