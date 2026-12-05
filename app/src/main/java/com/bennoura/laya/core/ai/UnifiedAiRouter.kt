@@ -494,7 +494,7 @@ class UnifiedAiRouter(
 
         onProgress?.invoke("Génération Pollinations Flux HD...")
         val enc = URLEncoder.encode(refinedPrompt.take(350), "UTF-8")
-        val url = "https://pollinations.ai"
+        val url = "https://image.pollinations.ai/prompt/$enc?model=flux&width=768&height=768&nologo=true"
 
         var lastFbErr = ""
         for (attempt in 1..2) {
