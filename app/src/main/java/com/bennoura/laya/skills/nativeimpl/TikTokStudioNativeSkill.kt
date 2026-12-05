@@ -25,7 +25,7 @@ class TikTokStudioNativeSkill : NativeSkill {
         val webFacts = ctx.aiRouter.fetchFreeWebContext(topic)
         val nl = "\n"
         val webSection = if (webFacts.isNotBlank()) {
-            "${nl}SOURCES WEB VÉRIFIÉES SUR "$topic" :nlwebFactsnl(Base impérativement ton récit sur ces faits réels et précis.)nl"
+            "${nl}SOURCES WEB VÉRIFIÉES SUR $topic :${nl}$webFacts${nl}(Base impérativement ton récit sur ces faits réels et précis.)${nl}"
         } else ""
 
         val researchPrompt = """Tu es un grand reporter d'investigation et scénariste documentaire d'élite.
