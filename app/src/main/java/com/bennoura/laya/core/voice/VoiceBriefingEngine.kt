@@ -19,7 +19,6 @@ class VoiceBriefingEngine(context: Context) {
 
     private fun configureBestFrenchVoice(engine: TextToSpeech) {
         engine.language = Locale.FRANCE
-        engine.setSpeechRate(1.02f)
         val bestVoice = runCatching {
             engine.voices
                 ?.filter { it.locale.language == "fr" && !it.isNetworkConnectionRequired }
