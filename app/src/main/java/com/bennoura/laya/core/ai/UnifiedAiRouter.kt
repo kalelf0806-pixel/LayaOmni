@@ -58,6 +58,7 @@ class UnifiedAiRouter(
     private val pacificZone = ZoneId.of("America/Los_Angeles")
     private val versionRegex = Regex("""(\d+(?:\.\d+)?)""")
     @Volatile private var lastPollinationsCallMs = 0L
+    @Volatile private var googleImageCooldownUntil = 0L
     private val callClient = http.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(22, TimeUnit.SECONDS)
@@ -395,9 +396,9 @@ class UnifiedAiRouter(
             Triple(kIdx, key, discovery.discoverByNature(key, ModelNature.IMAGE_GEN, keyHash = kh))
         }
         val maxM = perKey.maxOfOrNull { it.third.size } ?: 0
-        var lastImgErr = ""
-
-        for (mIdx in 0 until maxM) {
+        var lastImgErr = "Google Image en cooldown quota (429)"
+        if (System.currentTimeMillis() >= googleImageCooldownUntil) {
+            for (mIdx in 0 until maxM) {
             for ((kIdx, apiKey, list) in perKey) {
                 if (mIdx >= list.size) continue
                 val spec = list[mIdx]
@@ -458,6 +459,9 @@ class UnifiedAiRouter(
                     discovery.setPairHealth(kh, spec.id, false)
                 }
             }
+        }
+
+            googleImageCooldownUntil = System.currentTimeMillis() + 600_000L
         }
 
         // 2. Routage intelligent par univers (Photorealisme -> AI Horde | Fantasy/Art -> Pollinations Flux + Chrono anti-429)
