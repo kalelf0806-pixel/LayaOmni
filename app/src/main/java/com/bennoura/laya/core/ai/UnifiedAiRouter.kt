@@ -764,7 +764,7 @@ Question : ${prompt.take(450)}""")
         return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", null, needsWeb = false)
     }
 
-    private fun fetchFreeWebContext(query: String): String = runCatching {
+    internal fun fetchFreeWebContext(query: String): String = runCatching {
         val cleanQ = query.replace(Regex("\\s+"), " ").trim().take(120)
         val enc = URLEncoder.encode(cleanQ, "UTF-8")
         val ua = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"

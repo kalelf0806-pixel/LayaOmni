@@ -6,28 +6,12 @@ import com.bennoura.laya.skills.core.SkillContext
 import com.bennoura.laya.skills.core.SkillResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.io.File
 
 class TikTokStudioNativeSkill : NativeSkill {
     override val id = "tiktok_studio"
-    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
-    @Serializable
-    private data class SceneBeat(
-        val timecode: String = "",
-        val title: String = "",
-        val visualPrompt: String = ""
-    )
-
-    @Serializable
-    private data class StudioPlan(
-        val hook: String = "",
-        val fullNarration: String = "",
-        val scenes: List<SceneBeat> = emptyList(),
-        val hashtags: String = ""
-    )
+    private data class SceneBeat(val timecode: String, val title: String, val visualPrompt: String)
 
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult = withContext(Dispatchers.IO) {
         val topic = input
@@ -36,46 +20,83 @@ class TikTokStudioNativeSkill : NativeSkill {
             .ifBlank { input.trim() }
 
         val slug = topic.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(28).ifBlank { "sujet" }
-        val studioDir = File(ctx.storageGuard.rootDir(), "Studio/${slug}_${System.currentTimeMillis() / 1000}").apply { mkdirs() }
+        val studioDir = File(ctx.storageGuard.rootDir(), "Studio/\({slug}_\){System.currentTimeMillis() / 1000}").apply { mkdirs() }
 
-        // Etape 1 : Enquete journalistique ultra-fouillee (Web Live + LLM HIGH_QUALITY)
+        // Etape 1 : Recherche Web ciblee UNIQUEMENT sur le sujet exact (evite toute hallucination)
+        val webFacts = ctx.aiRouter.fetchFreeWebContext(topic)
+        val webSection = if (webFacts.isNotBlank()) {
+            "
+SOURCES WEB VÉRIFIÉES SUR "\(topic" :
+\)webFacts
+(Base impérativement ton récit sur ces faits réels et précis.)
+"
+        } else ""
+
         val researchPrompt = """Tu es un grand reporter d'investigation et scénariste documentaire d'élite.
-Sujet imposé : "$topic"
+Sujet imposé : "\$topic"
+\$webSection
+Rédige un dossier documentaire captivant en respectant STRICTEMENT ce format à balises (sans JSON, sans blocs ```) :
 
-Fais une enquête journalistique ultra-approfondie avec des faits historiques précis, des dates, des lieux exacts, des anecdotes méconnues et un rythme captivant adapté à une narration audio immersive.
-Rédige un JSON STRICT (sans markdown autour) avec cette structure :
-{
-  "hook": "Phrase d'accroche choc de 15 mots max",
-  "fullNarration": "Texte intégral de la narration vocale (uniquement du texte parlé fluide, sans didascalies ni astérisques ni crochets, vise entre 4800 et 5300 caractères pour remplir un bloc audio complet de ~7800 tokens)",
-  "scenes": [
-    {"timecode": "00:00", "title": "Moment fort 1", "visualPrompt": "Detailed English visual prompt for scene 1"},
-    {"timecode": "00:45", "title": "Moment fort 2", "visualPrompt": "Detailed English visual prompt for scene 2"},
-    {"timecode": "01:30", "title": "Moment fort 3", "visualPrompt": "Detailed English visual prompt for scene 3"},
-    {"timecode": "02:15", "title": "Moment fort 4", "visualPrompt": "Detailed English visual prompt for scene 4"}
-  ],
-  "hashtags": "#histoire #documentaire #insolite"
-}"""
+[HOOK]
+Une seule phrase d'accroche choc de 15 mots maximum.
+
+[SCENES]
+00:00 | Moment fort 1 | Detailed English visual prompt for scene 1
+00:30 | Moment fort 2 | Detailed English visual prompt for scene 2
+01:00 | Moment fort 3 | Detailed English visual prompt for scene 3
+01:30 | Moment fort 4 | Detailed English visual prompt for scene 4
+02:00 | Moment fort 5 | Detailed English visual prompt for scene 5
+02:30 | Moment fort 6 | Detailed English visual prompt for scene 6
+
+[NARRATION]
+Rédige ici le texte intégral de la narration vocale en français (vise entre 4800 et 5300 caractères pour remplir un bloc audio complet de ~7800 tokens).
+RÈGLES STRICTES POUR [NARRATION] :
+- Uniquement des phrases parlées fluides et naturelles prêtes à être lues à voix haute.
+- Zéro titre, zéro didascalie, zéro astérisque, zéro crochet, zéro hashtag, zéro JSON."""
 
         val aiRes = ctx.aiRouter.generate(
             prompt = researchPrompt,
             mode = AiMode.HIGH_QUALITY,
-            jsonOutput = true,
+            jsonOutput = false,
             useGoogleSearch = false,
-            temperature = 0.4
+            temperature = 0.35
         ).getOrElse {
             return@withContext SkillResult.Error("Échec de l'enquête journalistique TikTok Studio : ${it.message}")
         }
 
-        val rawJson = aiRes.text.let { t ->
-            val s = t.indexOf('{'); val e = t.lastIndexOf('}')
-            if (s >= 0 && e > s) t.substring(s, e + 1) else t
-        }
-        val plan = runCatching { json.decodeFromString<StudioPlan>(rawJson) }.getOrNull()
-            ?: StudioPlan(hook = topic, fullNarration = aiRes.text, scenes = listOf(SceneBeat("00:00", topic, topic)))
+        val raw = aiRes.text
+        val hook = raw.substringAfter("[HOOK]", "")
+            .substringBefore("[SCENES]")
+            .trim()
+            .ifBlank { topic }
 
-        // Etape 2 : Decoupage intelligent en blocs pleins de ~5200 car. (~7800 tokens max) + Generation Audio Aoede
+        val scenesRaw = raw.substringAfter("[SCENES]", "")
+            .substringBefore("[NARRATION]")
+            .lines()
+            .mapNotNull { line ->
+                val parts = line.split("|").map { it.trim() }
+                if (parts.size >= 3 && parts[2].length > 8) SceneBeat(parts[0], parts[1], parts[2]) else null
+            }
+        val scenes = scenesRaw.ifEmpty {
+            listOf(
+                SceneBeat("00:00", "$topic — Ouverture", "Epic cinematic dramatic scene representing $topic, ultra detailed, 8k"),
+                SceneBeat("01:00", "$topic — Histoire", "Historical atmospheric illustration of $topic, dramatic lighting, 8k")
+            )
+        }
+
+        // Extraction propre de la narration et coupure stricte a la derniere phrase complete ('.' / '!' / '?')
+        var narration = raw.substringAfter("[NARRATION]", raw)
+            .replace(Regex("""[*#\[\]`~_>]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val lastPunct = maxOf(narration.lastIndexOf('.'), narration.lastIndexOf('!'), narration.lastIndexOf('?'))
+        if (lastPunct > narration.length / 2) {
+            narration = narration.substring(0, lastPunct + 1).trim()
+        }
+
+        // Etape 2 : Decoupage en blocs pleins de ~5200 car. (~7800 tokens max) + Generation Audio Aoede (sans doublon)
         val chunks = mutableListOf<String>()
-        var rem = plan.fullNarration.trim()
+        var rem = narration
         while (rem.length > 5200) {
             val cut = rem.lastIndexOf('.', 5200).takeIf { it > 2500 }
                 ?: rem.lastIndexOf(' ', 5200).takeIf { it > 2500 }
@@ -95,34 +116,40 @@ Rédige un JSON STRICT (sans markdown autour) avec cette structure :
             val wavPath = ttsRes?.generatedAudioPath
             if (!wavPath.isNullOrBlank() && File(wavPath).exists()) {
                 val destWav = File(studioDir, "audio_part_${idx + 1}.wav")
-                File(wavPath).copyTo(destWav, overwrite = true)
+                if (!File(wavPath).renameTo(destWav)) {
+                    File(wavPath).copyTo(destWav, overwrite = true)
+                    File(wavPath).delete()
+                }
                 generatedAudios += "Studio/${studioDir.name}/${destWav.name}"
             }
         }
 
-        // Etape 3 : Generation des images sur les moments forts (avec chrono anti-429 Pollinations)
+        // Etape 3 : Generation des 6 visuels des moments forts (avec chrono anti-429 Pollinations, sans doublon)
         val generatedImgs = mutableListOf<String>()
-        plan.scenes.take(4).forEachIndexed { idx, sc ->
-            if (sc.visualPrompt.isNotBlank()) {
-                val imgRes = ctx.aiRouter.generate(
-                    prompt = "Génère une image : ${sc.visualPrompt}",
-                    mode = AiMode.FAST_ECONOMY,
-                    enableOrchestrator = true
-                ).getOrNull()
-                val imgPath = imgRes?.generatedImagePath
-                if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
-                    val destImg = File(studioDir, "scene_${idx + 1}.jpg")
+        scenes.take(6).forEachIndexed { idx, sc ->
+            val imgRes = ctx.aiRouter.generate(
+                prompt = "Génère une image : ${sc.visualPrompt}",
+                mode = AiMode.FAST_ECONOMY,
+                enableOrchestrator = true
+            ).getOrNull()
+            val imgPath = imgRes?.generatedImagePath
+            if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
+                val ext = File(imgPath).extension.ifBlank { "jpg" }
+                val destImg = File(studioDir, "scene_${idx + 1}.$ext")
+                if (!File(imgPath).renameTo(destImg)) {
                     File(imgPath).copyTo(destImg, overwrite = true)
-                    generatedImgs += "Studio/${studioDir.name}/${destImg.name} (${sc.timecode} - ${sc.title})"
+                    File(imgPath).delete()
                 }
+                generatedImgs += "Studio/${studioDir.name}/${destImg.name} (${sc.timecode} — ${sc.title})"
             }
         }
 
-        // Etape 4 : Sauvegarde du dossier de production complet
-        val nl = "\n"
+        // Etape 4 : Sauvegarde du dossier de production propre
+        val nl = "
+"
         val mdReport = buildString {
             append("# 🎬 Dossier Studio TikTok : $topic$nl$nl")
-            append("**Accroche (Hook) :** ${plan.hook}$nl")
+            append("**Accroche (Hook) :** $hook$nl")
             append("**Dossier projet :** `LayaOmni/Studio/${studioDir.name}/`$nl$nl")
             append("## 🎙️ Pistes Audio Générées (${generatedAudios.size} bloc(s) calibrés ~7800 tokens)$nl")
             if (generatedAudios.isEmpty()) append("- *(Aucun fichier WAV généré — vérifie quota TTS)*$nl")
@@ -130,9 +157,9 @@ Rédige un JSON STRICT (sans markdown autour) avec cette structure :
             append("$nl## 🖼️ Visuels des Moments Forts (${generatedImgs.size} scène(s))$nl")
             if (generatedImgs.isEmpty()) append("- *(Aucune image générée)*$nl")
             else generatedImgs.forEach { append("- `LayaOmni/$it`$nl") }
-            append("$nl## 📜 Script Journalistique Complet (${plan.fullNarration.length} caractères)$nl$nl")
-            append(plan.fullNarration)
-            append("$nl$nl**Hashtags :** ${plan.hashtags}$nl")
+            append("$nl## 📜 Script Journalistique Complet (${narration.length} caractères)$nl$nl")
+            append(narration)
+            append(nl)
         }
         File(studioDir, "script_tiktok.md").writeText(mdReport, Charsets.UTF_8)
 
