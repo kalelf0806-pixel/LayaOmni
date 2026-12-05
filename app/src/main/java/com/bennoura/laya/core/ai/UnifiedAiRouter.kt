@@ -475,9 +475,7 @@ class UnifiedAiRouter(
                 val file = hordeFile.getOrThrow()
                 return Result.success(
                     RouterResponse(
-                        text = "Image photoréaliste générée dans `Download/LayaOmni/Images/${file.name}` *(via AI Horde HD)*.
-
-**Prompt :** $refinedPrompt",
+                        text = "Image photoréaliste générée dans `Download/LayaOmni/Images/${file.name}` *(via AI Horde HD)*.\n\n**Prompt :** $refinedPrompt",
                         modelUsed = "Google Prompt + AI Horde Photo",
                         generatedImagePath = file.absolutePath
                     )
@@ -515,9 +513,7 @@ class UnifiedAiRouter(
                 val file = attemptRes.getOrThrow()
                 return Result.success(
                     RouterResponse(
-                        text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(Pollinations Flux ; chrono anti-429 actif)*.
-
-**Prompt :** $refinedPrompt",
+                        text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(Pollinations Flux ; chrono anti-429 actif)*.\n\n**Prompt :** $refinedPrompt",
                         modelUsed = "Google Prompt + Pollinations Flux",
                         generatedImagePath = file.absolutePath
                     )
@@ -537,9 +533,7 @@ class UnifiedAiRouter(
             val file = hordeFile.getOrThrow()
             return Result.success(
                 RouterResponse(
-                    text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(via AI Horde)*.
-
-**Prompt :** $refinedPrompt",
+                    text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(via AI Horde)*.\n\n**Prompt :** $refinedPrompt",
                     modelUsed = "Google Prompt + AI Horde",
                     generatedImagePath = file.absolutePath
                 )

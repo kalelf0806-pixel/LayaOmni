@@ -482,6 +482,8 @@ $transcript"""
         val hasFileIntent = Regex("""\b(lister?|ls|cherche fichier|trouve le fichier|trouve le dossier|o[ùu] se trouve|lis|lit|lire|ouvre|ouvrir|fichiers?|dossiers?|r[eé]pertoires?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
 
         return when {
+            Regex("""\b(vid[eé]o\s+tiktok|mode\s+tiktok|script\s+tiktok|tiktok\s+sur)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low) ->
+                LocalDecisionResult("tiktok_studio", q, needsLlmFollowUp = false)
             low.startsWith("chaîne ") || low.startsWith("chaine ") || low.startsWith("enchaîne ") || low.startsWith("enchaine ") ->
                 LocalDecisionResult("agent_chain", q.substringAfter(" ").trim(), needsLlmFollowUp = false)
             low.startsWith("ping ") ->

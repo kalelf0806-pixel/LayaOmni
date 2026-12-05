@@ -73,6 +73,7 @@ class AppContainer(context: Context) {
         GeminiQuotaDiagNativeSkill(vault, discovery),
         MathCalcNativeSkill(),
         FileVaultNativeSkill(pdfRenderer),
+        TikTokStudioNativeSkill(),
         AgentChainNativeSkill({ skillRegistry }, pdfRenderer)
     )
 
