@@ -834,7 +834,7 @@ Question : ${prompt.take(450)}""")
         // 4. Google News RSS (1 seule breve contemporaine max pour la touche culturelle actuelle)
         runCatching {
             val xml = webClient.newCall(
-                Request.Builder().url("https://news." + "https://google.com").header("User-Agent", ua).build()
+                Request.Builder().url("https://news." + "google." + "com/rss/search?q=$enc&hl=fr&gl=FR&ceid=FR:fr").header("User-Agent", ua).build()
             ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
             if (xml.isNotBlank()) {
                 val parser = Xml.newPullParser().apply { setInput(StringReader(xml)) }
