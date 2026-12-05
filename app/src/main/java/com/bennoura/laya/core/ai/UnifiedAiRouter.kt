@@ -60,6 +60,7 @@ class UnifiedAiRouter(
     @Volatile private var lastPollinationsCallMs = 0L
     @Volatile private var googleImageCooldownUntil = 0L
     private val imageRoundRobinCounter = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile private var cachedPollinationsModels: Pair<Long, List<String>> = 0L to listOf("sana")
     private val callClient = http.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
@@ -525,9 +526,10 @@ class UnifiedAiRouter(
                     errors += "HF(${hfRes.exceptionOrNull()?.message})"
                 }
                 "POLLI_FLUX", "POLLI_TURBO" -> {
-                    val pModel = if (prov == "POLLI_FLUX") "flux" else "turbo"
+                    val livePolli = discoverPollinationsModels()
+                    val pModel = if (prov == "POLLI_FLUX") livePolli.first() else livePolli.last()
                     val nowP = System.currentTimeMillis()
-                    val waitP = (lastPollinationsCallMs + 6_000L - nowP).coerceAtLeast(0L)
+                    val waitP = (lastPollinationsCallMs + 5_500L - nowP).coerceAtLeast(0L)
                     if (waitP > 0L) delay(waitP)
                     lastPollinationsCallMs = System.currentTimeMillis()
                     onProgress?.invoke("Génération Pollinations ($pModel)...")
@@ -573,6 +575,22 @@ class UnifiedAiRouter(
             }
         }
         return Result.failure(IllegalStateException("Échec multi-générateurs : ${errors.joinToString(" | ")}"))
+    }
+
+    private fun discoverPollinationsModels(): List<String> {
+        val now = System.currentTimeMillis()
+        if (now - cachedPollinationsModels.first < 300_000L && cachedPollinationsModels.second.isNotEmpty()) {
+            return cachedPollinationsModels.second
+        }
+        val fetched = runCatching {
+            val req = Request.Builder().url("https://image." + "pollinations.ai/models").header("User-Agent", "LayaOmni/1.0").build()
+            webClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) emptyList()
+                else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull }.filter { it.isNotBlank() }
+            }
+        }.getOrDefault(emptyList())
+        if (fetched.isNotEmpty()) cachedPollinationsModels = now to fetched
+        return cachedPollinationsModels.second
     }
 
     private suspend fun generateViaHuggingFaceSd35(promptText: String): Result<File> = runCatching {
@@ -692,7 +710,7 @@ class UnifiedAiRouter(
             put("params", buildJsonObject { put("width", 640); put("height", 640); put("steps", 22) })
         }.toString()
         val submitReq = Request.Builder()
-            .url("https://stablehorde.net/api/v2/generate/async")
+            .url("https://aihorde.net/api/v2/generate/async")
             .addHeader("apikey", "0000000000")
             .addHeader("Client-Agent", "LayaOmni:3.3:android")
             .post(reqBody.toRequestBody("application/json".toMediaType())).build()
@@ -700,11 +718,11 @@ class UnifiedAiRouter(
         val jobId = json.parseToJsonElement(idJson).jsonObject["id"]?.jsonPrimitive?.contentOrNull ?: error("Horde ID absent")
         for (i in 1..15) {
             delay(2_000L)
-            val chk = webClient.newCall(Request.Builder().url("https://stablehorde.net/api/v2/generate/check/$jobId").build())
+            val chk = webClient.newCall(Request.Builder().url("https://aihorde.net/api/v2/generate/check/$jobId").build())
                 .execute().use { it.body?.string().orEmpty() }
             if (runCatching { json.parseToJsonElement(chk).jsonObject["done"]?.jsonPrimitive?.booleanOrNull == true }.getOrDefault(false)) break
         }
-        val stRaw = callClient.newCall(Request.Builder().url("https://stablehorde.net/api/v2/generate/status/$jobId").build())
+        val stRaw = callClient.newCall(Request.Builder().url("https://aihorde.net/api/v2/generate/status/$jobId").build())
             .execute().use { it.body?.string().orEmpty() }
         val imgUrl = json.parseToJsonElement(stRaw).jsonObject["generations"]?.jsonArray?.firstOrNull()?.jsonObject?.get("img")?.jsonPrimitive?.contentOrNull
             ?: error("Aucune image retournée par AI Horde")
