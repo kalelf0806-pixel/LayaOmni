@@ -117,6 +117,7 @@ class MathCalcNativeSkill : NativeSkill {
             if (ch == charToEat) { nextChar(); return true }
             return false
         }
+        val parser = object {
         fun parseExpression(): Double {
             var x = parseTerm()
             while (true) {
@@ -189,9 +190,10 @@ class MathCalcNativeSkill : NativeSkill {
                 }
             }
         }
+        }
 
         nextChar()
-        val v = parseExpression()
+        val v = parser.parseExpression()
         if (pos < s.length) error("Symbole inattendu : '${ch.toChar()}'")
         return v
     }
