@@ -36,13 +36,15 @@ Rédige un dossier documentaire captivant en respectant STRICTEMENT ce format à
 [HOOK]
 Une seule phrase d'accroche choc de 15 mots maximum.
 
-[SCENES]
+[SCENES] (OBLIGATOIRE : écris exactement 8 lignes numérotées de 00:00 à 03:30)
 00:00 | Moment fort 1 | Detailed English visual prompt for scene 1
 00:30 | Moment fort 2 | Detailed English visual prompt for scene 2
 01:00 | Moment fort 3 | Detailed English visual prompt for scene 3
 01:30 | Moment fort 4 | Detailed English visual prompt for scene 4
 02:00 | Moment fort 5 | Detailed English visual prompt for scene 5
 02:30 | Moment fort 6 | Detailed English visual prompt for scene 6
+03:00 | Moment fort 7 | Detailed English visual prompt for scene 7
+03:30 | Moment fort 8 | Detailed English visual prompt for scene 8
 
 [NARRATION]
 Rédige ici le texte intégral de la narration vocale en français (vise entre 4800 et 5300 caractères pour remplir un bloc audio complet de ~7800 tokens).
@@ -74,12 +76,17 @@ RÈGLES STRICTES POUR [NARRATION] :
                 val parts = line.split("|").map { it.trim() }
                 if (parts.size >= 3 && parts[2].length > 8) SceneBeat(parts[0], parts[1], parts[2]) else null
             }
-        val scenes = scenesRaw.ifEmpty {
-            listOf(
-                SceneBeat("00:00", "$topic — Ouverture", "Epic cinematic dramatic scene representing $topic, ultra detailed, 8k"),
-                SceneBeat("01:00", "$topic — Histoire", "Historical atmospheric illustration of $topic, dramatic lighting, 8k")
-            )
-        }
+        val defaultBeats = listOf(
+            SceneBeat("00:00", "$topic — Ouverture", "Epic cinematic wide shot introducing $topic, dramatic atmosphere, ultra detailed, 8k"),
+            SceneBeat("00:30", "$topic — Origines", "Ancient historical origins of $topic, atmospheric cinematic lighting, 8k"),
+            SceneBeat("01:00", "$topic — Le Mythe", "Dramatic close-up illustration of $topic in full glory, volumetric fog, 8k"),
+            SceneBeat("01:30", "$topic — Le Tournant", "Heroic confrontation and turning point of $topic, golden dramatic rays, 8k"),
+            SceneBeat("02:00", "$topic — La Légende", "Medieval illuminated chronicle and historic architecture linked to $topic, 8k"),
+            SceneBeat("02:30", "$topic — L'Héritage", "Cultural symbol and heritage of $topic across centuries, cinematic art, 8k"),
+            SceneBeat("03:00", "$topic — Renaissance Moderne", "Modern artistic and literary tribute to $topic, moody studio lighting, 8k"),
+            SceneBeat("03:30", "$topic — Éternité", "Final majestic panoramic view celebrating $topic at dusk, 8k")
+        )
+        val scenes = (scenesRaw + defaultBeats.drop(scenesRaw.size)).take(8)
 
         var narration = raw.substringAfter("[NARRATION]", raw)
             .replace(Regex("""[*#\[\]`~_>]+"""), " ")
@@ -120,7 +127,7 @@ RÈGLES STRICTES POUR [NARRATION] :
         }
 
         val generatedImgs = mutableListOf<String>()
-        scenes.take(6).forEachIndexed { idx, sc ->
+        scenes.take(8).forEachIndexed { idx, sc ->
             val imgRes = ctx.aiRouter.generate(
                 prompt = "Génère une image : ${sc.visualPrompt}",
                 mode = AiMode.FAST_ECONOMY,
