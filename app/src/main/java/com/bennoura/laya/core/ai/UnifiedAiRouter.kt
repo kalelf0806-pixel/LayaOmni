@@ -59,8 +59,8 @@ class UnifiedAiRouter(
     private val versionRegex = Regex("""(\d+(?:\.\d+)?)""")
     private val callClient = http.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(11, TimeUnit.SECONDS)
-        .callTimeout(16, TimeUnit.SECONDS)
+        .readTimeout(22, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .build()
     private val webClient = http.newBuilder()
         .readTimeout(10, TimeUnit.SECONDS)
@@ -205,7 +205,7 @@ class UnifiedAiRouter(
                 }
         }.sortedByDescending { it.rankScore }
 
-        val deadlineMs = System.currentTimeMillis() + 140_000L
+        val deadlineMs = System.currentTimeMillis() + 65_000L
         var networkAttempts = 0
         var timeoutCount = 0
         val skip503ThisCall = mutableSetOf<String>()
@@ -560,7 +560,7 @@ class UnifiedAiRouter(
     }
 
     private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String, hasMedia: Boolean, routableTools: List<RoutableToolSpec> = emptyList()): OrchestratorDecision {
-        val fastClient = http.newBuilder().readTimeout(5, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS).build()
+        val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(7, TimeUnit.SECONDS).build()
         for (key in apiKeys) {
             val kh = sha8(key)
             val all = discovery.discoverAllModels(key)

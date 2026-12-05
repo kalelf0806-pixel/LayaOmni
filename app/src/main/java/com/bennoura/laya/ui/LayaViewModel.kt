@@ -908,8 +908,8 @@ $transcript"""
                         _chat.update { (it + reply).takeLast(40) }
                     } else {
                         val toolOut = when (sRes) {
-                            is SkillResult.Markdown -> sRes.content
-                            is SkillResult.Files -> "${sRes.message}\n${sRes.paths.joinToString("\n")}"
+                            is SkillResult.Markdown -> "${sRes.title}\n\n${sRes.content}"
+                            is SkillResult.Files -> "${sRes.title} : ${sRes.message}\n${sRes.paths.joinToString("\n")}"
                             is SkillResult.Error -> sRes.message
                         }
                         val enrichedPrompt = """[Fichier ou outil local ouvert avec succès ($sid) — voici son contenu réel :] 
