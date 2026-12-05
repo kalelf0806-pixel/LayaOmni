@@ -22,7 +22,7 @@ import java.net.URLEncoder
 
 @Serializable
 private data class SynthesizedSkillPayload(
-    val mode: String = "SKILL_ONLY", // SKILL_ONLY | MCP_ONLY | SKILL_AND_MCP
+    val mode: String = "SKILL_ONLY",
     val id: String,
     val name: String,
     val domain: String,
@@ -39,6 +39,87 @@ class DynamicSkillFactory(
     private val storageGuard: StorageGuard
 ) {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+
+    /**
+     * Rechargement a chaud depuis Download/LayaOmni/Skills/<dossier>/ :
+     * toute modification de SKILL.md ou mcp_connector.json (ou ajout d'un nouveau dossier) est
+     * recuperee instantanement dans la base Room sans recompiler l'application.
+     */
+    suspend fun syncSkillsFromDisk(): Int = withContext(Dispatchers.IO) {
+        val root = storageGuard.skillsDir
+        if (!root.exists()) return@withContext 0
+        var synced = 0
+        root.listFiles()?.filter { it.isDirectory }?.forEach { dir ->
+            val skillMd = File(dir, "SKILL.md")
+            val mcpFile = File(dir, "mcp_connector.json")
+            if (!skillMd.exists() && !mcpFile.exists()) return@forEach
+
+            val mdText = if (skillMd.exists()) skillMd.readText(Charsets.UTF_8) else ""
+            val mcpText = if (mcpFile.exists()) mcpFile.readText(Charsets.UTF_8) else ""
+            val cleanId = dir.name.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_')
+            if (cleanId.isBlank()) return@forEach
+
+            val lines = mdText.lines()
+            val detectedMode = Regex("""MODE\s+D[ÉE]TECT[ÉE]\s*:\s*([A-Z_]+)""", RegexOption.IGNORE_CASE)
+                .find(mdText)?.groupValues?.getOrNull(1)?.uppercase() ?: if (mcpFile.exists()) "MCP_ONLY" else "SKILL_ONLY"
+            val title = lines.firstOrNull { it.trimStart().startsWith("# ") }
+                ?.removePrefix("#")?.trim()?.takeIf { it.isNotBlank() } ?: cleanId
+            val domain = Regex("""^(?:Domain|Domaine|Cat[ée]gorie)\s*:\s*(.+)$""", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+                .find(mdText)?.groupValues?.getOrNull(1)?.trim()
+                ?: if (detectedMode == "MCP_ONLY") "Connecteurs & MCP" else "Personnalisé"
+            val kw = Regex("""^(?:Keywords|Mots-cl[ée]s)\s*:\s*(.+)$""", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+                .find(mdText)?.groupValues?.getOrNull(1)?.trim()?.replace(",", "|")
+                ?: "$cleanId|${title.lowercase()}"
+            val defArg = Regex("""^(?:Default|DefaultArg)\s*:\s*(.+)$""", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+                .find(mdText)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val descLine = lines.firstOrNull { ln ->
+                val t = ln.trim()
+                t.isNotBlank() && !t.startsWith("#") && !t.startsWith("MODE ") &&
+                    !Regex("""^(Domain|Domaine|Keywords|Mots-cl[ée]s|Default|DefaultArg)\s*:""", RegexOption.IGNORE_CASE).containsMatchIn(t)
+            }.orEmpty().take(180)
+
+            val parsedSpec = if (mcpText.isNotBlank()) {
+                runCatching { json.decodeFromString<DynamicWorkflowSpec>(mcpText) }.getOrNull()
+                    ?.takeIf { it.steps.isNotEmpty() }
+            } else null
+
+            val existing = skillDao.getById(cleanId)
+            val workflowStr = when {
+                parsedSpec != null -> json.encodeToString(parsedSpec)
+                existing?.workflowJson != null -> existing.workflowJson
+                mdText.isNotBlank() -> json.encodeToString(
+                    DynamicWorkflowSpec(
+                        mode = detectedMode,
+                        steps = listOf(
+                            DynamicWorkflowStep(
+                                type = "LLM_TRANSFORM",
+                                promptTemplate = "Applique strictement les instructions de ce SKILL.md :\n$mdText\n\nDemande utilisateur : {{input}}"
+                            )
+                        )
+                    )
+                )
+                else -> null
+            }
+
+            val displayName = if ("[" in title) title else "$title [$detectedMode]"
+            val entity = SkillEntity(
+                id = cleanId,
+                name = displayName,
+                domain = domain,
+                description = "MODE DÉTECTÉ : $detectedMode — ${descLine.ifBlank { existing?.description.orEmpty() }}",
+                keywords = kw.lowercase(),
+                defaultArg = defArg.ifBlank { existing?.defaultArg.orEmpty() },
+                isNative = false,
+                isDynamic = true,
+                workflowJson = workflowStr,
+                offlineCapable = existing?.offlineCapable ?: false,
+                usageCount = existing?.usageCount ?: 0
+            )
+            skillDao.upsert(entity)
+            synced++
+        }
+        synced
+    }
 
     suspend fun createSkillFromIntent(userDescription: String): Result<SkillEntity> = withContext(Dispatchers.IO) {
         val prompt = """
@@ -68,7 +149,7 @@ Réponds STRICTEMENT en JSON valide :
   "description": "1 phrase claire",
   "keywords": ["mot1", "mot2"],
   "skillMarkdown": "MODE DÉTECTÉ : [MODE]\\n\\n# Nom\\n...",
-  "mcpToolsJson": "{\"jsonrpc\":\"2.0\",\"tools\":[{\"name\":\"...\",\"description\":\"...\"}]}",
+  "mcpToolsJson": "{\"mode\":\"MCP_ONLY\",\"steps\":[...]}",
   "steps": [{"type": "GITHUB_API|HTTP_GET|HTTP_POST_JSON|RSS_FEED|SQLITE_READ|CALL_NATIVE|LLM_TRANSFORM", "target": "", "promptTemplate": "", "bodyTemplate": ""}]
 }
 
@@ -90,16 +171,14 @@ DEMANDE UTILISATEUR : "$userDescription"
 
         val mdHeader = "MODE DÉTECTÉ : $cleanMode"
         val mdBody = parsed.skillMarkdown.ifBlank {
-            "$mdHeader\n\n# ${parsed.name}\n\n${parsed.description}\n\n## Étapes\n" +
+            "$mdHeader\n\n# ${parsed.name}\nDomaine: ${parsed.domain}\nMots-clés: ${parsed.keywords.joinToString(", ")}\n\n${parsed.description}\n\n## Étapes\n" +
                 parsed.steps.joinToString("\n") { "- **${it.type}** : ${it.target} ${it.promptTemplate}".trim() }
         }.let { if (it.startsWith("MODE DÉTECTÉ")) it else "$mdHeader\n\n$it" }
         File(outDir, "SKILL.md").writeText(mdBody, Charsets.UTF_8)
 
+        val wfSpec = DynamicWorkflowSpec(cleanMode, parsed.steps)
         if (cleanMode == "MCP_ONLY" || cleanMode == "SKILL_AND_MCP") {
-            val mcpSpec = parsed.mcpToolsJson.ifBlank {
-                json.encodeToString(DynamicWorkflowSpec(cleanMode, parsed.steps))
-            }
-            File(outDir, "mcp_connector.json").writeText(mcpSpec, Charsets.UTF_8)
+            File(outDir, "mcp_connector.json").writeText(json.encodeToString(wfSpec), Charsets.UTF_8)
         }
 
         val entity = SkillEntity(
@@ -110,7 +189,7 @@ DEMANDE UTILISATEUR : "$userDescription"
             keywords = parsed.keywords.joinToString("|") { it.trim().lowercase() },
             isNative = false,
             isDynamic = true,
-            workflowJson = json.encodeToString(DynamicWorkflowSpec(cleanMode, parsed.steps))
+            workflowJson = json.encodeToString(wfSpec)
         )
         skillDao.upsert(entity)
         Result.success(entity)
@@ -132,23 +211,18 @@ class SkillRegistry(private val skillDao: SkillDao, private val aiRouter: Unifie
     }
 
     suspend fun routeAndExecute(query: String, ctx: SkillContext): SkillResult {
-        val tokens = query.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().split(Regex("\\s+")).filter { it.length >= 3 }.take(6)
-        val candidates = if (tokens.isNotEmpty()) {
-            skillDao.getAllSnapshot().map { sk ->
-                val hay = "${sk.id} ${sk.name} ${sk.domain} ${sk.description} ${sk.keywords}".lowercase()
-                sk to tokens.count { it in hay }
-            }.filter { it.second > 0 }.sortedByDescending { it.second }.take(15).map { it.first }
-        } else emptyList()
-        if (candidates.isNotEmpty()) {
-            val listTxt = candidates.joinToString("\n") { "- ${it.id} | ${it.name} | ${it.description}" }
-            val routed = aiRouter.generate("Choisis si l'un de ces outils correspond exactement, sinon NONE.\n$listTxt\nDemande: \"$query\"\nJSON strict: {\"tool_id\":\"id_ou_NONE\",\"arg\":\"...\"}", mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0).getOrNull()
-            val obj = routed?.let { runCatching { Json.parseToJsonElement(it.text) }.getOrNull() as? JsonObject }
-            val tid = obj?.get("tool_id")?.jsonPrimitive?.contentOrNull.orEmpty()
-            val arg = obj?.get("arg")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { query }
-            if (tid.isNotBlank() && tid != "NONE" && skillDao.getById(tid) != null) return executeSkillById(tid, arg, ctx)
+        val allSkills = skillDao.getAllSnapshot()
+        val routable = allSkills.filter { it.isNative || it.isDynamic }.map {
+            RoutableToolSpec(it.id, it.name, it.description)
         }
-        return aiRouter.generate(query, mode = AiMode.FAST_ECONOMY)
-            .fold(onSuccess = { SkillResult.Markdown("Assistant Laya", it.text, it.modelUsed) }, onFailure = { SkillResult.Error(it.message ?: "Erreur IA") })
+        val res = aiRouter.generate(query, mode = AiMode.FAST_ECONOMY, routableTools = routable)
+        return res.fold(
+            onSuccess = { r ->
+                if (!r.skillDispatchId.isNullOrBlank()) executeSkillById(r.skillDispatchId, query, ctx)
+                else SkillResult.Markdown("Assistant Laya", r.text, r.modelUsed)
+            },
+            onFailure = { SkillResult.Error(it.message ?: "Erreur IA") }
+        )
     }
 
     private suspend fun executeDynamicWorkflow(entity: SkillEntity, input: String, ctx: SkillContext): SkillResult = withContext(Dispatchers.IO) {

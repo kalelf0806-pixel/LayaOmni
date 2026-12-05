@@ -233,6 +233,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _ttsVoiceName.value = c.vault.getTtsVoiceName()
             _memoryEnabled.value = c.vault.getMemoryEnabled()
             refreshMemoryTraces()
+            viewModelScope.launch { c.dynamicFactory.syncSkillsFromDisk() }
             _outlookConnected.value = c.outlookImap.isConnected()
             if (changed) {
                 c.vault.syncToConfigTxt()
@@ -824,6 +825,10 @@ $transcript"""
                     _chat.update { (it + reply).takeLast(40) }
                 } else {
                     _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
+                    val routable = if (!isLocalRun && media.isEmpty()) {
+                        allSkills.value.filter { it.isNative || it.isDynamic }
+                            .map { RoutableToolSpec(it.id, it.name, it.description) }
+                    } else emptyList()
                     val res = c.aiRouter.generate(
                         prompt = effectivePrompt,
                         systemInstruction = sysBase,
@@ -831,7 +836,8 @@ $transcript"""
                         allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(),
                         history = history, media = media, keepLocalConversation = true,
                         useGoogleSearch = if (isLocalRun) false else _webSearchEnabled.value,
-                        onProgress = { _progressText.value = it }
+                        onProgress = { _progressText.value = it },
+                        routableTools = routable
                     )
                     atts.forEach { it.file?.let { f -> f.delete(); if (f.parentFile?.name?.startsWith("slot_") == true) f.parentFile?.deleteRecursively() } }
                     _pendingAttachments.value = emptyList()
@@ -953,6 +959,14 @@ $transcript"""
                 .onSuccess { _statusMessage.value = "Skill créé : ${it.name}" }
                 .onFailure { c.logger.error("SkillFactory", "Échec", it); _statusMessage.value = "Erreur Skill Factory : ${it.message}" }
             _busy.value = false
+        }
+    }
+
+    fun syncSkillsFromDisk() {
+        viewModelScope.launch {
+            val cnt = c.dynamicFactory.syncSkillsFromDisk()
+            _folderStats.value = c.storageGuard.inspectSubfolders()
+            _statusMessage.value = "$cnt skill(s)/connecteur(s) rechargé(s) depuis Skills/ !"
         }
     }
 

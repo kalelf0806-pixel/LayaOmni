@@ -31,6 +31,7 @@ class LocalGemmaEngine(
     private var engine: Engine? = null
     private var activeConversation: Conversation? = null
     private var loadedSignature: String? = null
+    private var loadedHasVision: Boolean = false
     private var activeConvSignature: String? = null
     private var activeBackendLabel: String = "CPU"
     private var unloadJob: Job? = null
@@ -54,19 +55,26 @@ class LocalGemmaEngine(
         val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
         val isHot = pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
 
-        // Plafond caracteres sur pour ne jamais depasser maxNumTokens (entree + KV + sortie)
         val imgCount = attachments.count { it.kind == AttachmentKind.IMAGE }
-        val maxLocalImages = ((cfg.maxNumTokens - 512) / 260).coerceAtLeast(0)
+        val maxLocalImages = ((cfg.maxNumTokens - 512) / 260).coerceAtLeast(0).coerceAtMost(5)
         if (imgCount > maxLocalImages) {
-            return@withContext Result.failure(IllegalStateException("Mode Local (${cfg.maxNumTokens} tokens Système) limité à $maxLocalImages image(s) max ($imgCount envoyée(s)). Passe en mode Cloud ou réduis le nombre d'images."))
+            return@withContext Result.failure(
+                IllegalStateException("Mode Local (${cfg.maxNumTokens} tokens Système) limité à $maxLocalImages image(s) max ($imgCount envoyée(s)). Passe en mode Cloud ou réduis le nombre d'images.")
+            )
         }
         val mediaTokensEst = attachments.size * 260
         val safeChars = minOf(cfg.maxPromptChars, ((cfg.maxNumTokens - 350 - mediaTokensEst).coerceAtLeast(256)) * 2)
 
         for (attempt in 1..2) {
             val res = runCatching {
-                val (eng, backendLabel) = ensureLoaded(modelPath, cfg)
-                val conv = if (keepConversation && attempt == 1 && activeConversation != null && activeConvSignature == loadedSignature) {
+                val (eng, backendLabel) = ensureLoaded(modelPath, cfg, needVision = (imgCount > 0))
+                if (imgCount > 0 && !loadedHasVision) {
+                    error("Ce modèle local n'a pas pu initialiser son encodeur vision (GPU et CPU ont échoué).")
+                }
+
+                // Nouvelle conversation propre lorsqu'on envoie des images (evite la saturation du cache multimodal)
+                val reuseConv = keepConversation && attempt == 1 && imgCount == 0 && activeConversation != null && activeConvSignature == loadedSignature
+                val conv = if (reuseConv) {
                     activeConversation!!
                 } else {
                     runCatching { activeConversation?.close() }
@@ -76,22 +84,28 @@ class LocalGemmaEngine(
                         samplerConfig = SamplerConfig(topK = cfg.topK, topP = cfg.topP.toDouble(), temperature = cfg.temperature.toDouble())
                     )
                     eng.createConversation(convCfg).also {
-                        if (keepConversation) { activeConversation = it; activeConvSignature = loadedSignature }
+                        if (keepConversation && imgCount == 0) {
+                            activeConversation = it
+                            activeConvSignature = loadedSignature
+                        }
                     }
                 }
 
                 val limit = if (attempt == 1) safeChars else (safeChars / 2).coerceAtLeast(600)
                 val parts = buildList {
                     attachments.forEach { att ->
-                        when (att.kind) {
-                            AttachmentKind.IMAGE -> add(Content.ImageFile(att.path))
-                            AttachmentKind.AUDIO -> add(Content.AudioFile(att.path))
+                        val f = File(att.path)
+                        if (f.exists()) {
+                            when (att.kind) {
+                                AttachmentKind.IMAGE -> add(Content.ImageBytes(f.readBytes()))
+                                AttachmentKind.AUDIO -> add(Content.AudioFile(att.path))
+                            }
                         }
                     }
                     add(Content.Text(prompt.take(limit)))
                 }
 
-                val reply = if (keepConversation) conv.sendMessage(Contents.of(parts)).toString().trim()
+                val reply = if (keepConversation && imgCount == 0) conv.sendMessage(Contents.of(parts)).toString().trim()
                 else conv.use { it.sendMessage(Contents.of(parts)).toString().trim() }
 
                 if (isHot) unloadInternal() else scheduleAutoUnload(cfg.autoUnloadSec)
@@ -118,9 +132,11 @@ class LocalGemmaEngine(
         scope.launch { runCatching { activeConversation?.close() }; activeConversation = null; activeConvSignature = null }
     }
 
-    private fun ensureLoaded(modelPath: String, cfg: LocalLlmConfig): Pair<Engine, String> {
-        val sig = "$modelPath|${cfg.backend}|${cfg.maxNumTokens}"
-        if (engine != null && loadedSignature == sig) return engine!! to activeBackendLabel
+    private fun ensureLoaded(modelPath: String, cfg: LocalLlmConfig, needVision: Boolean): Pair<Engine, String> {
+        val sig = "$modelPath|${cfg.backend}|${cfg.maxNumTokens}|v=$needVision"
+        if (engine != null && (loadedSignature == sig || (!needVision && loadedSignature?.startsWith("$modelPath|${cfg.backend}|${cfg.maxNumTokens}|") == true))) {
+            if (!needVision || loadedHasVision) return engine!! to activeBackendLabel
+        }
         unloadInternal()
 
         val hw = profiler.inspect()
@@ -139,14 +155,54 @@ class LocalGemmaEngine(
             }
         }
 
-        val cachePath = appContext.cacheDir.absolutePath
+        val modelDir = File(modelPath).parentFile
+        val cachePath = if (modelDir != null && modelDir.canWrite()) modelDir.absolutePath else appContext.cacheDir.absolutePath
+
         for ((backend, label) in candidates) {
-            val withMM = Engine(EngineConfig(modelPath, backend, visionBackend = Backend.GPU(), audioBackend = Backend.CPU(), maxNumTokens = cfg.maxNumTokens, cacheDir = cachePath))
-            if (runCatching { withMM.initialize() }.isSuccess) { engine = withMM; loadedSignature = sig; activeBackendLabel = label; return withMM to label }
-            val textOnly = Engine(EngineConfig(modelPath, backend, maxNumTokens = cfg.maxNumTokens, cacheDir = cachePath))
-            if (runCatching { textOnly.initialize() }.isSuccess) { engine = textOnly; loadedSignature = sig; activeBackendLabel = label; return textOnly to label }
+            // 1. Vision GPU + Audio CPU + maxNumImages = 5
+            val mmGpu = Engine(
+                EngineConfig(
+                    modelPath = modelPath,
+                    backend = backend,
+                    visionBackend = Backend.GPU(),
+                    audioBackend = Backend.CPU(),
+                    maxNumTokens = cfg.maxNumTokens,
+                    maxNumImages = 5,
+                    cacheDir = cachePath
+                )
+            )
+            if (runCatching { mmGpu.initialize() }.isSuccess) {
+                engine = mmGpu; loadedSignature = sig; loadedHasVision = true; activeBackendLabel = "$label+VisGPU"
+                return mmGpu to activeBackendLabel
+            }
+
+            // 2. Vision CPU + Audio CPU + maxNumImages = 5 (plus fiable quand le decoder prend deja la VRAM GPU)
+            val mmCpu = Engine(
+                EngineConfig(
+                    modelPath = modelPath,
+                    backend = backend,
+                    visionBackend = Backend.CPU(),
+                    audioBackend = Backend.CPU(),
+                    maxNumTokens = cfg.maxNumTokens,
+                    maxNumImages = 5,
+                    cacheDir = cachePath
+                )
+            )
+            if (runCatching { mmCpu.initialize() }.isSuccess) {
+                engine = mmCpu; loadedSignature = sig; loadedHasVision = true; activeBackendLabel = "$label+VisCPU"
+                return mmCpu to activeBackendLabel
+            }
+
+            // 3. Repli Texte seul uniquement si l'utilisateur n'envoie pas d'image
+            if (!needVision) {
+                val textOnly = Engine(EngineConfig(modelPath = modelPath, backend = backend, maxNumTokens = cfg.maxNumTokens, cacheDir = cachePath))
+                if (runCatching { textOnly.initialize() }.isSuccess) {
+                    engine = textOnly; loadedSignature = sig; loadedHasVision = false; activeBackendLabel = label
+                    return textOnly to label
+                }
+            }
         }
-        error("Échec initialisation LiteRT-LM sur $modelPath")
+        error("Échec initialisation LiteRT-LM (${if (needVision) "Vision" else "Texte"}) sur $modelPath")
     }
 
     private fun scheduleAutoUnload(sec: Int) {
@@ -158,6 +214,6 @@ class LocalGemmaEngine(
 
     private fun unloadInternal() {
         runCatching { activeConversation?.close() }; activeConversation = null; activeConvSignature = null
-        runCatching { engine?.close() }; engine = null; loadedSignature = null
+        runCatching { engine?.close() }; engine = null; loadedSignature = null; loadedHasVision = false
     }
 }

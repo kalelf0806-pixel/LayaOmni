@@ -97,6 +97,8 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun setMedicalDbPath(path: String) { prefs.edit().putString("medical_db_path", path.trim()).apply(); syncToConfigTxt() }
 
     fun chatDir() = storageGuard.chatDir
+    fun imagesDir() = storageGuard.imagesDir
+    fun audioDir() = storageGuard.audioDir
     fun getLastProbeDay(): String = prefs.getString("last_probe_pt_day", "").orEmpty()
     fun setLastProbeDay(day: String) { prefs.edit().putString("last_probe_pt_day", day).apply() }
 

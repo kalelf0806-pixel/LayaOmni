@@ -133,7 +133,10 @@ fun DirectoryScreen(vm: LayaViewModel, onOpenAssistant: () -> Unit = {}) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Outils & Connecteurs (${filtered.size}/${skills.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { vm.syncSkillsFromDisk() }, enabled = !busy, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.Refresh, "Sync Skills disque", Modifier.size(18.dp))
+                    }
                     OutlinedButton(onClick = { showFiles = !showFiles }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Dossiers") }
                     Button(onClick = { showFactory = true }, enabled = !busy, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("+ Factory") }
                 }

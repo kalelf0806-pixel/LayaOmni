@@ -34,6 +34,8 @@ data class ChatMessageTurn(val role: String, val text: String)
 data class MultimodalMedia(val file: File, val mimeType: String)
 
 @Serializable data class QuotaCallEntry(val ts: Long, val tokens: Int)
+data class RoutableToolSpec(val id: String, val name: String, val description: String)
+
 data class RouterResponse(
     val text: String,
     val modelUsed: String,
@@ -76,7 +78,8 @@ class UnifiedAiRouter(
         media: List<MultimodalMedia> = emptyList(),
         keepLocalConversation: Boolean = false,
         useGoogleSearch: Boolean = false,
-        onProgress: ((String) -> Unit)? = null
+        onProgress: ((String) -> Unit)? = null,
+        routableTools: List<RoutableToolSpec> = emptyList()
     ): Result<RouterResponse> = withContext(Dispatchers.IO) {
         val globalMode = vault.getExecutionMode()
         if (mode == AiMode.OFFLINE_LOCAL || globalMode == ExecutionMode.LOCAL_ONLY) {
@@ -109,7 +112,7 @@ class UnifiedAiRouter(
         var decisionAllowsWeb: Boolean? = null
         if (chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && mode == AiMode.FAST_ECONOMY && prompt.isNotBlank()) {
             onProgress?.invoke("Orchestrateur ($chosenOrchestrator)...")
-            val dec = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, prompt, hasMedia = media.isNotEmpty())
+            val dec = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, prompt, hasMedia = media.isNotEmpty(), routableTools = routableTools)
             if (dec.skillId != null) {
                 return@withContext Result.success(RouterResponse("", chosenOrchestrator, skillDispatchId = dec.skillId))
             }
@@ -341,12 +344,12 @@ class UnifiedAiRouter(
                     ?.get("content")?.jsonObject?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject?.get("inlineData")?.jsonObject
                 val b64 = inline?.get("data")?.jsonPrimitive?.contentOrNull
                 if (!b64.isNullOrBlank()) {
-                    val outFile = File(vault.chatDir(), "tts_${System.currentTimeMillis() / 1000}.wav")
+                    val outFile = File(vault.audioDir(), "tts_${System.currentTimeMillis() / 1000}.wav")
                     outFile.writeBytes(Base64.decode(b64, Base64.DEFAULT))
                     discovery.setPairHealth(kh, spec.id, true)
                     return Result.success(
                         RouterResponse(
-                            text = "Audio généré (${outFile.name}) via **${spec.id}**.",
+                            text = "Audio généré dans `Download/LayaOmni/Audio/${outFile.name}` via **${spec.id}**.",
                             modelUsed = "${spec.id} [Clé #${kIdx + 1}]",
                             generatedAudioPath = outFile.absolutePath
                         )
@@ -413,7 +416,7 @@ class UnifiedAiRouter(
                         val mime = inline?.get("mimeType")?.jsonPrimitive?.contentOrNull ?: "image/png"
                         if (!b64.isNullOrBlank()) {
                             val ext = if ("jpeg" in mime || "jpg" in mime) "jpg" else "png"
-                            val outFile = File(vault.chatDir(), "img_${System.currentTimeMillis() / 1000}.$ext")
+                            val outFile = File(vault.imagesDir(), "img_${System.currentTimeMillis() / 1000}.$ext")
                             outFile.writeBytes(Base64.decode(b64, Base64.DEFAULT))
                             savedPath = outFile.absolutePath
                         }
@@ -422,7 +425,7 @@ class UnifiedAiRouter(
                         discovery.setPairHealth(kh, spec.id, true)
                         return Result.success(
                             RouterResponse(
-                                text = textSb.toString().trim().ifBlank { "Image générée dans Download/LayaOmni/Chat/${File(savedPath).name}" },
+                                text = textSb.toString().trim().ifBlank { "Image générée dans Download/LayaOmni/Images/${File(savedPath).name}" },
                                 modelUsed = "${spec.id} [Clé #${kIdx + 1}]",
                                 generatedImagePath = savedPath
                             )
@@ -450,7 +453,7 @@ class UnifiedAiRouter(
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                     val bytes = resp.body?.bytes() ?: error("Corps vide")
                     if (bytes.size < 1500) error("Image invalide")
-                    val outFile = File(vault.chatDir(), "img_${System.currentTimeMillis() / 1000}.jpg")
+                    val outFile = File(vault.imagesDir(), "img_${System.currentTimeMillis() / 1000}.jpg")
                     outFile.writeBytes(bytes)
                     outFile
                 }
@@ -459,7 +462,7 @@ class UnifiedAiRouter(
                 val file = attemptRes.getOrThrow()
                 return Result.success(
                     RouterResponse(
-                        text = "Image générée dans `Download/LayaOmni/Chat/${file.name}` *(Google Image: $lastImgErr ; prompt optimisé par Google)*.\n\n**Prompt utilisé :** $refinedPrompt",
+                        text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(Google Image: $lastImgErr ; prompt optimisé par Google)*.\n\n**Prompt utilisé :** $refinedPrompt",
                         modelUsed = "Google Prompt + Pollinations Flux",
                         generatedImagePath = file.absolutePath
                     )
@@ -476,7 +479,7 @@ class UnifiedAiRouter(
             val file = hordeFile.getOrThrow()
             return Result.success(
                 RouterResponse(
-                    text = "Image générée dans `Download/LayaOmni/Chat/${file.name}` *(via AI Horde gratuit ; prompt optimisé par Google)*.\n\n**Prompt utilisé :** $refinedPrompt",
+                    text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(via AI Horde gratuit ; prompt optimisé par Google)*.\n\n**Prompt utilisé :** $refinedPrompt",
                     modelUsed = "Google Prompt + AI Horde",
                     generatedImagePath = file.absolutePath
                 )
@@ -543,10 +546,10 @@ class UnifiedAiRouter(
         val imgUrl = json.parseToJsonElement(stRaw).jsonObject["generations"]?.jsonArray?.firstOrNull()?.jsonObject?.get("img")?.jsonPrimitive?.contentOrNull
             ?: error("Aucune image retournée par AI Horde")
         val bytes = callClient.newCall(Request.Builder().url(imgUrl).build()).execute().use { it.body?.bytes() ?: error("Téléchargement vide") }
-        File(vault.chatDir(), "img_${System.currentTimeMillis() / 1000}.webp").apply { writeBytes(bytes) }
+        File(vault.imagesDir(), "img_${System.currentTimeMillis() / 1000}.webp").apply { writeBytes(bytes) }
     }
 
-    private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String, hasMedia: Boolean): OrchestratorDecision {
+    private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String, hasMedia: Boolean, routableTools: List<RoutableToolSpec> = emptyList()): OrchestratorDecision {
         val fastClient = http.newBuilder().readTimeout(5, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS).build()
         for (key in apiKeys) {
             val kh = sha8(key)
@@ -567,9 +570,17 @@ class UnifiedAiRouter(
                                 put("TEXT_CHAT", "Normal question, greeting, explanation, coding, math, translation, conversation.")
                                 put("IMAGE_GEN", "User explicitly asks to draw, paint or generate an image, photo or logo.")
                                 put("TTS_AUDIO", "User asks to generate a spoken audio or voice file.")
-                                put("TOOL_WEATHER", "User asks for current weather or forecast of a city.")
-                                put("TOOL_WEB_SCRAPE", "User gives an http/https URL and asks to extract or read its page.")
-                                put("TOOL_MEDICAL", "User asks for medical encyclopedia lookup of a disease or symptoms offline.")
+                                if (!hasMedia) {
+                                    if (routableTools.isNotEmpty()) {
+                                        routableTools.take(28).forEach { tool ->
+                                            put("SKILL_${tool.id}", "${tool.name} : ${tool.description.take(120)}")
+                                        }
+                                    } else {
+                                        put("SKILL_weather_now", "User asks for current weather or forecast of a city.")
+                                        put("SKILL_web_scrape", "User gives an http/https URL and asks to extract or read its page.")
+                                        put("SKILL_medical_fts_lookup", "User asks for medical encyclopedia lookup of a disease or symptoms offline.")
+                                    }
+                                }
                             })
                         })
                         put("complexity", buildJsonObject {
@@ -611,6 +622,7 @@ class UnifiedAiRouter(
                     val webStr = parsed["needs_web"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
                     val skillId = when {
                         hasMedia -> null
+                        natStr.startsWith("SKILL_") -> natStr.removePrefix("SKILL_")
                         natStr == "TOOL_WEATHER" -> "weather_now"
                         natStr == "TOOL_WEB_SCRAPE" -> "web_scrape"
                         natStr == "TOOL_MEDICAL" -> "medical_fts_lookup"
