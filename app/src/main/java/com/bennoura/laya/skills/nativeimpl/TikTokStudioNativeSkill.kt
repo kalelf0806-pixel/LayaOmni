@@ -15,7 +15,7 @@ class TikTokStudioNativeSkill : NativeSkill {
 
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult = withContext(Dispatchers.IO) {
         val topic = input
-            .replace(Regex("""^(pr[eé]pare[- ]moi|cr[eé]e|fais|g[eé]n[eè]re)?\s*(une\s+)?(vid[eé]o|script|mode)?\s*(tiktok|documentaire|short|reel)\s*(sur|de|du|des|:)?\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^.*?(?:vid[eé]o\s+tiktok|script\s+tiktok|mode\s+tiktok|tiktok|documentaire)\s*(?:sur|de|du|des|concernant|:)?\s*""", RegexOption.IGNORE_CASE), "")
             .trim()
             .ifBlank { input.trim() }
 
@@ -54,6 +54,7 @@ RÈGLES STRICTES POUR [NARRATION] :
             prompt = researchPrompt,
             mode = AiMode.HIGH_QUALITY,
             jsonOutput = false,
+            allowLocalFallback = false,
             useGoogleSearch = false,
             temperature = 0.35
         ).getOrElse {
