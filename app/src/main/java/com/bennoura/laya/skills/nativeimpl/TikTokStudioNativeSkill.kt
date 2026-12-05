@@ -22,14 +22,10 @@ class TikTokStudioNativeSkill : NativeSkill {
         val slug = topic.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(28).ifBlank { "sujet" }
         val studioDir = File(ctx.storageGuard.rootDir(), "Studio/\({slug}_\){System.currentTimeMillis() / 1000}").apply { mkdirs() }
 
-        // Etape 1 : Recherche Web ciblee UNIQUEMENT sur le sujet exact (evite toute hallucination)
         val webFacts = ctx.aiRouter.fetchFreeWebContext(topic)
+        val nl = "\n"
         val webSection = if (webFacts.isNotBlank()) {
-            "
-SOURCES WEB VÉRIFIÉES SUR "\(topic" :
-\)webFacts
-(Base impérativement ton récit sur ces faits réels et précis.)
-"
+            "\${nl}SOURCES WEB VÉRIFIÉES SUR "\$topic" :nlwebFactsnl(Base impérativement ton récit sur ces faits réels et précis.)nl"
         } else ""
 
         val researchPrompt = """Tu es un grand reporter d'investigation et scénariste documentaire d'élite.
@@ -84,7 +80,6 @@ RÈGLES STRICTES POUR [NARRATION] :
             )
         }
 
-        // Extraction propre de la narration et coupure stricte a la derniere phrase complete ('.' / '!' / '?')
         var narration = raw.substringAfter("[NARRATION]", raw)
             .replace(Regex("""[*#\[\]`~_>]+"""), " ")
             .replace(Regex("""\s+"""), " ")
@@ -94,7 +89,6 @@ RÈGLES STRICTES POUR [NARRATION] :
             narration = narration.substring(0, lastPunct + 1).trim()
         }
 
-        // Etape 2 : Decoupage en blocs pleins de ~5200 car. (~7800 tokens max) + Generation Audio Aoede (sans doublon)
         val chunks = mutableListOf<String>()
         var rem = narration
         while (rem.length > 5200) {
@@ -124,7 +118,6 @@ RÈGLES STRICTES POUR [NARRATION] :
             }
         }
 
-        // Etape 3 : Generation des 6 visuels des moments forts (avec chrono anti-429 Pollinations, sans doublon)
         val generatedImgs = mutableListOf<String>()
         scenes.take(6).forEachIndexed { idx, sc ->
             val imgRes = ctx.aiRouter.generate(
@@ -144,9 +137,6 @@ RÈGLES STRICTES POUR [NARRATION] :
             }
         }
 
-        // Etape 4 : Sauvegarde du dossier de production propre
-        val nl = "
-"
         val mdReport = buildString {
             append("# 🎬 Dossier Studio TikTok : $topic$nl$nl")
             append("**Accroche (Hook) :** $hook$nl")
