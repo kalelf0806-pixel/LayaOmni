@@ -61,8 +61,8 @@ class UnifiedAiRouter(
     @Volatile private var googleImageCooldownUntil = 0L
     private val callClient = http.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(22, TimeUnit.SECONDS)
-        .callTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(55, TimeUnit.SECONDS)
         .build()
     private val webClient = http.newBuilder()
         .readTimeout(10, TimeUnit.SECONDS)
@@ -193,6 +193,7 @@ class UnifiedAiRouter(
                 .mapNotNull { spec ->
                     if ((encodedMedia.isNotEmpty() || estInputTokens > 8_000) && "gemma" in spec.id.lowercase()) return@mapNotNull null
                     if (estInputTokens > spec.inputLimit) return@mapNotNull null
+                    if (discovery.getPairHealth(kh, spec.id) == false) return@mapNotNull null
 
                     val stateKey = "$kh|${spec.id}"
                     val st = statesMap[stateKey]?.takeIf { it.pacificDay == ptDay } ?: AiModelStateEntity(stateKey, ptDay)
@@ -220,7 +221,7 @@ class UnifiedAiRouter(
         var lastErr = "Aucun couple (clé, modèle) disponible dans les quotas actuels."
 
         for (cand in candidates) {
-            if (networkAttempts >= 24 || timeoutCount >= 4 || System.currentTimeMillis() > deadlineMs) break
+            if (networkAttempts >= 24 || timeoutCount >= 8 || System.currentTimeMillis() > deadlineMs) break
             if (cand.spec.id in skip503ThisCall) continue
             if (cand.needWaitMs > 8_000L) continue
             if (cand.needWaitMs > 0L) delay(cand.needWaitMs)
@@ -921,6 +922,9 @@ Question : ${prompt.take(450)}""")
             if (verNum < 3.6) put("temperature", temp)
             put("maxOutputTokens", spec.outputLimit)
             if (jsonOut) put("responseMimeType", "application/json")
+            if (spec.supportsThinking && verNum >= 2.5 && verNum < 3.6) {
+                put("thinkingConfig", buildJsonObject { put("thinkingBudget", 0) })
+            }
         })
     }.toString()
 
