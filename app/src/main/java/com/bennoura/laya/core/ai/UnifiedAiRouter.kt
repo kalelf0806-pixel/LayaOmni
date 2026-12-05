@@ -770,18 +770,28 @@ Question : ${prompt.take(450)}""")
         val ua = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
         val out = mutableListOf<String>()
 
+        // 1. Encyclopedie officielle Wikipedia FR (API REST/Action 100% gratuite, ultra-riche et fiable)
         runCatching {
-            val html = webClient.newCall(
-                Request.Builder().url("https://lite.duckduckgo.com/lite/?q=$enc").header("User-Agent", ua).build()
+            val searchUrl = "https://fr." + "wikipedia.org/w/api.php?action=query&list=search&srsearch=$enc&srlimit=2&format=json"
+            val sJson = webClient.newCall(
+                Request.Builder().url(searchUrl).header("User-Agent", "LayaOmni/1.0 (contact@bennoura.local)").build()
             ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
-            if (html.isNotBlank()) {
-                val doc = Jsoup.parse(html)
-                val links = doc.select("a.result-link").map { it.text().trim() }
-                val snips = doc.select("td.result-snippet").map { it.text().trim() }
-                for (i in 0 until minOf(5, maxOf(links.size, snips.size))) {
-                    val t = links.getOrNull(i).orEmpty()
-                    val s = snips.getOrNull(i).orEmpty()
-                    if (t.isNotBlank() || s.isNotBlank()) out += "• [Web] $t : $s"
+            val hits = runCatching {
+                json.parseToJsonElement(sJson).jsonObject["query"]?.jsonObject?.get("search")?.jsonArray.orEmpty()
+            }.getOrDefault(emptyList())
+            for (hit in hits.take(2)) {
+                val pageTitle = hit.jsonObject["title"]?.jsonPrimitive?.contentOrNull ?: continue
+                val tEnc = URLEncoder.encode(pageTitle, "UTF-8")
+                val extUrl = "https://fr." + "wikipedia.org/w/api.php?action=query&prop=extracts&exintro=false&explaintext=true&exchars=2400&titles=$tEnc&format=json"
+                val eJson = webClient.newCall(
+                    Request.Builder().url(extUrl).header("User-Agent", "LayaOmni/1.0 (contact@bennoura.local)").build()
+                ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+                val pages = runCatching {
+                    json.parseToJsonElement(eJson).jsonObject["query"]?.jsonObject?.get("pages")?.jsonObject
+                }.getOrNull()
+                val extract = pages?.values?.firstOrNull()?.jsonObject?.get("extract")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (extract.isNotBlank()) {
+                    out += "• [Wikipédia : $pageTitle] ${extract.take(2200)}"
                 }
             }
         }
@@ -808,7 +818,7 @@ Question : ${prompt.take(450)}""")
             }
         }
 
-        out.joinToString("\n").take(3200)
+        out.joinToString("\n").take(4800)
     }.getOrDefault("")
 
     private suspend fun runLocal(sys: String, prompt: String, keepConv: Boolean, media: List<MultimodalMedia>): Result<RouterResponse> {
