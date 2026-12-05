@@ -219,7 +219,7 @@ class UnifiedAiRouter(
         var lastErr = "Aucun couple (clé, modèle) disponible dans les quotas actuels."
 
         for (cand in candidates) {
-            if (networkAttempts >= 24 || timeoutCount >= 8 || System.currentTimeMillis() > deadlineMs) break
+            if (networkAttempts >= 64 || timeoutCount >= 8 || System.currentTimeMillis() > deadlineMs) break
             if (cand.spec.id in skip503ThisCall) continue
             if (cand.needWaitMs > 8_000L) continue
             if (cand.needWaitMs > 0L) delay(cand.needWaitMs)
@@ -282,7 +282,7 @@ class UnifiedAiRouter(
                     lastErr = "HTTP $code (${cand.spec.id} [Clé #${cand.keyIdx + 1}]) : ${rawBody.take(120)}"
                     logger?.info("CloudRouter", lastErr)
                     discovery.setPairHealth(cand.keyHash, cand.spec.id, false)
-                    if (code == 503) skip503ThisCall += cand.spec.id
+                    if (code == 503 || code == 404) skip503ThisCall += cand.spec.id
                     val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 503) 10_000L else 12_000L
                     quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + retryMs))
                 }

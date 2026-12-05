@@ -52,7 +52,7 @@ RÈGLES STRICTES POUR [NARRATION] :
 
         val aiRes = ctx.aiRouter.generate(
             prompt = researchPrompt,
-            mode = AiMode.HIGH_QUALITY,
+            mode = AiMode.FAST_ECONOMY,
             jsonOutput = false,
             allowLocalFallback = false,
             useGoogleSearch = false,
