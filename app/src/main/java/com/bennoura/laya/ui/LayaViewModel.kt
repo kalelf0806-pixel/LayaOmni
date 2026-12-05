@@ -462,39 +462,52 @@ $transcript"""
         }
     }
 
-    private fun detectDeterministicSkill(rawQuery: String): Pair<String, String>? {
+    private data class LocalDecisionResult(
+        val skillId: String,
+        val skillArg: String,
+        val needsLlmFollowUp: Boolean
+    )
+
+    private fun evaluateLocalDecisionEngine(rawQuery: String): LocalDecisionResult? {
         val q = rawQuery.trim()
         val low = q.lowercase()
+        if (q.isBlank()) return null
+
+        val needsLlm = Regex(
+            """\b(corrige|corriges|corriger|analyse|analyser|r[eé]sume|r[eé]sumer|explique|expliquer|am[eé]liore|r[eé][eé]cris|optimise|debug|d[eé]bugue|trouve les (erreurs?|bugs?)|qu['’]en penses|dis[- ]moi ce que|pourquoi|comment)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
+
+        val hasExplicitFile = Regex("""\b[A-Za-z0-9_./-]+\.(md|py|kt|txt|json|csv|pdf|sh|c|cpp|h|sql|xml|yaml|yml|db)\b""", RegexOption.IGNORE_CASE).containsMatchIn(q)
+        val hasFileIntent = Regex("""\b(lister?|ls|cherche fichier|trouve le fichier|trouve le dossier|o[ùu] se trouve|lis|lit|lire|ouvre|ouvrir|fichiers?|dossiers?|r[eé]pertoires?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
+
         return when {
-            low.startsWith("ping ") -> "ping_diag" to q.drop(5).trim()
-            low.startsWith("scrape ") || (Regex("https?://\\S+").containsMatchIn(q) && ("scrape" in low || "extrai" in low || "résume cette page" in low)) ->
-                "web_scrape" to q
-            low.startsWith("météo") || low.startsWith("meteo") ->
-                "weather_now" to q.replace(Regex("^(météo|meteo)\\s*(à|a|de|pour)?\\s*", RegexOption.IGNORE_CASE), "").trim()
-            low == "job radar" || low.startsWith("lance le job radar") || low.startsWith("scanne les offres") ->
-                "job_radar" to ""
-            low == "synchro outlook" || low == "sync outlook" || low.startsWith("synchronise outlook") ->
-                "imap_sync" to ""
-            low == "briefing vocal" || low == "briefing emploi" ->
-                "voice_briefing" to ""
-            low in setOf("nettoyer ram", "nettoie ram", "purger ram", "vider cache") ->
-                "storage_cleaner" to ""
-            low in setOf("santé système", "sante systeme", "état système", "etat systeme", "état ram") ->
-                "device_health" to ""
-            low.startsWith("medical:") || low.startsWith("médical:") ->
-                "medical_fts_lookup" to q.substringAfter(":").trim()
-            low.startsWith("calc ") || low.startsWith("calcule ") || low.startsWith("=") || low.startsWith("stats ") ||
-                Regex("^[-+*/^()0-9.,\\s]+$").matches(q) && q.any { it in "+-*/^" } && q.any { it.isDigit() } ||
-                Regex("^convert(is|ir)?\\s+[-0-9.,]+\\s+\\S+\\s+(en|to|->|vers)\\s+\\S+", RegexOption.IGNORE_CASE).containsMatchIn(q) ->
-                "math_calc" to q
-            low.startsWith("lis ") || low.startsWith("lit ") || low.startsWith("lire ") ->
-                "laya_files" to q
-            low in setOf("lister fichiers", "lister les fichiers", "lister", "ls") ->
-                "laya_files" to "lister"
-            low.startsWith("ls ") || low.startsWith("cherche fichier ") || low.startsWith("où se trouve ") || low.startsWith("ou se trouve ") ->
-                "laya_files" to q.replace(Regex("^(cherche fichier|o[ùu] se trouve)\\s+", RegexOption.IGNORE_CASE), "cherche ")
             low.startsWith("chaîne ") || low.startsWith("chaine ") || low.startsWith("enchaîne ") || low.startsWith("enchaine ") ->
-                "agent_chain" to q.substringAfter(" ").trim()
+                LocalDecisionResult("agent_chain", q.substringAfter(" ").trim(), needsLlmFollowUp = false)
+            low.startsWith("ping ") ->
+                LocalDecisionResult("ping_diag", q.drop(5).trim(), needsLlmFollowUp = needsLlm)
+            low.startsWith("scrape ") || (Regex("https?://\\S+").containsMatchIn(q) && ("scrape" in low || "extrai" in low || "résume cette page" in low)) ->
+                LocalDecisionResult("web_scrape", q, needsLlmFollowUp = needsLlm)
+            low.startsWith("météo") || low.startsWith("meteo") ->
+                LocalDecisionResult("weather_now", q.replace(Regex("^(météo|meteo)\\s*(à|a|de|pour)?\\s*", RegexOption.IGNORE_CASE), "").trim(), needsLlmFollowUp = false)
+            low == "job radar" || low.startsWith("lance le job radar") || low.startsWith("scanne les offres") ->
+                LocalDecisionResult("job_radar", "", needsLlmFollowUp = false)
+            low == "synchro outlook" || low == "sync outlook" || low.startsWith("synchronise outlook") ->
+                LocalDecisionResult("imap_sync", "", needsLlmFollowUp = false)
+            low == "briefing vocal" || low == "briefing emploi" ->
+                LocalDecisionResult("voice_briefing", "", needsLlmFollowUp = false)
+            low in setOf("nettoyer ram", "nettoie ram", "purger ram", "vider cache") ->
+                LocalDecisionResult("storage_cleaner", "", needsLlmFollowUp = false)
+            low in setOf("santé système", "sante systeme", "état système", "etat systeme", "état ram") ->
+                LocalDecisionResult("device_health", "", needsLlmFollowUp = false)
+            low.startsWith("medical:") || low.startsWith("médical:") ->
+                LocalDecisionResult("medical_fts_lookup", q.substringAfter(":").trim(), needsLlmFollowUp = needsLlm)
+            low.startsWith("calc ") || low.startsWith("calcule ") || low.startsWith("=") || low.startsWith("stats ") ||
+                (Regex("^[-+*/^()0-9.,\\s]+$").matches(q) && q.any { it in "+-*/^" } && q.any { it.isDigit() }) ||
+                Regex("^convert(is|ir)?\\s+[-0-9.,]+\\s+\\S+\\s+(en|to|->|vers)\\s+\\S+", RegexOption.IGNORE_CASE).containsMatchIn(q) ->
+                LocalDecisionResult("math_calc", q, needsLlmFollowUp = needsLlm)
+            hasExplicitFile || hasFileIntent ->
+                LocalDecisionResult("laya_files", q, needsLlmFollowUp = needsLlm)
             else -> null
         }
     }
@@ -880,18 +893,50 @@ $transcript"""
                     if (autoSpeakReply && res is SkillResult.Markdown) c.voiceEngine.speakFrench(res.content.take(900))
                 }
             } else {
-                val deterministicSkill = if (media.isEmpty()) detectDeterministicSkill(query) else null
-                if (deterministicSkill != null) {
-                    val (sid, sArg) = deterministicSkill
-                    _progressText.value = "Orchestrateur Maître → $sid..."
+                val localDec = if (media.isEmpty()) evaluateLocalDecisionEngine(query) else null
+                if (localDec != null) {
+                    val (sid, sArg, needsLlmFollowUp) = localDec
+                    _progressText.value = if (needsLlmFollowUp) "Decision Offline → $sid → IA..." else "Decision Offline → $sid..."
                     val sRes = c.skillRegistry.executeSkillById(sid, sArg, c.skillContext)
-                    _progressText.value = null
-                    val reply = when (sRes) {
-                        is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Natifs (0 token)")
-                        is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", "Natif (0 token)", filePathToOpen = sRes.paths.firstOrNull())
-                        is SkillResult.Error -> ChatEntry(false, "Erreur ($sid)", sRes.message)
+                    if (!needsLlmFollowUp || sRes is SkillResult.Error) {
+                        _progressText.value = null
+                        val reply = when (sRes) {
+                            is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Decision Offline (0 token)")
+                            is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", "Decision Offline (0 token)", filePathToOpen = sRes.paths.firstOrNull())
+                            is SkillResult.Error -> ChatEntry(false, "Erreur ($sid)", sRes.message)
+                        }
+                        _chat.update { (it + reply).takeLast(40) }
+                    } else {
+                        val toolOut = when (sRes) {
+                            is SkillResult.Markdown -> sRes.content
+                            is SkillResult.Files -> "${sRes.message}\n${sRes.paths.joinToString("\n")}"
+                            is SkillResult.Error -> sRes.message
+                        }
+                        val enrichedPrompt = """=== RÉSULTAT RÉEL DE L'OUTIL $sid ===
+$toolOut
+==========================================
+
+Demande de l'utilisateur : $query
+(Réponds directement et précisément en te basant sur le contenu réel ci-dessus.)"""
+                        val finalRes = c.aiRouter.generate(
+                            prompt = enrichedPrompt,
+                            systemInstruction = sysBase,
+                            mode = if (isLocalRun) AiMode.OFFLINE_LOCAL else AiMode.HIGH_QUALITY,
+                            allowLocalFallback = true,
+                            history = history,
+                            keepLocalConversation = true,
+                            useGoogleSearch = false,
+                            onProgress = { _progressText.value = it },
+                            enableOrchestrator = false
+                        )
+                        _progressText.value = null
+                        finalRes.onSuccess { fr ->
+                            _chat.update { (it + ChatEntry(false, "Laya", fr.text, "Decision Offline → $sid → ${fr.modelUsed}")).takeLast(40) }
+                            if (autoSpeakReply) c.voiceEngine.speakFrench(fr.text.take(900))
+                        }.onFailure {
+                            _chat.update { (it + ChatEntry(false, "Laya ($sid)", toolOut, "Decision Offline (0 token)")).takeLast(40) }
+                        }
                     }
-                    _chat.update { (it + reply).takeLast(40) }
                 } else {
                     _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
                     val routable = if (!isLocalRun && media.isEmpty()) {

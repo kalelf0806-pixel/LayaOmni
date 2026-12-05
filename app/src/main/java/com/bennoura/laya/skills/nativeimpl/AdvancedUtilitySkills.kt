@@ -208,14 +208,16 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
 
     @Serializable
     private data class FileOpIntent(
-        val op: String = "list", // list | find | read | write | append | rename | export_pdf
+        val op: String = "list", // list | find | find_file | find_dir | find_ext | read | write | append | rename | export_pdf
         val path: String = "",
         val newPath: String = "",
         val query: String = "",
-        val content: String = ""
+        val content: String = "",
+        val includeChat: Boolean = false
     )
 
     private val protectedFiles = setOf("config_laya.txt", "laya_memory_fts.db", "suivi_candidatures.csv")
+    private val knownExts = setOf("md", "py", "kt", "txt", "json", "csv", "pdf", "sh", "c", "cpp", "h", "sql", "xml", "yaml", "yml", "db", "jpg", "png", "wav", "m4a")
 
     private fun safeResolve(root: File, rawPath: String): File {
         val rootCan = root.canonicalFile
@@ -232,16 +234,54 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
         return cand
     }
 
+    private fun extractFilePathFromSentence(text: String): String? {
+        val pathRx = Regex("""(?:LayaOmni/)?([A-Za-z0-9_./-]+\.(?:md|py|kt|txt|json|csv|pdf|sh|c|cpp|h|sql|xml|yaml|yml|db|jpg|png|wav|m4a))""", RegexOption.IGNORE_CASE)
+        return pathRx.find(text)?.groupValues?.get(1)
+    }
+
+    private fun extractExtension(text: String): String? {
+        val m = Regex("""(?:^|\s|\.)(md|py|kt|txt|json|csv|pdf|sh|c|cpp|h|sql|xml|yaml|yml)\b""", RegexOption.IGNORE_CASE).find(text)
+        return m?.groupValues?.get(1)?.lowercase()?.takeIf { it in knownExts }
+    }
+
+    private fun findBestFileMatch(root: File, queryOrName: String, includeChat: Boolean = false): File? {
+        val cleanName = queryOrName.substringAfterLast('/').trim().lowercase()
+        if (cleanName.isBlank()) return null
+        val candidates = root.walkTopDown()
+            .filter { it.isFile && !it.parentFile.name.equals("Temp", true) }
+            .filter { includeChat || !it.relativeTo(root).path.startsWith("Chat" + File.separator) }
+            .toList()
+        return candidates.firstOrNull { it.name.equals(cleanName, true) }
+            ?: candidates.firstOrNull { it.nameWithoutExtension.equals(cleanName.substringBeforeLast('.'), true) }
+            ?: candidates.firstOrNull { cleanName in it.name.lowercase() }
+    }
+
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult = withContext(Dispatchers.IO) {
         val root = ctx.storageGuard.rootDir().canonicalFile
-        val trimmed = input.trim()
+        val cleanedInput = if ("Demande :" in input) input.substringAfterLast("Demande :").trim() else input.trim()
+        val trimmed = cleanedInput
         val low = trimmed.lowercase()
+        val includeChat = "chat" in low || "discussion" in low || "archive" in low
+
+        val extractedPath = extractFilePathFromSentence(trimmed)
+        val extractedExt = extractExtension(trimmed)
+        val wantsDir = Regex("""\b(dossiers?|r[eé]pertoires?|folders?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
+        val wantsFile = Regex("""\b(fichiers?|files?|scripts?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
+        val wantsRead = Regex("""\b(lis|lit|lire|ouvre|ouvrir|affiche|contenu|analyse|corrige|r[eé]sume|explique|inspecte)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
+        val wantsList = Regex("""\b(lister?|ls|arborescence|quels sont les)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
+        val wantsSearch = Regex("""\b(cherche|trouve|localise|o[ùu] est|o[ùu] se trouve)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
 
         val opIntent = when {
-            trimmed.isBlank() || low == "lister" || low == "ls" -> FileOpIntent(op = "list", path = "")
-            low.startsWith("lister ") || low.startsWith("ls ") -> FileOpIntent(op = "list", path = trimmed.substringAfter(" "))
-            low.startsWith("lis ") || low.startsWith("lit ") || low.startsWith("lire ") -> FileOpIntent(op = "read", path = trimmed.substringAfter(" "))
-            low.startsWith("cherche ") || low.startsWith("trouve ") -> FileOpIntent(op = "find", query = trimmed.substringAfter(" "))
+            trimmed.isBlank() || low in setOf("lister", "ls", "lister fichiers", "lister les fichiers", "lister dossiers", "lister les dossiers") ->
+                FileOpIntent(op = if (wantsDir && !wantsFile) "find_dir" else "list", path = "", includeChat = includeChat)
+            low.startsWith("lister ") || low.startsWith("ls ") -> {
+                val arg = trimmed.substringAfter(" ").trim()
+                if (arg.lowercase() in setOf("fichiers", "les fichiers", "dossiers", "les dossiers")) {
+                    FileOpIntent(op = if ("dossier" in arg.lowercase()) "find_dir" else "find_file", query = "", includeChat = includeChat)
+                } else {
+                    FileOpIntent(op = "list", path = arg, includeChat = includeChat)
+                }
+            }
             low.startsWith("exporte pdf ") -> FileOpIntent(op = "export_pdf", path = trimmed.removePrefix("exporte pdf ").trim())
             low.startsWith("renomme ") && (" -> " in trimmed || " en " in trimmed) -> {
                 val sep = if (" -> " in trimmed) " -> " else " en "
@@ -253,7 +293,21 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
                 val rest = trimmed.substringAfter(" ")
                 FileOpIntent(op = if (isApp) "append" else "write", path = rest.substringBefore("|").trim(), content = rest.substringAfter("|").trim())
             }
-            else -> parseNaturalFileCommand(trimmed, ctx) ?: FileOpIntent(op = "find", query = trimmed)
+            extractedPath != null && (wantsRead || !wantsSearch) ->
+                FileOpIntent(op = "read", path = extractedPath, includeChat = includeChat)
+            extractedExt != null && (wantsSearch || wantsList || wantsFile) ->
+                FileOpIntent(op = "find_ext", query = extractedExt, includeChat = includeChat)
+            wantsDir && !wantsFile -> {
+                val cleanQ = trimmed.replace(Regex("""\b(cherche|trouve|localise|liste|lister|les?|des?|un|dossiers?|r[eé]pertoires?|folders?|dans|layaomni)\b""", RegexOption.IGNORE_CASE), " ").replace(Regex("\\s+"), " ").trim()
+                FileOpIntent(op = "find_dir", query = cleanQ, includeChat = includeChat)
+            }
+            wantsSearch || wantsFile -> {
+                val cleanQ = (extractedPath ?: trimmed)
+                    .replace(Regex("""\b(cherche|trouve|localise|o[ùu] est|o[ùu] se trouve|le|la|les|un|une|des|fichiers?|files?|dans|layaomni|et|corrige|analyse|r[eé]sume|erreurs?|bugs?)\b""", RegexOption.IGNORE_CASE), " ")
+                    .replace(Regex("\\s+"), " ").trim()
+                FileOpIntent(op = "find_file", query = cleanQ, includeChat = includeChat)
+            }
+            else -> parseNaturalFileCommand(trimmed, ctx) ?: FileOpIntent(op = "find_file", query = trimmed, includeChat = includeChat)
         }
 
         runCatching {
@@ -268,35 +322,60 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
                     }.ifBlank { "(Dossier vide)" }
                     SkillResult.Markdown("LayaOmni/${target.relativeTo(root).path.ifBlank { "" }}", listing, "Sandbox LayaOmni")
                 }
-                "find" -> {
+                "find_dir" -> {
+                    val q = opIntent.query.trim().lowercase()
+                    val dirs = root.walkTopDown()
+                        .filter { it.isDirectory && it != root && !it.name.equals("Temp", true) }
+                        .filter { q.isBlank() || q in it.relativeTo(root).path.lowercase() }
+                        .take(30)
+                        .toList()
+                    val body = if (dirs.isEmpty()) "Aucun dossier trouvé pour « $q » dans LayaOmni/."
+                    else dirs.joinToString("\n") { d -> "📁 `LayaOmni/${d.relativeTo(root).path}/`" }
+                    SkillResult.Markdown("Dossiers LayaOmni/${if (q.isNotBlank()) " ($q)" else ""}", body, "Sandbox LayaOmni")
+                }
+                "find_ext" -> {
+                    val ext = opIntent.query.trim().trimStart('.').lowercase()
+                    val files = root.walkTopDown()
+                        .filter { it.isFile && !it.parentFile.name.equals("Temp", true) }
+                        .filter { opIntent.includeChat || !it.relativeTo(root).path.startsWith("Chat" + File.separator) }
+                        .filter { it.extension.equals(ext, true) }
+                        .take(35)
+                        .toList()
+                    val body = if (files.isEmpty()) "Aucun fichier `.$ext` trouvé dans LayaOmni/."
+                    else files.joinToString("\n") { f -> "📄 `LayaOmni/${f.relativeTo(root).path}` (${f.length() / 1024} Ko)" }
+                    SkillResult.Markdown("Fichiers .$ext dans LayaOmni/", body, "Sandbox LayaOmni")
+                }
+                "find", "find_file" -> {
                     val q = opIntent.query.ifBlank { opIntent.path }.trim().lowercase()
                     val tokens = q.split(Regex("\\s+")).filter { it.length >= 2 }
                     val matches = root.walkTopDown()
                         .filter { it.isFile && !it.parentFile.name.equals("Temp", true) }
+                        .filter { opIntent.includeChat || !it.relativeTo(root).path.startsWith("Chat" + File.separator) }
                         .mapNotNull { f ->
-                            val rel = f.relativeTo(root).path
-                            val nameHit = tokens.count { it in rel.lowercase() } * 3
-                            val textHit = if (nameHit == 0 && f.extension.lowercase() in setOf("md", "txt", "json", "csv", "c", "py", "sh", "kt") && f.length() < 250_000L) {
-                                val content = runCatching { f.readText(Charsets.UTF_8).lowercase() }.getOrDefault("")
-                                tokens.count { it in content }
-                            } else 0
-                            val score = nameHit + textHit
+                            val rel = f.relativeTo(root).path.lowercase()
+                            val nameOnly = f.name.lowercase()
+                            val exactBonus = if (q.isNotBlank() && (nameOnly == q || f.nameWithoutExtension.lowercase() == q)) 20 else 0
+                            val nameHit = if (tokens.isEmpty()) 1 else tokens.count { it in rel } * 5
+                            val score = exactBonus + nameHit
                             if (score > 0) f to score else null
                         }
                         .sortedByDescending { it.second }
                         .take(25)
                         .toList()
                     val body = if (matches.isEmpty()) "Aucun fichier trouvé pour « $q » dans LayaOmni/."
-                    else matches.joinToString("\n") { (f, _) -> "• `LayaOmni/${f.relativeTo(root).path}` (${f.length() / 1024} Ko)" }
+                    else matches.joinToString("\n") { (f, _) -> "📄 `LayaOmni/${f.relativeTo(root).path}` (${f.length() / 1024} Ko)" }
                     SkillResult.Markdown("Recherche Fichiers LayaOmni/ ($q)", body, "Sandbox LayaOmni")
                 }
                 "read" -> {
-                    val target = safeResolve(root, opIntent.path)
-                    if (!target.isFile) error("Fichier introuvable : ${opIntent.path}")
+                    var target = safeResolve(root, opIntent.path)
+                    if (!target.isFile) {
+                        target = findBestFileMatch(root, opIntent.path, includeChat = true)
+                            ?: error("Fichier introuvable dans LayaOmni/ : ${opIntent.path}")
+                    }
                     if (target.extension.equals("db", true) || target.extension.equals("pdf", true)) {
                         return@withContext SkillResult.Files("Fichier binaire", "Ouvrable directement depuis `LayaOmni/${target.relativeTo(root).path}`.", listOf(target.absolutePath))
                     }
-                    SkillResult.Markdown("Lecture : ${target.relativeTo(root).path}", target.readText(Charsets.UTF_8).take(12_000), "Sandbox LayaOmni")
+                    SkillResult.Markdown("Lecture : LayaOmni/${target.relativeTo(root).path}", target.readText(Charsets.UTF_8).take(12_000), "Sandbox LayaOmni")
                 }
                 "write", "append" -> {
                     val target = safeResolve(root, opIntent.path)
@@ -330,7 +409,7 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
 
     private suspend fun parseNaturalFileCommand(query: String, ctx: SkillContext): FileOpIntent? {
         val prompt = """Traduis cette demande sur les fichiers locaux (uniquement dans LayaOmni/) en JSON strict :
-{"op":"list|find|read|write|append|rename|export_pdf","path":"chemin relatif","newPath":"","query":"mots-cles si find","content":"texte si write/append"}
+{"op":"list|find_file|find_dir|find_ext|read|write|append|rename|export_pdf","path":"chemin relatif","newPath":"","query":"mots-cles","content":"texte si write/append"}
 Demande : "$query" """
         val resp = ctx.aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0).getOrNull() ?: return null
         val raw = resp.text.let { t -> val s = t.indexOf('{'); val e = t.lastIndexOf('}'); if (s >= 0 && e > s) t.substring(s, e + 1) else t }
