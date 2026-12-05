@@ -57,7 +57,7 @@ class AppContainer(context: Context) {
     val cognitiveMemory = CognitiveMemoryVault(storageGuard)
     val dynamicFactory = DynamicSkillFactory(aiRouter, db.skillDao(), storageGuard)
 
-    private val nativeSkills = listOf(
+    private val nativeSkills: List<NativeSkill> = listOf(
         JobRadarNativeSkill(),
         ImapSyncNativeSkill(outlookImap),
         VoiceBriefingNativeSkill(db.jobDao(), db.mailEventDao(), voiceEngine),
@@ -76,7 +76,7 @@ class AppContainer(context: Context) {
         AgentChainNativeSkill({ skillRegistry }, pdfRenderer)
     )
 
-    val skillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills)
+    val skillRegistry: SkillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills)
     val skillContext = SkillContext(aiRouter, httpClient, storageGuard, jobRadarEngine, appGenerator, vault, cognitiveMemory, offlineReader)
 
     init {

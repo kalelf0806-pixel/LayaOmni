@@ -117,7 +117,16 @@ class MathCalcNativeSkill : NativeSkill {
             if (ch == charToEat) { nextChar(); return true }
             return false
         }
-        lateinit var parseExpression: () -> Double
+        fun parseExpression(): Double {
+            var x = parseTerm()
+            while (true) {
+                x = when {
+                    eat('+'.code) -> x + parseTerm()
+                    eat('-'.code) -> x - parseTerm()
+                    else -> return x
+                }
+            }
+        }
         fun parseFactor(): Double {
             if (eat('+'.code)) return parseFactor()
             if (eat('-'.code)) return -parseFactor()
@@ -180,16 +189,7 @@ class MathCalcNativeSkill : NativeSkill {
                 }
             }
         }
-        parseExpression = {
-            var x = parseTerm()
-            while (true) {
-                x = when {
-                    eat('+'.code) -> x + parseTerm()
-                    eat('-'.code) -> x - parseTerm()
-                    else -> return@parseExpression x
-                }
-            }
-        }
+
         nextChar()
         val v = parseExpression()
         if (pos < s.length) error("Symbole inattendu : '${ch.toChar()}'")
