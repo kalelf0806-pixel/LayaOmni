@@ -770,7 +770,7 @@ Question : ${prompt.take(450)}""")
         val ua = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
         val out = mutableListOf<String>()
 
-        // 1. Encyclopedie officielle Wikipedia FR (API REST/Action 100% gratuite, ultra-riche et fiable)
+        // 1. Wikipedia FR (Encyclopedie francophone complete)
         runCatching {
             val searchUrl = "https://fr." + "wikipedia.org/w/api.php?action=query&list=search&srsearch=$enc&srlimit=2&format=json"
             val sJson = webClient.newCall(
@@ -782,7 +782,7 @@ Question : ${prompt.take(450)}""")
             for (hit in hits.take(2)) {
                 val pageTitle = hit.jsonObject["title"]?.jsonPrimitive?.contentOrNull ?: continue
                 val tEnc = URLEncoder.encode(pageTitle, "UTF-8")
-                val extUrl = "https://fr." + "wikipedia.org/w/api.php?action=query&prop=extracts&exintro=false&explaintext=true&exchars=2400&titles=$tEnc&format=json"
+                val extUrl = "https://fr." + "wikipedia.org/w/api.php?action=query&prop=extracts&exintro=false&explaintext=true&exchars=2600&titles=$tEnc&format=json"
                 val eJson = webClient.newCall(
                     Request.Builder().url(extUrl).header("User-Agent", "LayaOmni/1.0 (contact@bennoura.local)").build()
                 ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
@@ -790,27 +790,63 @@ Question : ${prompt.take(450)}""")
                     json.parseToJsonElement(eJson).jsonObject["query"]?.jsonObject?.get("pages")?.jsonObject
                 }.getOrNull()
                 val extract = pages?.values?.firstOrNull()?.jsonObject?.get("extract")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                if (extract.isNotBlank()) {
-                    out += "• [Wikipédia : $pageTitle] ${extract.take(2200)}"
-                }
+                if (extract.isNotBlank()) out += "• [Wikipédia FR : $pageTitle] ${extract.take(2400)}"
             }
         }
 
+        // 2. Wikidata (Base de connaissances structuree officielle : definition exacte, lieu, nature)
+        runCatching {
+            val wdUrl = "https://www." + "wikidata.org/w/api.php?action=wbsearchentities&search=$enc&language=fr&limit=2&format=json"
+            val wdJson = webClient.newCall(
+                Request.Builder().url(wdUrl).header("User-Agent", "LayaOmni/1.0 (contact@bennoura.local)").build()
+            ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+            val entities = runCatching {
+                json.parseToJsonElement(wdJson).jsonObject["search"]?.jsonArray.orEmpty()
+            }.getOrDefault(emptyList())
+            for (ent in entities.take(2)) {
+                val lbl = ent.jsonObject["label"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val desc = ent.jsonObject["description"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (lbl.isNotBlank() && desc.isNotBlank()) out += "• [Wikidata] $lbl : $desc"
+            }
+        }
+
+        // 3. Wikipedia EN (Complement encyclopedique international)
+        runCatching {
+            val enSearchUrl = "https://en." + "wikipedia.org/w/api.php?action=query&list=search&srsearch=$enc&srlimit=1&format=json"
+            val enJson = webClient.newCall(
+                Request.Builder().url(enSearchUrl).header("User-Agent", "LayaOmni/1.0 (contact@bennoura.local)").build()
+            ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+            val enTitle = runCatching {
+                json.parseToJsonElement(enJson).jsonObject["query"]?.jsonObject?.get("search")?.jsonArray?.firstOrNull()?.jsonObject?.get("title")?.jsonPrimitive?.contentOrNull
+            }.getOrNull()
+            if (!enTitle.isNullOrBlank()) {
+                val tEnc = URLEncoder.encode(enTitle, "UTF-8")
+                val enExtUrl = "https://en." + "wikipedia.org/w/api.php?action=query&prop=extracts&exintro=true&explaintext=true&exchars=1400&titles=$tEnc&format=json"
+                val eJson = webClient.newCall(
+                    Request.Builder().url(enExtUrl).header("User-Agent", "LayaOmni/1.0 (contact@bennoura.local)").build()
+                ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+                val pages = runCatching { json.parseToJsonElement(eJson).jsonObject["query"]?.jsonObject?.get("pages")?.jsonObject }.getOrNull()
+                val extract = pages?.values?.firstOrNull()?.jsonObject?.get("extract")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (extract.isNotBlank()) out += "• [Wikipedia EN : $enTitle] ${extract.take(1200)}"
+            }
+        }
+
+        // 4. Google News RSS (1 seule breve contemporaine max pour la touche culturelle actuelle)
         runCatching {
             val xml = webClient.newCall(
-                Request.Builder().url("https://news.google.com/rss/search?q=$enc&hl=fr&gl=FR&ceid=FR:fr").header("User-Agent", ua).build()
+                Request.Builder().url("https://news." + "https://google.com").header("User-Agent", ua).build()
             ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
             if (xml.isNotBlank()) {
                 val parser = Xml.newPullParser().apply { setInput(StringReader(xml)) }
                 var inItem = false; var tag = ""; var title = ""; var pub = ""
                 var ev = parser.eventType; var count = 0
-                while (ev != XmlPullParser.END_DOCUMENT && count < 3) {
+                while (ev != XmlPullParser.END_DOCUMENT && count < 1) {
                     when (ev) {
                         XmlPullParser.START_TAG -> { tag = parser.name; if (tag == "item") { inItem = true; title = ""; pub = "" } }
                         XmlPullParser.TEXT -> if (inItem) when (tag) { "title" -> title += parser.text; "pubDate" -> pub += parser.text }
                         XmlPullParser.END_TAG -> if (parser.name == "item" && inItem) {
                             inItem = false
-                            if (title.isNotBlank()) { out += "• [Actu ${pub.take(16)}] ${title.trim()}"; count++ }
+                            if (title.isNotBlank()) { out += "• [Écho culturel actuel] ${title.trim()}"; count++ }
                         }
                     }
                     ev = parser.next()
@@ -818,7 +854,7 @@ Question : ${prompt.take(450)}""")
             }
         }
 
-        out.joinToString("\n").take(4800)
+        out.joinToString("\n").take(6000)
     }.getOrDefault("")
 
     private suspend fun runLocal(sys: String, prompt: String, keepConv: Boolean, media: List<MultimodalMedia>): Result<RouterResponse> {
