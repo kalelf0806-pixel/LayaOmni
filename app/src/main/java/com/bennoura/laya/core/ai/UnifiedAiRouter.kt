@@ -484,15 +484,31 @@ class UnifiedAiRouter(
 
         val slot = imageRoundRobinCounter.getAndIncrement()
         val providersOrder = when {
-            isPhotoReal -> listOf("AI_HORDE", "HF_FLUX", "POLLI_FLUX", "POLLI_TURBO")
-            slot % 3 == 0 -> listOf("HF_FLUX", "POLLI_FLUX", "POLLI_TURBO", "AI_HORDE")
-            slot % 3 == 1 -> listOf("POLLI_FLUX", "HF_FLUX", "AI_HORDE", "POLLI_TURBO")
-            else -> listOf("POLLI_TURBO", "HF_FLUX", "POLLI_FLUX", "AI_HORDE")
+            isPhotoReal -> listOf("AI_HORDE", "HF_SD35", "HF_FLUX", "POLLI_FLUX", "POLLI_TURBO")
+            slot % 4 == 0 -> listOf("HF_FLUX", "HF_SD35", "POLLI_FLUX", "POLLI_TURBO", "AI_HORDE")
+            slot % 4 == 1 -> listOf("HF_SD35", "POLLI_FLUX", "HF_FLUX", "AI_HORDE", "POLLI_TURBO")
+            slot % 4 == 2 -> listOf("POLLI_FLUX", "HF_FLUX", "HF_SD35", "POLLI_TURBO", "AI_HORDE")
+            else -> listOf("POLLI_TURBO", "HF_SD35", "HF_FLUX", "POLLI_FLUX", "AI_HORDE")
         }
 
         val errors = mutableListOf<String>()
         for (prov in providersOrder) {
             when (prov) {
+                "HF_SD35" -> {
+                    onProgress?.invoke("Génération HuggingFace SD 3.5 Turbo...")
+                    val sdRes = generateViaHuggingFaceSd35(refinedPrompt)
+                    if (sdRes.isSuccess) {
+                        val file = sdRes.getOrThrow()
+                        return Result.success(
+                            RouterResponse(
+                                text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(via HuggingFace SD 3.5 Turbo)*.\n\n**Prompt :** $refinedPrompt",
+                                modelUsed = "HuggingFace SD 3.5 Turbo",
+                                generatedImagePath = file.absolutePath
+                            )
+                        )
+                    }
+                    errors += "HF-SD35(${sdRes.exceptionOrNull()?.message})"
+                }
                 "HF_FLUX" -> {
                     onProgress?.invoke("Génération HuggingFace FLUX.1...")
                     val hfRes = generateViaHuggingFaceSpace(refinedPrompt)
@@ -557,6 +573,39 @@ class UnifiedAiRouter(
             }
         }
         return Result.failure(IllegalStateException("Échec multi-générateurs : ${errors.joinToString(" | ")}"))
+    }
+
+    private suspend fun generateViaHuggingFaceSd35(promptText: String): Result<File> = runCatching {
+        val base = "https://stabilityai-stable-diffusion-3-5-large-turbo." + "hf.space"
+        val seed = (System.currentTimeMillis() % 2147483647L).toInt()
+        val payload = buildJsonObject {
+            put("data", buildJsonArray {
+                add(JsonPrimitive(promptText.take(380)))
+                add(JsonPrimitive(""))
+                add(JsonPrimitive(seed))
+                add(JsonPrimitive(true))
+                add(JsonPrimitive(768))
+                add(JsonPrimitive(768))
+                add(JsonPrimitive(0.0))
+                add(JsonPrimitive(4))
+            })
+        }.toString()
+        val callRaw = callClient.newCall(
+            Request.Builder().url("$base/gradio_api/call/infer").header("User-Agent", "LayaOmni/1.0")
+                .post(payload.toRequestBody("application/json".toMediaType())).build()
+        ).execute().use { if (!it.isSuccessful) error("SD35 HTTP ${it.code}"); it.body?.string().orEmpty() }
+        val eventId = json.parseToJsonElement(callRaw).jsonObject["event_id"]?.jsonPrimitive?.contentOrNull ?: error("SD35 event_id absent")
+        val sseRaw = callClient.newCall(
+            Request.Builder().url("$base/gradio_api/call/infer/$eventId").header("User-Agent", "LayaOmni/1.0").build()
+        ).execute().use { if (!it.isSuccessful) error("SD35 SSE HTTP ${it.code}"); it.body?.string().orEmpty() }
+        val imgUrl = Regex("""https://[^"'\s]+\.(?:webp|png|jpg|jpeg)""").find(sseRaw)?.value
+            ?: Regex(""""url"\s*:\s*"([^"]+)"""").find(sseRaw)?.groupValues?.get(1) ?: error("SD35 URL absente")
+        val fullUrl = if (imgUrl.startsWith("http")) imgUrl else "$base/gradio_api/file=${imgUrl.trimStart('/')}"
+        val bytes = callClient.newCall(Request.Builder().url(fullUrl).build()).execute().use {
+            if (!it.isSuccessful) error("SD35 DL HTTP ${it.code}"); it.body?.bytes() ?: error("SD35 vide")
+        }
+        if (bytes.size < 1500) error("SD35 image trop petite")
+        File(vault.imagesDir(), "img_${System.currentTimeMillis()}_sd35.webp").apply { writeBytes(bytes) }
     }
 
     private suspend fun generateViaHuggingFaceSpace(promptText: String): Result<File> = runCatching {
@@ -965,7 +1014,7 @@ Question : ${prompt.take(450)}""")
             if (verNum < 3.6) put("temperature", temp)
             put("maxOutputTokens", spec.outputLimit)
             if (jsonOut) put("responseMimeType", "application/json")
-            if (spec.supportsThinking && verNum >= 2.5 && verNum < 3.6) {
+            if (spec.supportsThinking && verNum >= 2.5 && verNum < 3.0) {
                 put("thinkingConfig", buildJsonObject { put("thinkingBudget", 0) })
             }
         })
