@@ -55,11 +55,28 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         private set
     @Volatile private var lastVersionScanMs: Long = 0L
 
-    // Sante dynamique PAR COUPLE (keyHash|modelId) : true = 200 OK, false = dernier echec, absent = non teste
+    // Chaine de Markov persistante PAR COUPLE (keyHash|modelId) : true = 200 OK, false = dernier echec
     private val pairHealth = ConcurrentHashMap<String, Boolean>()
+    private val markovFile = File("/storage/emulated/0/Download/LayaOmni/markov_health.json")
+
+    init {
+        runCatching {
+            if (markovFile.exists()) {
+                val obj = json.parseToJsonElement(markovFile.readText()).jsonObject
+                obj.forEach { (k, v) -> v.jsonPrimitive.booleanOrNull?.let { pairHealth[k] = it } }
+            }
+        }
+    }
 
     fun setPairHealth(keyHash: String, modelId: String, healthy: Boolean) {
-        pairHealth["$keyHash|$modelId"] = healthy
+        val k = "$keyHash|$modelId"
+        if (pairHealth[k] == healthy) return
+        pairHealth[k] = healthy
+        runCatching {
+            markovFile.parentFile?.mkdirs()
+            val entries = pairHealth.entries.joinToString(",") { "\"${it.key}\":${it.value}" }
+            markovFile.writeText("{$entries}")
+        }
     }
 
     fun getPairHealth(keyHash: String, modelId: String): Boolean? = pairHealth["$keyHash|$modelId"]
@@ -456,9 +473,9 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
             val isLatestAlias = low.endsWith("-latest")
             val verNum = versionRegex.find(low)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
             val healthBonus = when (keyHash?.let { getPairHealth(it, m.id) }) {
-                true -> 1000.0
-                false -> -400.0
-                null -> if (isModelVerifiedHealthy(m.id)) 200.0 else 0.0
+                true -> 1500.0
+                false -> -900.0
+                null -> if (isModelVerifiedHealthy(m.id)) 300.0 else -120.0
             }
             val tier = when {
                 preferHighRpd && m.rpdLimit >= 1000 -> 150.0

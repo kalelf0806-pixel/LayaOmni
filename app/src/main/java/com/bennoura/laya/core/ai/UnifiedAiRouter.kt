@@ -403,6 +403,7 @@ class UnifiedAiRouter(
                 if (mIdx >= list.size) continue
                 val spec = list[mIdx]
                 val kh = sha8(apiKey)
+                if (discovery.getPairHealth(kh, spec.id) == false) continue
 
                 onProgress?.invoke("Image Google (${spec.id} [Clé #${kIdx + 1}])...")
                 val pl = buildJsonObject {
@@ -466,9 +467,12 @@ class UnifiedAiRouter(
 
         // 2. Routage intelligent par univers (Photorealisme -> AI Horde | Fantasy/Art -> Pollinations Flux + Chrono anti-429)
         onProgress?.invoke("Optimisation du prompt visuel...")
-        val refinedPrompt = refineVisualPromptViaGoogleText(apiKeys, ptDay, prompt) ?: prompt
-        val isPhotoReal = Regex(
-            """\b(voiture|car|auto|moto|avion|renard|fox|animal|chien|chat|cheval|oiseau|loup|paysage|for[êe]t|montagne|mer|plage|ville|rue|b[âa]timent|maison|produit|objet|photo|r[eé]aliste|photorealistic|portrait d['’]un homme|portrait d['’]une femme)\b""",
+        val cleanUserP = prompt.replace(Regex("""^g[eé]n[eè]re\s+une\s+image\s*:\s*""", RegexOption.IGNORE_CASE), "").trim()
+        val alreadyEnglish = Regex("""\b(the|and|with|cinematic|dramatic|detailed|lighting|scene|dragon|medieval|8k|photorealistic)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleanUserP)
+        val refinedPrompt = if (alreadyEnglish) cleanUserP else (refineVisualPromptViaGoogleText(apiKeys, ptDay, cleanUserP) ?: cleanUserP)
+        val isFantasyOrLegend = Regex("""\b(dragon|graoully|monster|myth|legend|medieval|fantasy|knight|cathedral|magic|demon|castle)\b""", RegexOption.IGNORE_CASE).containsMatchIn("$prompt $refinedPrompt")
+        val isPhotoReal = !isFantasyOrLegend && Regex(
+            """\b(voiture|car|auto|moto|avion|renard|fox|animal|chien|chat|cheval|oiseau|loup|paysage|for[êe]t|montagne|mer|plage|produit|objet|photo|r[eé]aliste|photorealistic|portrait d['’]un homme|portrait d['’]une femme)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn("$prompt $refinedPrompt")
 
