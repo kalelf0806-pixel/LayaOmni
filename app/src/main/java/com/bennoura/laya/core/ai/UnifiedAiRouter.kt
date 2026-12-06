@@ -61,6 +61,7 @@ class UnifiedAiRouter(
     @Volatile private var googleImageCooldownUntil = 0L
     private val imageRoundRobinCounter = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile private var cachedPollinationsModels: Pair<Long, List<String>> = 0L to listOf("sana")
+    @Volatile private var cachedCfAccountId: String = ""
     private val callClient = http.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
@@ -480,8 +481,11 @@ class UnifiedAiRouter(
         val isFantasy = Regex("""\b(dragon|graoully|monster|myth|legend|medieval|fantasy|knight|cathedral|magic|demon|castle)\b""", RegexOption.IGNORE_CASE).containsMatchIn("$prompt $refinedPrompt")
         val isPhotoReal = !isFantasy && Regex("""\b(voiture|car|auto|moto|avion|renard|fox|animal|chien|chat|cheval|oiseau|loup|paysage|for[êe]t|montagne|mer|plage|produit|objet|photo|r[eé]aliste|photorealistic)\b""", RegexOption.IGNORE_CASE).containsMatchIn("$prompt $refinedPrompt")
 
-        val allEngines = if (isPhotoReal) listOf("HF_FLUX_DEV", "HF_Z_IMAGE", "HF_QWEN_IMAGE", "AI_HORDE", "HF_SD35", "HF_FLUX_MERGED", "HF_FLUX_SCHNELL", "POLLI_SANA")
-        else listOf("HF_FLUX_SCHNELL", "HF_SD35", "HF_FLUX_MERGED", "HF_Z_IMAGE", "HF_QWEN_IMAGE", "HF_FLUX_DEV", "POLLI_SANA", "AI_HORDE")
+        val allEngines = if (isPhotoReal) {
+            listOf("CF_FLUX", "FAL_FLUX", "SEGMIND_FLUX", "HF_API_FLUX", "POLLI_SANA", "AI_HORDE", "HF_FLUX_DEV", "HF_Z_IMAGE", "HF_QWEN_IMAGE", "HF_SD35")
+        } else {
+            listOf("CF_FLUX", "FAL_FLUX", "SEGMIND_FLUX", "HF_API_FLUX", "POLLI_SANA", "AI_HORDE", "HF_FLUX_SCHNELL", "HF_SD35", "HF_FLUX_MERGED", "HF_Z_IMAGE")
+        }
         val slot = (imageRoundRobinCounter.getAndIncrement() and 0x7FFFFFFF) % allEngines.size
         val providersOrder = allEngines.drop(slot) + allEngines.take(slot)
         val errors = mutableListOf<String>()
@@ -500,6 +504,10 @@ class UnifiedAiRouter(
         val sd = (System.currentTimeMillis() % 2147483647L).toInt()
         val tx = prompt.take(380)
         return when (prov) {
+            "CF_FLUX" -> { onProgress?.invoke("Cloudflare FLUX.1..."); generateViaCloudflare(tx).map { "Cloudflare FLUX.1" to it } }
+            "FAL_FLUX" -> { onProgress?.invoke("Fal.ai FLUX.1..."); generateViaFal(tx).map { "Fal.ai FLUX.1" to it } }
+            "SEGMIND_FLUX" -> { onProgress?.invoke("Segmind FLUX.1..."); generateViaSegmind(tx).map { "Segmind FLUX.1" to it } }
+            "HF_API_FLUX" -> { onProgress?.invoke("HF Inference FLUX.1..."); generateViaHfInference(tx).map { "HF Inference FLUX.1" to it } }
             "HF_FLUX_SCHNELL" -> { onProgress?.invoke("HF FLUX.1-schnell..."); callGradioInfer("black-forest-labs-flux-1-schnell", "/infer", "flux_s", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive(768)); add(JsonPrimitive(768)); add(JsonPrimitive(4)) }).map { "HF FLUX.1-schnell" to it } }
             "HF_SD35" -> { onProgress?.invoke("HF SD 3.5 Turbo..."); callGradioInfer("stabilityai-stable-diffusion-3-5-large-turbo", "/infer", "sd35", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive("")); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive(768)); add(JsonPrimitive(768)); add(JsonPrimitive(0.0)); add(JsonPrimitive(4)) }).map { "HF SD 3.5 Turbo" to it } }
             "HF_FLUX_MERGED" -> { onProgress?.invoke("HF FLUX.1-merged..."); callGradioInfer("multimodalart-flux-1-merged", "/infer", "flux_m", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive(768)); add(JsonPrimitive(768)); add(JsonPrimitive(3.5)); add(JsonPrimitive(8)) }).map { "HF FLUX.1-merged" to it } }
@@ -513,7 +521,7 @@ class UnifiedAiRouter(
                 onProgress?.invoke("Pollinations ($pm)...")
                 val url = "https://image." + "pollinations.ai/prompt/${URLEncoder.encode(prompt.take(350), "UTF-8")}?model=$pm&width=768&height=768&seed=${sd % 999999}&nologo=true"
                 runCatching {
-                    callClient.newCall(Request.Builder().url(url).header("User-Agent", "LayaOmni/1.0").build()).execute().use { r ->
+                    callClient.newCall(Request.Builder().url(url).header("User-Agent", "LayaOmni/1.0").apply { vault.getPollinationsKey().takeIf { it.isNotBlank() }?.let { header("Authorization", "Bearer $it") } }.build()).execute().use { r ->
                         if (!r.isSuccessful) error("HTTP ${r.code}")
                         val b = r.body?.bytes() ?: error("Vide"); if (b.size < 1500) error("Petit")
                         "Pollinations $pm" to File(vault.imagesDir(), "img_${System.currentTimeMillis()}_$pm.jpg").apply { writeBytes(b) }
@@ -528,7 +536,7 @@ class UnifiedAiRouter(
         val now = System.currentTimeMillis()
         if (now - cachedPollinationsModels.first < 300_000L && cachedPollinationsModels.second.isNotEmpty()) return cachedPollinationsModels.second
         val f = runCatching {
-            webClient.newCall(Request.Builder().url("https://image." + "pollinations.ai/models").header("User-Agent", "LayaOmni/1.0").build()).execute().use { r ->
+            webClient.newCall(Request.Builder().url("https://image." + "pollinations.ai/models").header("User-Agent", "LayaOmni/1.0").apply { if (!hfTok.isNullOrBlank()) header("Authorization", "Bearer $hfTok") }.build()).execute().use { r ->
                 if (!r.isSuccessful) emptyList() else json.parseToJsonElement(r.body?.string().orEmpty()).jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull }.filter { it.isNotBlank() }
             }
         }.getOrDefault(emptyList())
@@ -537,8 +545,8 @@ class UnifiedAiRouter(
     }
 
     private suspend fun callGradioInfer(sub: String, ep: String, tag: String, dataArray: JsonArray): Result<File> = runCatching {
-        val base = "https://$sub." + "hf.space"; val cleanEp = ep.trimStart('/')
-        val callRaw = callClient.newCall(Request.Builder().url("$base/gradio_api/call/$cleanEp").header("User-Agent", "LayaOmni/1.0").post(buildJsonObject { put("data", dataArray) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("$tag HTTP ${it.code}"); it.body?.string().orEmpty() }
+        val base = "https://$sub." + "hf.space"; val cleanEp = ep.trimStart('/'); val hfTok = vault.getHfTokens().randomOrNull()
+        val callRaw = callClient.newCall(Request.Builder().url("$base/gradio_api/call/$cleanEp").header("User-Agent", "LayaOmni/1.0").apply { if (!hfTok.isNullOrBlank()) header("Authorization", "Bearer $hfTok") }.post(buildJsonObject { put("data", dataArray) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("$tag HTTP ${it.code}"); it.body?.string().orEmpty() }
         val eid = json.parseToJsonElement(callRaw).jsonObject["event_id"]?.jsonPrimitive?.contentOrNull ?: error("$tag eid")
         val sse = callClient.newCall(Request.Builder().url("$base/gradio_api/call/$cleanEp/$eid").header("User-Agent", "LayaOmni/1.0").build()).execute().use { if (!it.isSuccessful) error("$tag SSE"); it.body?.string().orEmpty() }
         val u = Regex("""https://[^"'\s]+\.(?:webp|png|jpg|jpeg)""").find(sse)?.value ?: Regex(""""url"\s*:\s*"([^"]+)"""").find(sse)?.groupValues?.get(1) ?: error("$tag url")
@@ -546,6 +554,48 @@ class UnifiedAiRouter(
         val b = callClient.newCall(Request.Builder().url(full).build()).execute().use { if (!it.isSuccessful) error("$tag dl"); it.body?.bytes() ?: error("$tag vide") }
         if (b.size < 1500) error("$tag petit")
         File(vault.imagesDir(), "img_${System.currentTimeMillis()}_$tag.webp").apply { writeBytes(b) }
+    }
+
+    private fun resolveCloudflareAccountId(token: String): String {
+        vault.getCfAccountId().takeIf { it.isNotBlank() }?.let { return it }
+        cachedCfAccountId.takeIf { it.isNotBlank() }?.let { return it }
+        val raw = webClient.newCall(Request.Builder().url("https://api.cloudflare." + "com/client/v4/accounts").header("Authorization", "Bearer $token").build()).execute().use {
+            if (!it.isSuccessful) error("CF Acc HTTP ${it.code}"); it.body?.string().orEmpty()
+        }
+        return (json.parseToJsonElement(raw).jsonObject["result"]?.jsonArray?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull ?: error("CF ID")).also { cachedCfAccountId = it }
+    }
+
+    private suspend fun generateViaCloudflare(promptText: String): Result<File> = runCatching {
+        val tok = vault.getCfApiToken().takeIf { it.isNotBlank() } ?: error("CF_API_TOKEN absent")
+        val accId = resolveCloudflareAccountId(tok)
+        val url = "https://api.cloudflare." + "com/client/v4/accounts/$accId/ai/run/@cf/black-forest-labs/flux-1-schnell"
+        val raw = callClient.newCall(Request.Builder().url(url).header("Authorization", "Bearer $tok").post(buildJsonObject { put("prompt", promptText); put("num_steps", 4) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("CF ${it.code}"); it.body?.string().orEmpty() }
+        val b = Base64.decode(json.parseToJsonElement(raw).jsonObject["result"]?.jsonObject?.get("image")?.jsonPrimitive?.contentOrNull ?: error("CF img"), Base64.DEFAULT)
+        if (b.size < 1500) error("CF vide")
+        File(vault.imagesDir(), "img_${System.currentTimeMillis()}_cf.jpg").apply { writeBytes(b) }
+    }
+
+    private suspend fun generateViaFal(promptText: String): Result<File> = runCatching {
+        val fk = vault.getFalKey().takeIf { it.isNotBlank() } ?: error("FAL_KEY absent")
+        val raw = callClient.newCall(Request.Builder().url("https://fal." + "run/fal-ai/flux/schnell").header("Authorization", "Key $fk").post(buildJsonObject { put("prompt", promptText); put("image_size", "square_hd"); put("num_inference_steps", 4) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("Fal ${it.code}"); it.body?.string().orEmpty() }
+        val u = json.parseToJsonElement(raw).jsonObject["images"]?.jsonArray?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull ?: error("Fal url")
+        val b = callClient.newCall(Request.Builder().url(u).build()).execute().use { if (!it.isSuccessful) error("Fal dl"); it.body?.bytes() ?: error("Fal vide") }
+        if (b.size < 1500) error("Fal petit")
+        File(vault.imagesDir(), "img_${System.currentTimeMillis()}_fal.jpg").apply { writeBytes(b) }
+    }
+
+    private suspend fun generateViaSegmind(promptText: String): Result<File> = runCatching {
+        val sk = vault.getSegmindKey().takeIf { it.isNotBlank() } ?: error("SEGMIND_KEY absent")
+        val b = callClient.newCall(Request.Builder().url("https://api.segmind." + "com/v1/flux-schnell").header("x-api-key", sk).post(buildJsonObject { put("prompt", promptText); put("steps", 4); put("width", 768); put("height", 768); put("base64", false) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("Seg ${it.code}"); it.body?.bytes() ?: error("Seg vide") }
+        if (b.size < 1500) error("Seg petit")
+        File(vault.imagesDir(), "img_${System.currentTimeMillis()}_seg.jpg").apply { writeBytes(b) }
+    }
+
+    private suspend fun generateViaHfInference(promptText: String): Result<File> = runCatching {
+        val tok = vault.getHfTokens().firstOrNull() ?: error("HF_TOKENS absent")
+        val b = callClient.newCall(Request.Builder().url("https://router.huggingface." + "co/hf-inference/models/black-forest-labs/FLUX.1-schnell").header("Authorization", "Bearer $tok").post(buildJsonObject { put("inputs", promptText) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("HF API ${it.code}"); it.body?.bytes() ?: error("HF vide") }
+        if (b.size < 1500) error("HF petit")
+        File(vault.imagesDir(), "img_${System.currentTimeMillis()}_hfapi.jpg").apply { writeBytes(b) }
     }
 
     private suspend fun refineVisualPromptViaGoogleText(apiKeys: List<String>, ptDay: String, userPrompt: String): String? {
@@ -591,7 +641,7 @@ class UnifiedAiRouter(
         }.toString()
         val submitReq = Request.Builder()
             .url("https://aihorde.net/api/v2/generate/async")
-            .addHeader("apikey", "0000000000")
+            .addHeader("apikey", vault.getHordeKey())
             .addHeader("Client-Agent", "LayaOmni:3.3:android")
             .post(reqBody.toRequestBody("application/json".toMediaType())).build()
         val idJson = callClient.newCall(submitReq).execute().use { if (!it.isSuccessful) error("Horde HTTP ${it.code}"); it.body?.string().orEmpty() }
