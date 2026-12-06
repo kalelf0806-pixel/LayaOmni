@@ -55,6 +55,10 @@ Une seule phrase d'accroche choc de 15 mots maximum.
 
 [NARRATION]
 Rédige ici le texte intégral de la narration vocale en français (vise entre 4800 et 5300 caractères pour remplir un bloc audio complet de ~7800 tokens).
+IDENTITÉ DE LA CHAÎNE « L'ARCHIVE DE L'OMBRE » (OBLIGATOIRE) :
+- Tu incarnes le Gardien de « L'Archive de l'Ombre », un archiviste solitaire assis au fond d'une caverne silencieuse, éclairé par la flamme vacillante d'une bougie, feuilletant un vieux grimoire relié de cuir pour révéler les créatures oubliées du bestiaire.
+- Ton ton est sombre, mystique, grave, lent et hypnotique (écrit pour la voix profonde de Charon). Fais ressentir l'ouverture du grimoire, l'odeur de l'encre ancienne et le frisson des siècles, tout en restant 100 % fidèle aux faits historiques et folkloriques.
+- Pour chaque plan de [SCENES], intègre l'esthétique sombre de la chaîne : candlelit cavern, aged leather grimoire, chiaroscuro candlelight, dark gothic folklore, deep shadows, 8k.
 RÈGLES STRICTES POUR [NARRATION] :
 - Uniquement des phrases parlées fluides et naturelles prêtes à être lues à voix haute.
 - Zéro titre, zéro didascalie, zéro astérisque, zéro crochet, zéro hashtag, zéro JSON."""
@@ -84,20 +88,20 @@ RÈGLES STRICTES POUR [NARRATION] :
                 if (parts.size >= 3 && parts[2].length > 8) SceneBeat(parts[0], parts[1], parts[2]) else null
             }
         val defaultBeats = listOf(
-            SceneBeat("00:00", "$topic — Ouverture", "Epic cinematic wide shot introducing $topic, dramatic atmosphere, ultra detailed, 8k"),
-            SceneBeat("00:30", "$topic — Origines", "Ancient historical origins of $topic, atmospheric cinematic lighting, 8k"),
-            SceneBeat("01:00", "$topic — Le Mythe", "Dramatic close-up illustration of $topic in full glory, volumetric fog, 8k"),
-            SceneBeat("01:30", "$topic — Le Tournant", "Heroic confrontation and turning point of $topic, golden dramatic rays, 8k"),
-            SceneBeat("02:00", "$topic — La Légende", "Medieval illuminated chronicle and historic architecture linked to $topic, 8k"),
-            SceneBeat("02:30", "$topic — L'Héritage", "Cultural symbol and heritage of $topic across centuries, cinematic art, 8k"),
-            SceneBeat("03:00", "$topic — Renaissance Moderne", "Modern artistic and literary tribute to $topic, moody studio lighting, 8k"),
-            SceneBeat("03:30", "$topic — Éternité", "Final majestic panoramic view celebrating $topic at dusk, 8k")
+            SceneBeat("00:00", "$topic — L'Archive s'ouvre", "Mysterious hooded archivist inside a dark stone cavern illuminated by a single dripping candle, opening a massive ancient leather-bound grimoire, chiaroscuro lighting, 8k"),
+            SceneBeat("00:20", "$topic — Les pages jaunies", "Extreme close-up of weathered parchment pages turning by candlelight, intricate medieval ink drawings and Latin calligraphy about $topic, deep shadows, 8k"),
+            SceneBeat("00:40", "$topic — L'ombre dans la caverne", "Flickering candlelight casting towering monstrous shadows of $topic across damp cavern walls, dark gothic mysticism, 8k"),
+            SceneBeat("01:00", "$topic — L'apparition de la bête", "Dark cinematic portrait of $topic emerging from pitch-black mist, glowing eyes, chiaroscuro rim light, dark folklore, 8k"),
+            SceneBeat("01:20", "$topic — Les anciens récits", "Ancient stone ruins and forgotten sanctuary haunted by $topic at midnight, fog and moonlight, dark gothic atmosphere, 8k"),
+            SceneBeat("01:40", "$topic — La terreur des hommes", "Medieval villagers holding trembling torches in dark narrow alleys as the shadow of $topic passes overhead, moody chiaroscuro, 8k"),
+            SceneBeat("02:00", "$topic — Le rituel oublié", "Lone mystic figure standing in a shadowy stone circle facing $topic, arcane relic glowing faintly in the dark, 8k"),
+            SceneBeat("02:20", "$topic — Le sceau du grimoire", "Ancient wax seal and iron clasp on an occult bestiary tome beside a burning candle in a dark cave, 8k")
         )
         val extraBeats = listOf(
-            SceneBeat("02:40", "$topic — Les chroniques", "Illuminated medieval chronicle depicting $topic, gold leaf details, 8k"),
-            SceneBeat("03:00", "$topic — La mémoire de pierre", "Gothic cathedral stonework and sculpted figure of $topic, dramatic sunlight, 8k"),
-            SceneBeat("03:20", "$topic — L'héritage culturel", "Modern cultural tribute and golden trophy inspired by $topic, cinema lighting, 8k"),
-            SceneBeat("03:40", "$topic — Éternité", "Majestic panoramic dusk view celebrating $topic, 8k")
+            SceneBeat("02:40", "$topic — L'enluminure maudite", "Hand-drawn dark medieval bestiary illustration of $topic on aged vellum illuminated by warm candle flame, 8k"),
+            SceneBeat("03:00", "$topic — La pierre gravée", "Weathered gothic gargoyle and bas-relief carving of $topic shrouded in nocturnal mist, 8k"),
+            SceneBeat("03:20", "$topic — Le murmure des siècles", "Archivist hand tracing faded runes in the open grimoire with candle wax dripping beside it, dark cavern background, 8k"),
+            SceneBeat("03:40", "$topic — L'Archive se referme", "Heavy ancient grimoire closing slowly in a dark cavern as the last candle flame flickers out in smoke, 8k")
         )
         val scenes = (scenesRaw + defaultBeats + extraBeats).take(12)
 
@@ -169,7 +173,7 @@ RÈGLES STRICTES POUR [NARRATION] :
         val generatedImgs = slots.filterNotNull()
 
         val mdReport = buildString {
-            append("# 🎬 Dossier Studio TikTok : $topic$nl$nl")
+            append("# 🕯️ L'Archive de l'Ombre — Dossier Bestiaire : $topic$nl$nl")
             append("**Accroche (Hook) :** $hook$nl")
             append("**Dossier projet :** `LayaOmni/Studio/${studioDir.name}/`$nl$nl")
             append("## 🎙️ Pistes Audio Générées (${generatedAudios.size} bloc(s) calibrés ~7800 tokens)$nl")
