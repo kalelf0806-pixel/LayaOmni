@@ -65,7 +65,7 @@ class UnifiedAiRouter(
     private val polliMutex = Mutex()
     private val hfSpaceMutex = Mutex()
     private val hordeMutex = Mutex()
-    @Volatile private var cachedPollinationsModels: Pair<Long, List<String>> = 0L to listOf("sana")
+    @Volatile private var cachedPollinationsModels: Pair<Long, List<String>> = 0L to listOf("flux", "turbo")
     @Volatile private var cachedCfAccountId: String = ""
     private val callClient = http.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -535,11 +535,18 @@ class UnifiedAiRouter(
         val isFantasy = Regex("""\b(dragon|graoully|monster|myth|legend|medieval|fantasy|knight|cathedral|magic|demon|castle)\b""", RegexOption.IGNORE_CASE).containsMatchIn("$prompt $refinedPrompt")
         val isPhotoReal = !isFantasy && Regex("""\b(voiture|car|auto|moto|avion|renard|fox|animal|chien|chat|cheval|oiseau|loup|paysage|for[êe]t|montagne|mer|plage|produit|objet|photo|r[eé]aliste|photorealistic)\b""", RegexOption.IGNORE_CASE).containsMatchIn("$prompt $refinedPrompt")
 
-        val allEngines = if (isPhotoReal) {
-            listOf("POLLI_SANA", "HF_FLUX_DEV", "HF_SD35", "AI_HORDE", "HF_QWEN_IMAGE", "HF_FLUX_SCHNELL")
+        val paidFreeEngines = buildList {
+            if (vault.getCfApiToken().isNotBlank()) add("CF_FLUX")
+            if (vault.getFalKey().isNotBlank()) add("FAL_FLUX")
+            if (vault.getSegmindKey().isNotBlank()) add("SEGMIND_FLUX")
+            if (vault.getHfTokens().isNotEmpty()) add("HF_API_FLUX")
+        }
+        val baseEngines = if (isPhotoReal) {
+            listOf("POLLI_SANA", "HF_FLUX_SCHNELL", "AI_HORDE", "HF_SD35", "HF_FLUX_DEV", "HF_QWEN_IMAGE")
         } else {
             listOf("POLLI_SANA", "HF_FLUX_SCHNELL", "HF_SD35", "HF_FLUX_MERGED", "AI_HORDE", "HF_FLUX_DEV")
         }
+        val allEngines = paidFreeEngines + baseEngines
         val slot = (imageRoundRobinCounter.getAndIncrement() and 0x7FFFFFFF) % allEngines.size
         val providersOrder = allEngines.drop(slot) + allEngines.take(slot)
         val errors = mutableListOf<String>()
@@ -602,9 +609,15 @@ class UnifiedAiRouter(
         val base = "https://$sub." + "hf.space"; val cleanEp = ep.trimStart('/'); val hfTok = vault.getHfTokens().randomOrNull()
         val callRaw = callClient.newCall(Request.Builder().url("$base/gradio_api/call/$cleanEp").header("User-Agent", "LayaOmni/1.0").apply { if (!hfTok.isNullOrBlank()) header("Authorization", "Bearer $hfTok") }.post(buildJsonObject { put("data", dataArray) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("$tag HTTP ${it.code}"); it.body?.string().orEmpty() }
         val eid = json.parseToJsonElement(callRaw).jsonObject["event_id"]?.jsonPrimitive?.contentOrNull ?: error("$tag eid")
-        val sse = callClient.newCall(Request.Builder().url("$base/gradio_api/call/$cleanEp/$eid").header("User-Agent", "LayaOmni/1.0").apply { if (!hfTok.isNullOrBlank()) header("Authorization", "Bearer $hfTok") }.build()).execute().use { if (!it.isSuccessful) error("$tag SSE"); it.body?.string().orEmpty() }
+        val sse = callClient.newCall(Request.Builder().url("$base/gradio_api/call/$cleanEp/$eid").header("User-Agent", "LayaOmni/1.0").apply { if (!hfTok.isNullOrBlank()) header("Authorization", "Bearer $hfTok") }.build()).execute().use { if (!it.isSuccessful) error("$tag SSE ${it.code}"); it.body?.string().orEmpty() }
+        if ("event: error" in sse) error("$tag ZeroGPU/Queue")
         val u = Regex("""https://[^"'\s]+\.(?:webp|png|jpg|jpeg)""").find(sse)?.value ?: Regex(""""url"\s*:\s*"([^"]+)"""").find(sse)?.groupValues?.get(1) ?: error("$tag url")
-        val full = if (u.startsWith("http")) u else "$base/gradio_api/file=${u.trimStart('/')}"
+        val full = when {
+            u.startsWith("http") -> u
+            u.startsWith("/gradio_api/") || u.startsWith("gradio_api/") -> "$base/${u.trimStart('/')}"
+            u.startsWith("/file=") -> "$base/gradio_api$u"
+            else -> "$base/gradio_api/file=${u.trimStart('/')}"
+        }
         val b = callClient.newCall(Request.Builder().url(full).build()).execute().use { if (!it.isSuccessful) error("$tag dl"); it.body?.bytes() ?: error("$tag vide") }
         if (b.size < 1500) error("$tag petit")
         File(vault.imagesDir(), "img_${System.currentTimeMillis()}_$tag.webp").apply { writeBytes(b) }
@@ -691,7 +704,7 @@ class UnifiedAiRouter(
         val reqBody = buildJsonObject {
             put("prompt", if (photoStyle) "${promptText.take(360)}, photorealistic, 8k uhd, sharp focus" else promptText.take(400))
             if (photoStyle) put("models", buildJsonArray { add(JsonPrimitive("AlbedoBase XL (SDXL)")); add(JsonPrimitive("Deliberate")) })
-            put("params", buildJsonObject { put("width", 640); put("height", 640); put("steps", 22) })
+            put("params", buildJsonObject { put("width", 512); put("height", 512); put("steps", 18) })
         }.toString()
         val submitReq = Request.Builder()
             .url("https://aihorde.net/api/v2/generate/async")
@@ -700,7 +713,7 @@ class UnifiedAiRouter(
             .post(reqBody.toRequestBody("application/json".toMediaType())).build()
         val idJson = callClient.newCall(submitReq).execute().use { if (!it.isSuccessful) error("Horde HTTP ${it.code}"); it.body?.string().orEmpty() }
         val jobId = json.parseToJsonElement(idJson).jsonObject["id"]?.jsonPrimitive?.contentOrNull ?: error("Horde ID absent")
-        for (i in 1..15) {
+        for (i in 1..20) {
             delay(2_000L)
             val chk = webClient.newCall(Request.Builder().url("https://aihorde.net/api/v2/generate/check/$jobId").build())
                 .execute().use { it.body?.string().orEmpty() }
@@ -998,11 +1011,9 @@ Question : ${prompt.take(450)}""")
                 chunks += text.substring(idx)
                 break
             }
-            val splitAt = text.lastIndexOf('
-', end).takeIf { it > idx + maxCharsPerChunk / 2 } ?: end
+            val splitAt = text.lastIndexOf('\n', end).takeIf { it > idx + maxCharsPerChunk / 2 } ?: end
             chunks += text.substring(idx, splitAt)
-            idx = if (splitAt < end && text[splitAt] == '
-') splitAt + 1 else splitAt
+            idx = if (splitAt < end && text[splitAt] == '\n') splitAt + 1 else splitAt
         }
         return chunks.filter { it.isNotBlank() }
     }
