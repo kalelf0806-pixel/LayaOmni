@@ -472,200 +472,80 @@ class UnifiedAiRouter(
             googleImageCooldownUntil = System.currentTimeMillis() + 600_000L
         }
 
-        // 2. Tourniquet intelligent multi-sources (0 brute-force : HuggingFace FLUX.1 + Pollinations Flux + Pollinations Turbo + AI Horde)
+        // 2. Tourniquet parallele 8 moteurs gratuits (6 Spaces HF + Pollinations Sana + AI Horde)
         onProgress?.invoke("Optimisation du prompt visuel...")
         val cleanUserP = prompt.replace(Regex("""^g[eé]n[eè]re\s+une\s+image\s*:\s*""", RegexOption.IGNORE_CASE), "").trim()
         val alreadyEnglish = Regex("""\b(the|and|with|cinematic|dramatic|detailed|lighting|scene|dragon|medieval|8k|photorealistic)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleanUserP)
         val refinedPrompt = if (alreadyEnglish) cleanUserP else (refineVisualPromptViaGoogleText(apiKeys, ptDay, cleanUserP) ?: cleanUserP)
-        val isFantasyOrLegend = Regex("""\b(dragon|graoully|monster|myth|legend|medieval|fantasy|knight|cathedral|magic|demon|castle)\b""", RegexOption.IGNORE_CASE).containsMatchIn("$prompt $refinedPrompt")
-        val isPhotoReal = !isFantasyOrLegend && Regex(
-            """\b(voiture|car|auto|moto|avion|renard|fox|animal|chien|chat|cheval|oiseau|loup|paysage|for[êe]t|montagne|mer|plage|produit|objet|photo|r[eé]aliste|photorealistic|portrait d['’]un homme|portrait d['’]une femme)\b""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn("$prompt $refinedPrompt")
+        val isFantasy = Regex("""\b(dragon|graoully|monster|myth|legend|medieval|fantasy|knight|cathedral|magic|demon|castle)\b""", RegexOption.IGNORE_CASE).containsMatchIn("$prompt $refinedPrompt")
+        val isPhotoReal = !isFantasy && Regex("""\b(voiture|car|auto|moto|avion|renard|fox|animal|chien|chat|cheval|oiseau|loup|paysage|for[êe]t|montagne|mer|plage|produit|objet|photo|r[eé]aliste|photorealistic)\b""", RegexOption.IGNORE_CASE).containsMatchIn("$prompt $refinedPrompt")
 
-        val slot = imageRoundRobinCounter.getAndIncrement()
-        val providersOrder = when {
-            isPhotoReal -> listOf("AI_HORDE", "HF_SD35", "HF_FLUX", "POLLI_FLUX", "POLLI_TURBO")
-            slot % 4 == 0 -> listOf("HF_FLUX", "HF_SD35", "POLLI_FLUX", "POLLI_TURBO", "AI_HORDE")
-            slot % 4 == 1 -> listOf("HF_SD35", "POLLI_FLUX", "HF_FLUX", "AI_HORDE", "POLLI_TURBO")
-            slot % 4 == 2 -> listOf("POLLI_FLUX", "HF_FLUX", "HF_SD35", "POLLI_TURBO", "AI_HORDE")
-            else -> listOf("POLLI_TURBO", "HF_SD35", "HF_FLUX", "POLLI_FLUX", "AI_HORDE")
-        }
-
+        val allEngines = if (isPhotoReal) listOf("HF_FLUX_DEV", "HF_Z_IMAGE", "HF_QWEN_IMAGE", "AI_HORDE", "HF_SD35", "HF_FLUX_MERGED", "HF_FLUX_SCHNELL", "POLLI_SANA")
+        else listOf("HF_FLUX_SCHNELL", "HF_SD35", "HF_FLUX_MERGED", "HF_Z_IMAGE", "HF_QWEN_IMAGE", "HF_FLUX_DEV", "POLLI_SANA", "AI_HORDE")
+        val slot = (imageRoundRobinCounter.getAndIncrement() and 0x7FFFFFFF) % allEngines.size
+        val providersOrder = allEngines.drop(slot) + allEngines.take(slot)
         val errors = mutableListOf<String>()
         for (prov in providersOrder) {
-            when (prov) {
-                "HF_SD35" -> {
-                    onProgress?.invoke("Génération HuggingFace SD 3.5 Turbo...")
-                    val sdRes = generateViaHuggingFaceSd35(refinedPrompt)
-                    if (sdRes.isSuccess) {
-                        val file = sdRes.getOrThrow()
-                        return Result.success(
-                            RouterResponse(
-                                text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(via HuggingFace SD 3.5 Turbo)*.\n\n**Prompt :** $refinedPrompt",
-                                modelUsed = "HuggingFace SD 3.5 Turbo",
-                                generatedImagePath = file.absolutePath
-                            )
-                        )
+            val genRes = dispatchSingleImageEngine(prov, refinedPrompt, isPhotoReal, onProgress)
+            if (genRes.isSuccess) {
+                val (label, file) = genRes.getOrThrow()
+                return Result.success(RouterResponse("Image générée dans `Download/LayaOmni/Images/${file.name}` *(via $label)*.", label, file.absolutePath))
+            }
+            errors += "$prov(${genRes.exceptionOrNull()?.message})"
+        }
+        return Result.failure(IllegalStateException("Échec 8 générateurs : ${errors.joinToString(" | ")}"))
+    }
+
+    private suspend fun dispatchSingleImageEngine(prov: String, prompt: String, isPhoto: Boolean, onProgress: ((String) -> Unit)?): Result<Pair<String, File>> {
+        val sd = (System.currentTimeMillis() % 2147483647L).toInt()
+        val tx = prompt.take(380)
+        return when (prov) {
+            "HF_FLUX_SCHNELL" -> { onProgress?.invoke("HF FLUX.1-schnell..."); callGradioInfer("black-forest-labs-flux-1-schnell", "/infer", "flux_s", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive(768)); add(JsonPrimitive(768)); add(JsonPrimitive(4)) }).map { "HF FLUX.1-schnell" to it } }
+            "HF_SD35" -> { onProgress?.invoke("HF SD 3.5 Turbo..."); callGradioInfer("stabilityai-stable-diffusion-3-5-large-turbo", "/infer", "sd35", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive("")); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive(768)); add(JsonPrimitive(768)); add(JsonPrimitive(0.0)); add(JsonPrimitive(4)) }).map { "HF SD 3.5 Turbo" to it } }
+            "HF_FLUX_MERGED" -> { onProgress?.invoke("HF FLUX.1-merged..."); callGradioInfer("multimodalart-flux-1-merged", "/infer", "flux_m", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive(768)); add(JsonPrimitive(768)); add(JsonPrimitive(3.5)); add(JsonPrimitive(8)) }).map { "HF FLUX.1-merged" to it } }
+            "HF_FLUX_DEV" -> { onProgress?.invoke("HF FLUX.1-dev..."); callGradioInfer("black-forest-labs-flux-1-dev", "/infer", "flux_d", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive(768)); add(JsonPrimitive(768)); add(JsonPrimitive(3.5)); add(JsonPrimitive(20)) }).map { "HF FLUX.1-dev" to it } }
+            "HF_Z_IMAGE" -> { onProgress?.invoke("HF Z-Image-Turbo..."); callGradioInfer("tongyi-mai-z-image-turbo", "/generate", "z_img", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive("1024x1024 ( 1:1 )")); add(JsonPrimitive(sd)); add(JsonPrimitive(8)); add(JsonPrimitive(3.0)); add(JsonPrimitive(true)); add(buildJsonArray {}) }).map { "HF Z-Image-Turbo" to it } }
+            "HF_QWEN_IMAGE" -> { onProgress?.invoke("HF Qwen-Image..."); callGradioInfer("qwen-qwen-image", "/infer", "qwen", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive("1:1")); add(JsonPrimitive(4.0)); add(JsonPrimitive(24)); add(JsonPrimitive(true)) }).map { "HF Qwen-Image" to it } }
+            "POLLI_SANA" -> {
+                val pm = discoverPollinationsModels().first()
+                val w = (lastPollinationsCallMs + 5_500L - System.currentTimeMillis()).coerceAtLeast(0L)
+                if (w > 0L) delay(w); lastPollinationsCallMs = System.currentTimeMillis()
+                onProgress?.invoke("Pollinations ($pm)...")
+                val url = "https://image." + "pollinations.ai/prompt/${URLEncoder.encode(prompt.take(350), "UTF-8")}?model=$pm&width=768&height=768&seed=${sd % 999999}&nologo=true"
+                runCatching {
+                    callClient.newCall(Request.Builder().url(url).header("User-Agent", "LayaOmni/1.0").build()).execute().use { r ->
+                        if (!r.isSuccessful) error("HTTP ${r.code}")
+                        val b = r.body?.bytes() ?: error("Vide"); if (b.size < 1500) error("Petit")
+                        "Pollinations $pm" to File(vault.imagesDir(), "img_${System.currentTimeMillis()}_$pm.jpg").apply { writeBytes(b) }
                     }
-                    errors += "HF-SD35(${sdRes.exceptionOrNull()?.message})"
-                }
-                "HF_FLUX" -> {
-                    onProgress?.invoke("Génération HuggingFace FLUX.1...")
-                    val hfRes = generateViaHuggingFaceSpace(refinedPrompt)
-                    if (hfRes.isSuccess) {
-                        val file = hfRes.getOrThrow()
-                        return Result.success(
-                            RouterResponse(
-                                text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(via HuggingFace FLUX.1-schnell)*.\n\n**Prompt :** $refinedPrompt",
-                                modelUsed = "HuggingFace FLUX.1-schnell",
-                                generatedImagePath = file.absolutePath
-                            )
-                        )
-                    }
-                    errors += "HF(${hfRes.exceptionOrNull()?.message})"
-                }
-                "POLLI_FLUX", "POLLI_TURBO" -> {
-                    val livePolli = discoverPollinationsModels()
-                    val pModel = if (prov == "POLLI_FLUX") livePolli.first() else livePolli.last()
-                    val nowP = System.currentTimeMillis()
-                    val waitP = (lastPollinationsCallMs + 5_500L - nowP).coerceAtLeast(0L)
-                    if (waitP > 0L) delay(waitP)
-                    lastPollinationsCallMs = System.currentTimeMillis()
-                    onProgress?.invoke("Génération Pollinations ($pModel)...")
-                    val enc = URLEncoder.encode(refinedPrompt.take(350), "UTF-8")
-                    val seed = (System.currentTimeMillis() % 999999L).toInt()
-                    val url = "https://image." + "pollinations.ai/prompt/$enc?model=$pModel&width=768&height=768&seed=$seed&nologo=true"
-                    val polliRes = runCatching {
-                        val req = Request.Builder().url(url).header("User-Agent", "LayaOmni/1.0").build()
-                        callClient.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                            val bytes = resp.body?.bytes() ?: error("Corps vide")
-                            if (bytes.size < 1500) error("Image invalide")
-                            File(vault.imagesDir(), "img_${System.currentTimeMillis()}_$pModel.jpg").apply { writeBytes(bytes) }
-                        }
-                    }
-                    if (polliRes.isSuccess) {
-                        val file = polliRes.getOrThrow()
-                        return Result.success(
-                            RouterResponse(
-                                text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(via Pollinations $pModel)*.\n\n**Prompt :** $refinedPrompt",
-                                modelUsed = "Pollinations $pModel",
-                                generatedImagePath = file.absolutePath
-                            )
-                        )
-                    }
-                    errors += "Polli-$pModel(${polliRes.exceptionOrNull()?.message})"
-                }
-                "AI_HORDE" -> {
-                    onProgress?.invoke("Génération AI Horde HD...")
-                    val hordeFile = generateViaAiHorde(refinedPrompt, photoStyle = isPhotoReal)
-                    if (hordeFile.isSuccess) {
-                        val file = hordeFile.getOrThrow()
-                        return Result.success(
-                            RouterResponse(
-                                text = "Image générée dans `Download/LayaOmni/Images/${file.name}` *(via AI Horde HD)*.\n\n**Prompt :** $refinedPrompt",
-                                modelUsed = "AI Horde HD",
-                                generatedImagePath = file.absolutePath
-                            )
-                        )
-                    }
-                    errors += "Horde(${hordeFile.exceptionOrNull()?.message})"
                 }
             }
+            else -> { onProgress?.invoke("AI Horde HD..."); generateViaAiHorde(prompt, photoStyle = isPhoto).map { "AI Horde HD" to it } }
         }
-        return Result.failure(IllegalStateException("Échec multi-générateurs : ${errors.joinToString(" | ")}"))
     }
 
     private fun discoverPollinationsModels(): List<String> {
         val now = System.currentTimeMillis()
-        if (now - cachedPollinationsModels.first < 300_000L && cachedPollinationsModels.second.isNotEmpty()) {
-            return cachedPollinationsModels.second
-        }
-        val fetched = runCatching {
-            val req = Request.Builder().url("https://image." + "pollinations.ai/models").header("User-Agent", "LayaOmni/1.0").build()
-            webClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) emptyList()
-                else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull }.filter { it.isNotBlank() }
+        if (now - cachedPollinationsModels.first < 300_000L && cachedPollinationsModels.second.isNotEmpty()) return cachedPollinationsModels.second
+        val f = runCatching {
+            webClient.newCall(Request.Builder().url("https://image." + "pollinations.ai/models").header("User-Agent", "LayaOmni/1.0").build()).execute().use { r ->
+                if (!r.isSuccessful) emptyList() else json.parseToJsonElement(r.body?.string().orEmpty()).jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull }.filter { it.isNotBlank() }
             }
         }.getOrDefault(emptyList())
-        if (fetched.isNotEmpty()) cachedPollinationsModels = now to fetched
+        if (f.isNotEmpty()) cachedPollinationsModels = now to f
         return cachedPollinationsModels.second
     }
 
-    private suspend fun generateViaHuggingFaceSd35(promptText: String): Result<File> = runCatching {
-        val base = "https://stabilityai-stable-diffusion-3-5-large-turbo." + "hf.space"
-        val seed = (System.currentTimeMillis() % 2147483647L).toInt()
-        val payload = buildJsonObject {
-            put("data", buildJsonArray {
-                add(JsonPrimitive(promptText.take(380)))
-                add(JsonPrimitive(""))
-                add(JsonPrimitive(seed))
-                add(JsonPrimitive(true))
-                add(JsonPrimitive(768))
-                add(JsonPrimitive(768))
-                add(JsonPrimitive(0.0))
-                add(JsonPrimitive(4))
-            })
-        }.toString()
-        val callRaw = callClient.newCall(
-            Request.Builder().url("$base/gradio_api/call/infer").header("User-Agent", "LayaOmni/1.0")
-                .post(payload.toRequestBody("application/json".toMediaType())).build()
-        ).execute().use { if (!it.isSuccessful) error("SD35 HTTP ${it.code}"); it.body?.string().orEmpty() }
-        val eventId = json.parseToJsonElement(callRaw).jsonObject["event_id"]?.jsonPrimitive?.contentOrNull ?: error("SD35 event_id absent")
-        val sseRaw = callClient.newCall(
-            Request.Builder().url("$base/gradio_api/call/infer/$eventId").header("User-Agent", "LayaOmni/1.0").build()
-        ).execute().use { if (!it.isSuccessful) error("SD35 SSE HTTP ${it.code}"); it.body?.string().orEmpty() }
-        val imgUrl = Regex("""https://[^"'\s]+\.(?:webp|png|jpg|jpeg)""").find(sseRaw)?.value
-            ?: Regex(""""url"\s*:\s*"([^"]+)"""").find(sseRaw)?.groupValues?.get(1) ?: error("SD35 URL absente")
-        val fullUrl = if (imgUrl.startsWith("http")) imgUrl else "$base/gradio_api/file=${imgUrl.trimStart('/')}"
-        val bytes = callClient.newCall(Request.Builder().url(fullUrl).build()).execute().use {
-            if (!it.isSuccessful) error("SD35 DL HTTP ${it.code}"); it.body?.bytes() ?: error("SD35 vide")
-        }
-        if (bytes.size < 1500) error("SD35 image trop petite")
-        File(vault.imagesDir(), "img_${System.currentTimeMillis()}_sd35.webp").apply { writeBytes(bytes) }
-    }
-
-    private suspend fun generateViaHuggingFaceSpace(promptText: String): Result<File> = runCatching {
-        val base = "https://black-forest-labs-flux-1-schnell." + "hf.space"
-        val seed = (System.currentTimeMillis() % 2147483647L).toInt()
-        val payload = buildJsonObject {
-            put("data", buildJsonArray {
-                add(JsonPrimitive(promptText.take(380)))
-                add(JsonPrimitive(seed))
-                add(JsonPrimitive(true))
-                add(JsonPrimitive(768))
-                add(JsonPrimitive(768))
-                add(JsonPrimitive(4))
-            })
-        }.toString()
-        val callReq = Request.Builder()
-            .url("$base/gradio_api/call/infer")
-            .header("User-Agent", "LayaOmni/1.0")
-            .post(payload.toRequestBody("application/json".toMediaType()))
-            .build()
-        val callRaw = callClient.newCall(callReq).execute().use {
-            if (!it.isSuccessful) error("HF HTTP ${it.code}")
-            it.body?.string().orEmpty()
-        }
-        val eventId = json.parseToJsonElement(callRaw).jsonObject["event_id"]?.jsonPrimitive?.contentOrNull
-            ?: error("HF event_id absent")
-        val sseRaw = callClient.newCall(
-            Request.Builder().url("$base/gradio_api/call/infer/$eventId").header("User-Agent", "LayaOmni/1.0").build()
-        ).execute().use {
-            if (!it.isSuccessful) error("HF SSE HTTP ${it.code}")
-            it.body?.string().orEmpty()
-        }
-        val imgUrl = Regex("""https://[^"'\s]+\.(?:webp|png|jpg|jpeg)""").find(sseRaw)?.value
-            ?: Regex(""""url"\s*:\s*"([^"]+)"""").find(sseRaw)?.groupValues?.get(1)
-            ?: error("HF URL image absente")
-        val fullUrl = if (imgUrl.startsWith("http")) imgUrl else "$base/gradio_api/file=${imgUrl.trimStart('/')}"
-        val bytes = callClient.newCall(Request.Builder().url(fullUrl).build()).execute().use {
-            if (!it.isSuccessful) error("HF DL HTTP ${it.code}")
-            it.body?.bytes() ?: error("HF image vide")
-        }
-        if (bytes.size < 1500) error("HF image trop petite")
-        File(vault.imagesDir(), "img_${System.currentTimeMillis()}_hf.webp").apply { writeBytes(bytes) }
+    private suspend fun callGradioInfer(sub: String, ep: String, tag: String, dataArray: JsonArray): Result<File> = runCatching {
+        val base = "https://$sub." + "hf.space"; val cleanEp = ep.trimStart('/')
+        val callRaw = callClient.newCall(Request.Builder().url("$base/gradio_api/call/$cleanEp").header("User-Agent", "LayaOmni/1.0").post(buildJsonObject { put("data", dataArray) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("$tag HTTP ${it.code}"); it.body?.string().orEmpty() }
+        val eid = json.parseToJsonElement(callRaw).jsonObject["event_id"]?.jsonPrimitive?.contentOrNull ?: error("$tag eid")
+        val sse = callClient.newCall(Request.Builder().url("$base/gradio_api/call/$cleanEp/$eid").header("User-Agent", "LayaOmni/1.0").build()).execute().use { if (!it.isSuccessful) error("$tag SSE"); it.body?.string().orEmpty() }
+        val u = Regex("""https://[^"'\s]+\.(?:webp|png|jpg|jpeg)""").find(sse)?.value ?: Regex(""""url"\s*:\s*"([^"]+)"""").find(sse)?.groupValues?.get(1) ?: error("$tag url")
+        val full = if (u.startsWith("http")) u else "$base/gradio_api/file=${u.trimStart('/')}"
+        val b = callClient.newCall(Request.Builder().url(full).build()).execute().use { if (!it.isSuccessful) error("$tag dl"); it.body?.bytes() ?: error("$tag vide") }
+        if (b.size < 1500) error("$tag petit")
+        File(vault.imagesDir(), "img_${System.currentTimeMillis()}_$tag.webp").apply { writeBytes(b) }
     }
 
     private suspend fun refineVisualPromptViaGoogleText(apiKeys: List<String>, ptDay: String, userPrompt: String): String? {

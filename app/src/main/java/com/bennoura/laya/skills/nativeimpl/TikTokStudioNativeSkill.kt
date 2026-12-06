@@ -5,6 +5,9 @@ import com.bennoura.laya.skills.core.NativeSkill
 import com.bennoura.laya.skills.core.SkillContext
 import com.bennoura.laya.skills.core.SkillResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -36,15 +39,19 @@ Rédige un dossier documentaire captivant en respectant STRICTEMENT ce format à
 [HOOK]
 Une seule phrase d'accroche choc de 15 mots maximum.
 
-[SCENES] (OBLIGATOIRE : écris exactement 8 lignes numérotées de 00:00 à 03:30)
-00:00 | Moment fort 1 | Detailed English visual prompt for scene 1
-00:30 | Moment fort 2 | Detailed English visual prompt for scene 2
-01:00 | Moment fort 3 | Detailed English visual prompt for scene 3
-01:30 | Moment fort 4 | Detailed English visual prompt for scene 4
-02:00 | Moment fort 5 | Detailed English visual prompt for scene 5
-02:30 | Moment fort 6 | Detailed English visual prompt for scene 6
-03:00 | Moment fort 7 | Detailed English visual prompt for scene 7
-03:30 | Moment fort 8 | Detailed English visual prompt for scene 8
+[SCENES] (OBLIGATOIRE : écris exactement 12 plans visuels numérotés de 00:00 à 03:40, un plan toutes les 20 secondes)
+00:00 | Plan 1 | Detailed English visual prompt for shot 1
+00:20 | Plan 2 | Detailed English visual prompt for shot 2
+00:40 | Plan 3 | Detailed English visual prompt for shot 3
+01:00 | Plan 4 | Detailed English visual prompt for shot 4
+01:20 | Plan 5 | Detailed English visual prompt for shot 5
+01:40 | Plan 6 | Detailed English visual prompt for shot 6
+02:00 | Plan 7 | Detailed English visual prompt for shot 7
+02:20 | Plan 8 | Detailed English visual prompt for shot 8
+02:40 | Plan 9 | Detailed English visual prompt for shot 9
+03:00 | Plan 10 | Detailed English visual prompt for shot 10
+03:20 | Plan 11 | Detailed English visual prompt for shot 11
+03:40 | Plan 12 | Detailed English visual prompt for shot 12
 
 [NARRATION]
 Rédige ici le texte intégral de la narration vocale en français (vise entre 4800 et 5300 caractères pour remplir un bloc audio complet de ~7800 tokens).
@@ -86,7 +93,13 @@ RÈGLES STRICTES POUR [NARRATION] :
             SceneBeat("03:00", "$topic — Renaissance Moderne", "Modern artistic and literary tribute to $topic, moody studio lighting, 8k"),
             SceneBeat("03:30", "$topic — Éternité", "Final majestic panoramic view celebrating $topic at dusk, 8k")
         )
-        val scenes = (scenesRaw + defaultBeats.drop(scenesRaw.size)).take(8)
+        val extraBeats = listOf(
+            SceneBeat("02:40", "$topic — Les chroniques", "Illuminated medieval chronicle depicting $topic, gold leaf details, 8k"),
+            SceneBeat("03:00", "$topic — La mémoire de pierre", "Gothic cathedral stonework and sculpted figure of $topic, dramatic sunlight, 8k"),
+            SceneBeat("03:20", "$topic — L'héritage culturel", "Modern cultural tribute and golden trophy inspired by $topic, cinema lighting, 8k"),
+            SceneBeat("03:40", "$topic — Éternité", "Majestic panoramic dusk view celebrating $topic, 8k")
+        )
+        val scenes = (scenesRaw + defaultBeats + extraBeats).take(12)
 
         var narration = raw.substringAfter("[NARRATION]", raw)
             .replace(Regex("""[*#\[\]`~_>]+"""), " ")
@@ -126,24 +139,34 @@ RÈGLES STRICTES POUR [NARRATION] :
             }
         }
 
-        val generatedImgs = mutableListOf<String>()
-        scenes.take(8).forEachIndexed { idx, sc ->
-            val imgRes = ctx.aiRouter.generate(
-                prompt = "Génère une image : ${sc.visualPrompt}",
-                mode = AiMode.FAST_ECONOMY,
-                enableOrchestrator = true
-            ).getOrNull()
-            val imgPath = imgRes?.generatedImagePath
-            if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
-                val ext = File(imgPath).extension.ifBlank { "jpg" }
-                val destImg = File(studioDir, "scene_${idx + 1}.$ext")
-                if (!File(imgPath).renameTo(destImg)) {
-                    File(imgPath).copyTo(destImg, overwrite = true)
-                    File(imgPath).delete()
+        val slots = arrayOfNulls<String>(scenes.size)
+        suspend fun renderBatch(indices: List<Int>) = coroutineScope {
+            indices.map { idx ->
+                async {
+                    val sc = scenes[idx]
+                    val imgRes = ctx.aiRouter.generate(
+                        prompt = "Génère une image : ${sc.visualPrompt}",
+                        mode = AiMode.FAST_ECONOMY,
+                        enableOrchestrator = true
+                    ).getOrNull()
+                    val imgPath = imgRes?.generatedImagePath
+                    if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
+                        val ext = File(imgPath).extension.ifBlank { "webp" }
+                        val destImg = File(studioDir, "scene_${idx + 1}.$ext")
+                        if (!File(imgPath).renameTo(destImg)) {
+                            File(imgPath).copyTo(destImg, overwrite = true)
+                            File(imgPath).delete()
+                        }
+                        slots[idx] = "Studio/${studioDir.name}/${destImg.name} (${sc.timecode} — ${sc.title})"
+                    }
                 }
-                generatedImgs += "Studio/${studioDir.name}/${destImg.name} (${sc.timecode} — ${sc.title})"
-            }
+            }.awaitAll()
         }
+        renderBatch((0 until minOf(6, scenes.size)).toList())
+        if (scenes.size > 6) renderBatch((6 until scenes.size).toList())
+        val missing = slots.indices.filter { slots[it] == null }
+        if (missing.isNotEmpty()) renderBatch(missing)
+        val generatedImgs = slots.filterNotNull()
 
         val mdReport = buildString {
             append("# 🎬 Dossier Studio TikTok : $topic$nl$nl")
