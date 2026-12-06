@@ -497,7 +497,7 @@ class UnifiedAiRouter(
             }
             errors += "$prov(${genRes.exceptionOrNull()?.message})"
         }
-        return Result.failure(IllegalStateException("Échec 8 générateurs : ${errors.joinToString(" | ")}"))
+        return Result.failure(IllegalStateException("Échec 9 générateurs : ${errors.joinToString(" | ")}"))
     }
 
     private suspend fun dispatchSingleImageEngine(prov: String, prompt: String, isPhoto: Boolean, onProgress: ((String) -> Unit)?): Result<Pair<String, File>> {
@@ -519,7 +519,7 @@ class UnifiedAiRouter(
                 val w = (lastPollinationsCallMs + 5_500L - System.currentTimeMillis()).coerceAtLeast(0L)
                 if (w > 0L) delay(w); lastPollinationsCallMs = System.currentTimeMillis()
                 onProgress?.invoke("Pollinations ($pm)...")
-                val url = "https://image." + "pollinations.ai/prompt/${URLEncoder.encode(prompt.take(350), "UTF-8")}?model=$pm&width=768&height=768&seed=${sd % 999999}&nologo=true"
+                val url = "https://image." + "pollinations.ai/prompt/${URLEncoder.encode(prompt.take(350), "UTF-8")}?model=$pm&width=768&height=768&seed=${sd % 999999}&nologo=true&private=true"
                 runCatching {
                     callClient.newCall(Request.Builder().url(url).header("User-Agent", "LayaOmni/1.0").apply { vault.getPollinationsKey().takeIf { it.isNotBlank() }?.let { header("Authorization", "Bearer $it") } }.build()).execute().use { r ->
                         if (!r.isSuccessful) error("HTTP ${r.code}")

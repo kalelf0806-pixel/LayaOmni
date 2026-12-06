@@ -24,6 +24,7 @@ class StorageGuard(context: Context) {
                 "Chat",
                 "Images",
                 "Audio",
+                "Studio",
                 "Emploi/candidatures",
                 "Science/Recherches",
                 "Science/Medical",
@@ -67,7 +68,7 @@ class StorageGuard(context: Context) {
 
     fun inspectSubfolders(): List<FolderStats> {
         val root = rootDir()
-        return listOf("Chat", "Images", "Audio", "Emploi", "Science", "Skills", "Memoire", "Temp").map { sub ->
+        return listOf("Chat", "Images", "Audio", "Studio", "Emploi", "Science", "Skills", "Memoire", "Temp").map { sub ->
             val f = File(root, sub)
             val files = f.walkTopDown().filter { it.isFile }.toList()
             FolderStats(sub, f.absolutePath, files.size, files.sumOf { it.length() })

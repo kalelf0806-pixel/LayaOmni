@@ -188,6 +188,6 @@ RÈGLES STRICTES POUR [NARRATION] :
         }
         File(studioDir, "script_tiktok.md").writeText(mdReport, Charsets.UTF_8)
 
-        SkillResult.Markdown("Studio TikTok : $topic", mdReport, "Studio TikTok (Web + ${aiRes.modelUsed} + Aoede)")
+        SkillResult.Markdown("L'Archive de l'Ombre : $topic", mdReport, "L'Archive de l'Ombre (${aiRes.modelUsed} + ${ctx.vault.getTtsVoiceName()})")
     }
 }
