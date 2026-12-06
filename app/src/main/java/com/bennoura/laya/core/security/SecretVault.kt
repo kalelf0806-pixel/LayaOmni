@@ -114,7 +114,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getOrchestratorModelId(): String = prefs.getString("orchestrator_model_id", "").orEmpty()
     fun setOrchestratorModelId(id: String) { prefs.edit().putString("orchestrator_model_id", id.trim()).apply(); syncToConfigTxt() }
 
-    fun getTtsVoiceName(): String = prefs.getString("tts_voice_name", "Kore").orEmpty().ifBlank { "Kore" }
+    fun getTtsVoiceName(): String = prefs.getString("tts_voice_name", "Charon").orEmpty().ifBlank { "Charon" }
     fun setTtsVoiceName(v: String) { prefs.edit().putString("tts_voice_name", v.trim()).apply(); syncToConfigTxt() }
 
     fun getMemoryEnabled(): Boolean = prefs.getBoolean("cognitive_memory_enabled", false)
