@@ -85,7 +85,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getGithubPat(): String = getSecret("github_pat").orEmpty()
     fun setGithubPat(v: String) { putSecret("github_pat", v); syncToConfigTxt() }
 
-    fun getHfTokens(): List<String> = getSecret("hf_tokens").orEmpty().split(Regex("[,;\r\n\s]+")).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    fun getHfTokens(): List<String> = getSecret("hf_tokens").orEmpty().split(Regex("[,;\\r\\n\\s]+")).map { it.trim() }.filter { it.isNotBlank() }.distinct()
     fun getHordeKey(): String = getSecret("horde_key").orEmpty().ifBlank { "0000000000" }
     fun getPollinationsKey(): String = getSecret("pollinations_key").orEmpty()
     fun getTogetherKey(): String = getSecret("together_key").orEmpty()
