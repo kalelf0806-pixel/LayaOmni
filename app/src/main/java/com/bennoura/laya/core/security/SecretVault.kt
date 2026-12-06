@@ -85,6 +85,15 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getGithubPat(): String = getSecret("github_pat").orEmpty()
     fun setGithubPat(v: String) { putSecret("github_pat", v); syncToConfigTxt() }
 
+    fun getHfTokens(): List<String> = getSecret("hf_tokens").orEmpty().split(Regex("[,;\r\n\s]+")).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    fun getHordeKey(): String = getSecret("horde_key").orEmpty().ifBlank { "0000000000" }
+    fun getPollinationsKey(): String = getSecret("pollinations_key").orEmpty()
+    fun getTogetherKey(): String = getSecret("together_key").orEmpty()
+    fun getCfAccountId(): String = getSecret("cf_account_id").orEmpty()
+    fun getCfApiToken(): String = getSecret("cf_api_token").orEmpty()
+    fun getFalKey(): String = getSecret("fal_key").orEmpty()
+    fun getSegmindKey(): String = getSecret("segmind_key").orEmpty()
+
     fun getExecutionMode(): ExecutionMode = runCatching { ExecutionMode.valueOf(prefs.getString("exec_mode", ExecutionMode.CLOUD_AUTO.name)!!) }.getOrDefault(ExecutionMode.CLOUD_AUTO)
     fun setExecutionMode(m: ExecutionMode) { prefs.edit().putString("exec_mode", m.name).apply(); syncToConfigTxt() }
 
@@ -160,6 +169,14 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
                 "OUTLOOK_EMAIL=${getOutlookEmail()}",
                 "OUTLOOK_REFRESH_TOKEN=${getOutlookRefreshToken().orEmpty()}",
                 "GITHUB_PAT=${getGithubPat()}",
+                "HF_TOKENS=${getSecret("hf_tokens").orEmpty()}",
+                "HORDE_KEY=${getSecret("horde_key").orEmpty()}",
+                "POLLINATIONS_KEY=${getPollinationsKey()}",
+                "TOGETHER_KEY=${getTogetherKey()}",
+                "CF_ACCOUNT_ID=${getCfAccountId()}",
+                "CF_API_TOKEN=${getCfApiToken()}",
+                "FAL_KEY=${getFalKey()}",
+                "SEGMIND_KEY=${getSegmindKey()}",
                 "GEMMA_MODEL_PATH=${getLocalModelPath()}",
                 "MEDICAL_DB_PATH=${getMedicalDbPath()}",
                 "PINNED_SKILLS=${getPinnedSkillIds().joinToString(",")}",
@@ -192,6 +209,14 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
             map["OUTLOOK_EMAIL"]?.takeIf { it.isNotBlank() }?.let { putSecret("outlook_email", it) }
             map["OUTLOOK_REFRESH_TOKEN"]?.takeIf { it.isNotBlank() }?.let { putSecret("outlook_refresh_token", it) }
             map["GITHUB_PAT"]?.takeIf { it.isNotBlank() }?.let { putSecret("github_pat", it) }
+            map["HF_TOKENS"]?.takeIf { it.isNotBlank() }?.let { putSecret("hf_tokens", it) }
+            map["HORDE_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("horde_key", it) }
+            map["POLLINATIONS_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("pollinations_key", it) }
+            map["TOGETHER_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("together_key", it) }
+            map["CF_ACCOUNT_ID"]?.takeIf { it.isNotBlank() }?.let { putSecret("cf_account_id", it) }
+            map["CF_API_TOKEN"]?.takeIf { it.isNotBlank() }?.let { putSecret("cf_api_token", it) }
+            map["FAL_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("fal_key", it) }
+            map["SEGMIND_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("segmind_key", it) }
 
             val ed = prefs.edit()
             map["EXEC_MODE"]?.let { ed.putString("exec_mode", it) }
