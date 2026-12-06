@@ -92,7 +92,9 @@ class UnifiedAiRouter(
         useGoogleSearch: Boolean = false,
         onProgress: ((String) -> Unit)? = null,
         routableTools: List<RoutableToolSpec> = emptyList(),
-        enableOrchestrator: Boolean = false
+        enableOrchestrator: Boolean = false,
+        routingHintQuery: String = prompt,
+        hasAttachments: Boolean = media.isNotEmpty()
     ): Result<RouterResponse> = withContext(Dispatchers.IO) {
         val globalMode = vault.getExecutionMode()
         if (mode == AiMode.OFFLINE_LOCAL || globalMode == ExecutionMode.LOCAL_ONLY) {
@@ -117,9 +119,10 @@ class UnifiedAiRouter(
         discovery.discoverAllKeysParallel(apiKeys, forceRefresh = false)
 
         // 1. Routage dynamique par nature + complexite (0 token si evident, sinon petit modele Cloud + tableau dynamique)
+        val hintQ = routingHintQuery.ifBlank { prompt }
         var routedNature = when {
-            enableOrchestrator && !jsonOutput && media.isEmpty() && isImageGenerationIntent(prompt) -> ModelNature.IMAGE_GEN
-            enableOrchestrator && !jsonOutput && media.isEmpty() && isTtsAudioIntent(prompt) -> ModelNature.TTS_AUDIO
+            enableOrchestrator && !jsonOutput && !hasAttachments && isImageGenerationIntent(hintQ) -> ModelNature.IMAGE_GEN
+            enableOrchestrator && !jsonOutput && !hasAttachments && isTtsAudioIntent(hintQ) -> ModelNature.TTS_AUDIO
             else -> ModelNature.TEXT_CHAT
         }
         var effectivePreferQuality = (mode == AiMode.HIGH_QUALITY)
@@ -127,9 +130,9 @@ class UnifiedAiRouter(
         val chosenOrchestrator = vault.getOrchestratorModelId()
         var preferHighRpd = false
         var decisionAllowsWeb: Boolean? = null
-        if (enableOrchestrator && chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && mode == AiMode.FAST_ECONOMY && prompt.isNotBlank()) {
+        if (enableOrchestrator && chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && mode == AiMode.FAST_ECONOMY && hintQ.isNotBlank()) {
             onProgress?.invoke("Orchestrateur ($chosenOrchestrator)...")
-            val dec = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, prompt, hasMedia = media.isNotEmpty(), routableTools = routableTools)
+            val dec = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, hintQ, hasMedia = hasAttachments, routableTools = routableTools)
             if (dec.skillId != null) {
                 return@withContext Result.success(RouterResponse("", chosenOrchestrator, skillDispatchId = dec.skillId))
             }
@@ -154,16 +157,16 @@ class UnifiedAiRouter(
         }
 
         // 2. Enrichissement Web uniquement si 🌐 Web actif ET besoin reel de Web (0 bruit sur bonjour/fichiers)
-        val shouldRunWeb = useGoogleSearch && !jsonOutput && prompt.isNotBlank() && when {
+        val shouldRunWeb = useGoogleSearch && !jsonOutput && hintQ.isNotBlank() && when {
             decisionAllowsWeb != null -> decisionAllowsWeb
-            media.isNotEmpty() -> false
-            prompt.trim().split(Regex("\\s+")).size <= 3 -> false
+            hasAttachments -> false
+            hintQ.trim().split(Regex("\\s+")).size <= 3 -> false
             else -> true
         }
         var webCtxUsed: String? = null
         val effectivePrompt = if (shouldRunWeb) {
             onProgress?.invoke("Recherche Web gratuite en direct...")
-            val webCtx = fetchFreeWebContext(prompt)
+            val webCtx = fetchFreeWebContext(hintQ)
             if (webCtx.isNotBlank()) {
                 webCtxUsed = webCtx
                 "$prompt\n\n=== RÉSULTATS WEB EN DIRECT (${java.time.LocalDate.now()}) ===\n$webCtx\n(Appuie-toi sur ces données récentes vérifiées si pertinentes.)"
@@ -576,7 +579,7 @@ class UnifiedAiRouter(
             "HF_Z_IMAGE" -> { onProgress?.invoke("HF Z-Image-Turbo..."); callGradioInfer("tongyi-mai-z-image-turbo", "/generate", "z_img", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive("1024x1024 ( 1:1 )")); add(JsonPrimitive(sd)); add(JsonPrimitive(8)); add(JsonPrimitive(3.0)); add(JsonPrimitive(true)); add(buildJsonArray {}) }).map { "HF Z-Image-Turbo" to it } }
             "HF_QWEN_IMAGE" -> { onProgress?.invoke("HF Qwen-Image..."); callGradioInfer("qwen-qwen-image", "/infer", "qwen", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive("1:1")); add(JsonPrimitive(4.0)); add(JsonPrimitive(24)); add(JsonPrimitive(true)) }).map { "HF Qwen-Image" to it } }
             "POLLI_SANA" -> polliMutex.withLock {
-                val pm = discoverPollinationsModels().first()
+                val pmList = discoverPollinationsModels(); val pm = pmList.firstOrNull { "flux" in it.lowercase() } ?: pmList.first()
                 val w = (lastPollinationsCallMs + 5_500L - System.currentTimeMillis()).coerceAtLeast(0L)
                 if (w > 0L) delay(w); lastPollinationsCallMs = System.currentTimeMillis()
                 onProgress?.invoke("Pollinations ($pm)...")

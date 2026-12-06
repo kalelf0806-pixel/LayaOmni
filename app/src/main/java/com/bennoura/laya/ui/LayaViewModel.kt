@@ -903,7 +903,7 @@ $transcript"""
                     if (autoSpeakReply && res is SkillResult.Markdown) c.voiceEngine.speakFrench(res.content.take(900))
                 }
             } else {
-                val localDec = if (media.isEmpty()) evaluateLocalDecisionEngine(query) else null
+                val localDec = if (atts.isEmpty()) evaluateLocalDecisionEngine(query) else null
                 if (localDec != null) {
                     val (sid, sArg, needsLlmFollowUp) = localDec
                     _progressText.value = if (needsLlmFollowUp) "Decision Offline → $sid → IA..." else "Decision Offline → $sid..."
@@ -948,7 +948,7 @@ Demande de l'utilisateur : $query
                     }
                 } else {
                     _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
-                    val routable = if (!isLocalRun && media.isEmpty()) {
+                    val routable = if (!isLocalRun && atts.isEmpty()) {
                         allSkills.value.filter { it.isNative || it.isDynamic }
                             .map { RoutableToolSpec(it.id, it.name, it.description) }
                     } else emptyList()
@@ -961,7 +961,9 @@ Demande de l'utilisateur : $query
                         useGoogleSearch = if (isLocalRun) false else _webSearchEnabled.value,
                         onProgress = { _progressText.value = it },
                         routableTools = routable,
-                        enableOrchestrator = !isLocalRun
+                        enableOrchestrator = !isLocalRun,
+                        routingHintQuery = query.ifBlank { "Analyse les pièces jointes." },
+                        hasAttachments = atts.isNotEmpty()
                     )
                     atts.forEach { it.file?.let { f -> f.delete(); if (f.parentFile?.name?.startsWith("slot_") == true) f.parentFile?.deleteRecursively() } }
                     _pendingAttachments.value = emptyList()
