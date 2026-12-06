@@ -44,7 +44,9 @@ data class QuotaModelRow(
     val rpmUsed: Int = 0,
     val rpmLimit: Int = 0,
     val tpmUsed: Int = 0,
-    val tpmLimit: Int = 0
+    val tpmLimit: Int = 0,
+    val markovPct: Int = 50,
+    val latencyMs: Long = 0L
 )
 
 data class QuotaKeySummary(
@@ -73,7 +75,9 @@ data class OrchestratorModelOption(
     val maxCooldownSec: Int,
     val inputLimit: Int,
     val outputLimit: Int,
-    val supportsThinking: Boolean
+    val supportsThinking: Boolean,
+    val markovPct: Int = 50,
+    val avgLatencyMs: Long = 0L
 )
 
 data class QuotaDashboardState(
@@ -473,24 +477,19 @@ $transcript"""
         val low = q.lowercase()
         if (q.isBlank()) return null
 
-        val needsLlm = Regex(
-            """\b(corrige|corriges|corriger|analyse|analyser|r[eé]sume|r[eé]sumer|explique|expliquer|am[eé]liore|r[eé][eé]cris|optimise|debug|d[eé]bugue|trouve les (erreurs?|bugs?)|qu['’]en penses|dis[- ]moi ce que|pourquoi|comment)\b""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(low)
-
-        val hasExplicitFile = Regex("""\b[A-Za-z0-9_./-]+\.(md|py|kt|txt|json|csv|pdf|sh|c|cpp|h|sql|xml|yaml|yml|db)\b""", RegexOption.IGNORE_CASE).containsMatchIn(q)
-        val hasFileIntent = Regex("""\b(lister?|ls|cherche fichier|trouve le fichier|trouve le dossier|o[ùu] se trouve|lis|lit|lire|ouvre|ouvrir|fichiers?|dossiers?|r[eé]pertoires?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
+        val unitRx = Regex("""^convert(?:is|ir)?\s+[-0-9.,]+\s+(dbm|mw|w|bar|pa|psi|deg|rad|c|°c|f|°f|k|mbps|mo/s|go|gb|mo|mb|km/h|m/s)\s+(?:en|to|->|vers)\s+(dbm|mw|w|bar|pa|psi|deg|rad|c|°c|f|°f|k|mbps|mo/s|go|gb|mo|mb|km/h|m/s)\b""", RegexOption.IGNORE_CASE)
+        val wordsCount = q.split(Regex("\\s+")).size
 
         return when {
-            Regex("""\b(vid[eé]o\s+tiktok|mode\s+tiktok|script\s+tiktok|tiktok\s+sur)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low) ->
-                LocalDecisionResult("tiktok_studio", q, needsLlmFollowUp = false)
+            low.startsWith("vidéo tiktok:") || low.startsWith("video tiktok:") || low.startsWith("script tiktok:") || low.startsWith("tiktok studio:") ->
+                LocalDecisionResult("tiktok_studio", q.substringAfter(":").trim().ifBlank { q }, needsLlmFollowUp = false)
             low.startsWith("chaîne ") || low.startsWith("chaine ") || low.startsWith("enchaîne ") || low.startsWith("enchaine ") ->
                 LocalDecisionResult("agent_chain", q.substringAfter(" ").trim(), needsLlmFollowUp = false)
-            low.startsWith("ping ") ->
-                LocalDecisionResult("ping_diag", q.drop(5).trim(), needsLlmFollowUp = needsLlm)
-            low.startsWith("scrape ") || (Regex("https?://\\S+").containsMatchIn(q) && ("scrape" in low || "extrai" in low || "résume cette page" in low)) ->
-                LocalDecisionResult("web_scrape", q, needsLlmFollowUp = needsLlm)
-            low.startsWith("météo") || low.startsWith("meteo") ->
+            low.startsWith("ping ") && wordsCount <= 3 ->
+                LocalDecisionResult("ping_diag", q.drop(5).trim(), needsLlmFollowUp = false)
+            low.startsWith("scrape ") ->
+                LocalDecisionResult("web_scrape", q, needsLlmFollowUp = false)
+            (low.startsWith("météo") || low.startsWith("meteo")) && wordsCount <= 4 ->
                 LocalDecisionResult("weather_now", q.replace(Regex("^(météo|meteo)\\s*(à|a|de|pour)?\\s*", RegexOption.IGNORE_CASE), "").trim(), needsLlmFollowUp = false)
             low == "job radar" || low.startsWith("lance le job radar") || low.startsWith("scanne les offres") ->
                 LocalDecisionResult("job_radar", "", needsLlmFollowUp = false)
@@ -503,13 +502,14 @@ $transcript"""
             low in setOf("santé système", "sante systeme", "état système", "etat systeme", "état ram") ->
                 LocalDecisionResult("device_health", "", needsLlmFollowUp = false)
             low.startsWith("medical:") || low.startsWith("médical:") ->
-                LocalDecisionResult("medical_fts_lookup", q.substringAfter(":").trim(), needsLlmFollowUp = needsLlm)
+                LocalDecisionResult("medical_fts_lookup", q.substringAfter(":").trim(), needsLlmFollowUp = false)
             low.startsWith("calc ") || low.startsWith("calcule ") || low.startsWith("=") || low.startsWith("stats ") ||
                 (Regex("^[-+*/^()0-9.,\\s]+$").matches(q) && q.any { it in "+-*/^" } && q.any { it.isDigit() }) ||
-                Regex("^convert(is|ir)?\\s+[-0-9.,]+\\s+\\S+\\s+(en|to|->|vers)\\s+\\S+", RegexOption.IGNORE_CASE).containsMatchIn(q) ->
-                LocalDecisionResult("math_calc", q, needsLlmFollowUp = needsLlm)
-            hasExplicitFile || hasFileIntent ->
-                LocalDecisionResult("laya_files", q, needsLlmFollowUp = needsLlm)
+                unitRx.containsMatchIn(q) ->
+                LocalDecisionResult("math_calc", q, needsLlmFollowUp = false)
+            low in setOf("lister", "ls", "lister fichiers", "lister layaomni") ||
+                Regex("^lister\\s+(chat|images|audio|science|skills|emploi|memoire)$", RegexOption.IGNORE_CASE).matches(q) ->
+                LocalDecisionResult("laya_files", q, needsLlmFollowUp = false)
             else -> null
         }
     }
@@ -544,8 +544,9 @@ $transcript"""
             val states = c.db.aiQuotaDao().getAllStates().associateBy { it.modelKey }
             val nowMs = System.currentTimeMillis()
 
+            val parallelAll = c.discovery.discoverAllKeysParallel(keys, forceRefresh = forceDiscover)
             val summaries = keys.mapIndexed { idx, apiKey ->
-                val discovered = c.discovery.discoverAllModels(apiKey, forceRefresh = forceDiscover)
+                val discovered = parallelAll.getOrElse(idx) { emptyList() }
                     .filter { it.nature in setOf(ModelNature.DECISION, ModelNature.TEXT_CHAT) }
                 val hash = c.aiRouter.keyHash8(apiKey)
                 val rows = discovered.map { spec ->
@@ -556,7 +557,9 @@ $transcript"""
                     val rem = if (blocked) 0 else (spec.rpdLimit - used).coerceAtLeast(0)
                     val hist = runCatching { Json.decodeFromString<List<QuotaCallEntry>>(st?.minuteCallsJson ?: "[]") }
                         .getOrDefault(emptyList()).filter { nowMs - it.ts < 60_500L }
-                    QuotaModelRow(spec.id, used, spec.rpdLimit, rem, blocked, cdSec, hist.size, spec.rpmLimit, hist.sumOf { it.tokens }, spec.tpmLimit)
+                    val mk = c.discovery.getMarkovStats(hash, spec.id)
+                    val mkPct = ((mk?.reliabilityProb(nowMs) ?: 0.5) * 100.0).toInt().coerceIn(1, 99)
+                    QuotaModelRow(spec.id, used, spec.rpdLimit, rem, blocked, cdSec, hist.size, spec.rpmLimit, hist.sumOf { it.tokens }, spec.tpmLimit, mkPct, mk?.lastLatencyMs ?: 0L)
                 }
                 val geminiRows = rows.filter { "gemma" !in it.id.lowercase() }
                 val gemmaRows = rows.filter { "gemma" in it.id.lowercase() }
@@ -606,6 +609,9 @@ $transcript"""
                 if (anyProbed && healthyCnt == 0) return@mapNotNull null
                 val rpmRem = list.sumOf { (sp, rw) -> if (rw.cooldownSec > 0) 0 else (sp.rpmLimit - rw.rpmUsed).coerceAtLeast(0) }
                 val maxCd = list.maxOfOrNull { it.second.cooldownSec } ?: 0
+                val avgMk = list.map { it.second.markovPct }.average().toInt().coerceIn(1, 99)
+                val latList = list.mapNotNull { it.second.latencyMs.takeIf { l -> l > 0L } }
+                val avgLat = if (latList.isEmpty()) 0L else latList.average().toLong()
                 OrchestratorModelOption(
                     id = mid,
                     nature = firstSp.nature,
@@ -619,7 +625,9 @@ $transcript"""
                     maxCooldownSec = maxCd,
                     inputLimit = firstSp.inputLimit,
                     outputLimit = firstSp.outputLimit,
-                    supportsThinking = firstSp.supportsThinking
+                    supportsThinking = firstSp.supportsThinking,
+                    markovPct = avgMk,
+                    avgLatencyMs = avgLat
                 )
             }.sortedWith(
                 compareByDescending<OrchestratorModelOption> { it.healthyKeys > 0 }
@@ -711,11 +719,11 @@ $transcript"""
                     val att = when {
                         mime == "application/pdf" || name.endsWith(".pdf", true) -> {
                             val txt = cr.openInputStream(uri)?.use { c.pdfRenderer.extractTextFromPdfStream(it) }.orEmpty()
-                            PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = txt.take(16_000))
+                            PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = txt.take(3_500_000))
                         }
                         mime.startsWith("text/") || listOf(".txt", ".md", ".json", ".py", ".kt", ".c", ".h", ".cpp", ".sh", ".csv", ".sql", ".xml", ".yaml", ".yml").any { name.endsWith(it, true) } -> {
                             val txt = cr.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-                            PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = txt.take(16_000))
+                            PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = txt.take(3_500_000))
                         }
                         mime.startsWith("image/") -> {
                             val jpg = compressImageToTemp(cr, uri, name)
@@ -977,7 +985,7 @@ Demande de l'utilisateur : $query
                             val finalRes = c.aiRouter.generate(
                                 prompt = enrichedPrompt,
                                 systemInstruction = sysBase,
-                                mode = AiMode.HIGH_QUALITY,
+                                mode = AiMode.FAST_ECONOMY,
                                 allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(),
                                 history = history,
                                 keepLocalConversation = true,
@@ -1427,8 +1435,9 @@ Demande de l'utilisateur : $query
             _busy.value = true
             c.discovery.refreshActiveApiVersions(force = true)
             val sb = StringBuilder("Versions API actives (0 token) : ${c.discovery.activeApiVersions.joinToString(", ")}\n")
+            val allByKey = c.discovery.discoverAllKeysParallel(keys, forceRefresh = true)
             keys.forEachIndexed { idx, k ->
-                val all = c.discovery.discoverAllModels(k, forceRefresh = true)
+                val all = allByKey.getOrElse(idx) { emptyList() }
                 val byNat = all.groupBy { it.nature }.entries.joinToString(" • ") { "${it.key.name}:${it.value.size}" }
                 sb.append("Clé #${idx + 1}: ${all.size} modèles → $byNat\n")
             }

@@ -2,11 +2,14 @@ package com.bennoura.laya.core.ai
 
 import com.bennoura.laya.core.db.AiModelStateEntity
 import com.bennoura.laya.core.db.AiQuotaDao
+import com.bennoura.laya.core.storage.StorageGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
@@ -41,12 +44,39 @@ data class DiscoveredModel(
     val supportedMethods: List<String> = emptyList()
 )
 
-class DynamicModelDiscovery(private val http: OkHttpClient) {
-    private val json = Json { ignoreUnknownKeys = true }
+@Serializable
+data class MarkovPairStats(
+    val successes: Int = 0,
+    val failures: Int = 0,
+    val lastLatencyMs: Long = 1200L,
+    val lastSuccessMs: Long = 0L,
+    val lastFailureMs: Long = 0L,
+    val lastHttpCode: Int = 0
+) {
+    fun reliabilityProb(nowMs: Long = System.currentTimeMillis()): Double {
+        // Decroissance temporelle des echecs apres 3 min (aucune quarantaine permanente)
+        val effFail = if (lastFailureMs > 0L && (nowMs - lastFailureMs) > 180_000L) (failures / 3) else failures
+        return (successes + 1.0) / (successes + effFail + 2.0)
+    }
+
+    fun markovScore(nowMs: Long = System.currentTimeMillis()): Double {
+        val p = reliabilityProb(nowMs)
+        val speedBonus = (6_000.0 - lastLatencyMs.coerceIn(150L, 6_000L)) / 40.0 // 0..150 pts
+        val recentFailPenalty = if (lastFailureMs > lastSuccessMs && (nowMs - lastFailureMs) < 90_000L) -500.0 else 0.0
+        val verifiedBonus = if (successes > 0 && lastHttpCode == 200) 400.0 else 0.0
+        return (p * 1200.0) + speedBonus + verifiedBonus + recentFailPenalty
+    }
+}
+
+class DynamicModelDiscovery(
+    private val http: OkHttpClient,
+    private val storageGuard: StorageGuard? = null
+) {
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private val versionRegex = Regex("""(\d+(?:\.\d+)?)""")
     private val probeClient = http.newBuilder().readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
 
-    @Volatile private var cacheByKey = mutableMapOf<String, Pair<Long, List<DiscoveredModel>>>()
+    private val cacheByKey = ConcurrentHashMap<String, Pair<Long, List<DiscoveredModel>>>()
     @Volatile var liveAudioModels: List<String> = emptyList()
         private set
     @Volatile var activeApiVersions: List<String> = listOf("v1alpha", "v1beta", "v1")
@@ -55,23 +85,36 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         private set
     @Volatile private var lastVersionScanMs: Long = 0L
 
-    // Chaine de Markov persistante PAR COUPLE (keyHash|modelId) : true = 200 OK, false = dernier echec
-    private val pairHealth = ConcurrentHashMap<String, Boolean>()
-    private val markovFile = File("/storage/emulated/0/Download/LayaOmni/markov_health.json")
+    private val markovStats = ConcurrentHashMap<String, MarkovPairStats>()
+    private val markovFile: File by lazy {
+        val dir = storageGuard?.memoireDir ?: File("/storage/emulated/0/Download/LayaOmni/Memoire").apply { mkdirs() }
+        File(dir, "markov_health.json")
+    }
     @Volatile private var lastMarkovRefreshMs: Long = 0L
 
     init {
         runCatching {
             if (markovFile.exists()) {
                 lastMarkovRefreshMs = markovFile.lastModified()
-                val obj = json.parseToJsonElement(markovFile.readText()).jsonObject
-                obj.forEach { (k, v) -> v.jsonPrimitive.booleanOrNull?.let { pairHealth[k] = it } }
+                val raw = markovFile.readText(Charsets.UTF_8)
+                runCatching {
+                    val map = json.decodeFromString<Map<String, MarkovPairStats>>(raw)
+                    markovStats.putAll(map)
+                }.onFailure {
+                    // Compatibilite avec ancien format booleen
+                    val obj = json.parseToJsonElement(raw).jsonObject
+                    obj.forEach { (k, v) ->
+                        v.jsonPrimitive.booleanOrNull?.let { ok ->
+                            markovStats[k] = if (ok) MarkovPairStats(successes = 1, lastHttpCode = 200) else MarkovPairStats(failures = 1)
+                        }
+                    }
+                }
             }
         }
     }
 
-    fun isMarkovStale(maxAgeMs: Long = 300_000L): Boolean =
-        pairHealth.isEmpty() || (System.currentTimeMillis() - lastMarkovRefreshMs) > maxAgeMs
+    fun isMarkovStale(maxAgeMs: Long = 900_000L): Boolean =
+        markovStats.isEmpty() || (System.currentTimeMillis() - lastMarkovRefreshMs) > maxAgeMs
 
     fun invalidateAllCaches() {
         cacheByKey.clear()
@@ -79,70 +122,83 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         lastMarkovRefreshMs = 0L
     }
 
-    fun setPairHealth(keyHash: String, modelId: String, healthy: Boolean) {
+    fun recordOutcome(keyHash: String, modelId: String, success: Boolean, latencyMs: Long = 1000L, httpCode: Int = if (success) 200 else 500) {
         val k = "$keyHash|$modelId"
-        if (pairHealth[k] == healthy) return
-        pairHealth[k] = healthy
+        val now = System.currentTimeMillis()
+        val prev = markovStats[k] ?: MarkovPairStats()
+        val next = if (success) {
+            prev.copy(
+                successes = (prev.successes + 1).coerceAtMost(500),
+                lastLatencyMs = if (prev.successes == 0) latencyMs else ((prev.lastLatencyMs * 2 + latencyMs) / 3),
+                lastSuccessMs = now,
+                lastHttpCode = httpCode
+            )
+        } else {
+            prev.copy(
+                failures = (prev.failures + 1).coerceAtMost(200),
+                lastFailureMs = now,
+                lastHttpCode = httpCode
+            )
+        }
+        markovStats[k] = next
+        persistMarkovAsync()
+    }
+
+    fun setPairHealth(keyHash: String, modelId: String, healthy: Boolean) =
+        recordOutcome(keyHash, modelId, success = healthy, latencyMs = 900L, httpCode = if (healthy) 200 else 503)
+
+    fun getMarkovStats(keyHash: String, modelId: String): MarkovPairStats? = markovStats["$keyHash|$modelId"]
+
+    fun getPairHealth(keyHash: String, modelId: String): Boolean? {
+        val st = markovStats["$keyHash|$modelId"] ?: return null
+        if (st.lastSuccessMs == 0L && st.lastFailureMs == 0L) return st.successes > st.failures
+        return st.lastSuccessMs >= st.lastFailureMs || (System.currentTimeMillis() - st.lastFailureMs) > 180_000L
+    }
+
+    fun isModelVerifiedHealthy(modelId: String): Boolean =
+        markovStats.entries.any { it.key.endsWith("|$modelId") && it.value.successes > 0 && it.value.lastSuccessMs >= it.value.lastFailureMs }
+
+    fun clearHealthCache() {
+        markovStats.clear()
+        runCatching { markovFile.delete() }
+    }
+
+    private fun persistMarkovAsync() {
         runCatching {
             markovFile.parentFile?.mkdirs()
-            val entries = pairHealth.entries.joinToString(",") { "\"${it.key}\":${it.value}" }
-            markovFile.writeText("{$entries}")
+            markovFile.writeText(json.encodeToString(markovStats.toMap()), Charsets.UTF_8)
         }
     }
 
-    fun getPairHealth(keyHash: String, modelId: String): Boolean? = pairHealth["$keyHash|$modelId"]
-
-    fun isModelVerifiedHealthy(modelId: String): Boolean =
-        pairHealth.entries.any { it.key.endsWith("|$modelId") && it.value }
-
-    fun clearHealthCache() = pairHealth.clear()
-
-    /**
-     * Decouvre dynamiquement les versions d'API et chemins REST depuis :
-     * 1) Le depot racine /$discovery/rest (sans version figee)
-     * 2) L'annuaire global googleapis.com/discovery/v1/apis
-     * 3) Une recherche progressive/degressive dynamique (v1..vN jusqu'au premier 404)
-     */
     suspend fun refreshActiveApiVersions(force: Boolean = false): List<String> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        if (!force && (now - lastVersionScanMs) < 30_000L && activeApiVersions.isNotEmpty()) {
+        if (!force && (now - lastVersionScanMs) < 900_000L && activeApiVersions.isNotEmpty()) {
             return@withContext activeApiVersions
         }
 
         val discoveredVersions = linkedSetOf<String>()
-        val decPaths = mutableMapOf<String, String>()
+        fun parseDiscoveryDoc(body: String): Pair<String?, String?> = runCatching {
+            val root = json.parseToJsonElement(body).jsonObject
+            val v = root["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+            val dp = root["resources"]?.jsonObject?.get("decisions")?.jsonObject
+                ?.get("methods")?.jsonObject?.get("create")?.jsonObject
+                ?.let { m -> m["flatPath"]?.jsonPrimitive?.content ?: m["path"]?.jsonPrimitive?.content }
+            v to dp
+        }.getOrDefault(null to null)
 
-        fun parseDiscoveryDoc(body: String): Pair<String?, String?> {
-            return runCatching {
-                val root = json.parseToJsonElement(body).jsonObject
-                val v = root["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-                val dp = root["resources"]?.jsonObject?.get("decisions")?.jsonObject
-                    ?.get("methods")?.jsonObject?.get("create")?.jsonObject
-                    ?.let { m -> m["flatPath"]?.jsonPrimitive?.content ?: m["path"]?.jsonPrimitive?.content }
-                v to dp
-            }.getOrDefault(null to null)
-        }
-
-        // 1. Racine $discovery/rest sans parametre version
         runCatching {
             probeClient.newCall(Request.Builder().url("https://generativelanguage.googleapis.com/\$discovery/rest").build())
                 .execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
         }.getOrNull()?.let { rootBody ->
-            val (v, dp) = parseDiscoveryDoc(rootBody)
-            if (v != null) {
-                discoveredVersions += v
-                if (dp != null) decPaths[v] = dp.trimStart('/')
-            }
+            parseDiscoveryDoc(rootBody).first?.let { discoveredVersions += it }
         }
 
-        // 2. Annuaire global Discovery (filtre client-side sur generativelanguage)
         runCatching {
             probeClient.newCall(Request.Builder().url("https://www.googleapis.com/discovery/v1/apis").build())
                 .execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
         }.getOrNull()?.let { dirBody ->
             runCatching {
-                val items = json.parseToJsonElement(dirBody).jsonObject["items"]?.jsonArray.orEmpty()
-                items.forEach { el ->
+                json.parseToJsonElement(dirBody).jsonObject["items"]?.jsonArray.orEmpty().forEach { el ->
                     val o = el.jsonObject
                     if (o["name"]?.jsonPrimitive?.content == "generativelanguage") {
                         o["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let { discoveredVersions += it }
@@ -151,7 +207,6 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
             }
         }
 
-        // 3. Probe dynamique v1* + escalade progressive v2, v3... tant que l'API repond 200
         val seedVers = (discoveredVersions + listOf("v1alpha", "v1beta", "v1")).toList()
         val foundMap = linkedMapOf<String, String?>()
 
@@ -167,11 +222,8 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
             return true
         }
 
-        coroutineScope {
-            seedVers.map { ver -> async { ver to probeVersion(ver) } }.awaitAll()
-        }
+        coroutineScope { seedVers.map { ver -> async { ver to probeVersion(ver) } }.awaitAll() }
 
-        // Escalade progressive v2, v3, ..., vN sans plafond code en dur
         var major = 2
         while (major <= 40) {
             val candidates = listOf("v$major", "v${major}beta", "v${major}alpha")
@@ -214,6 +266,18 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         return "flash" in low || "pro" in low || "gemma" in low
     }
 
+    /**
+     * Decouverte 0-token en PARALLELE sur toutes les cles API.
+     */
+    suspend fun discoverAllKeysParallel(apiKeys: List<String>, forceRefresh: Boolean = false): List<List<DiscoveredModel>> =
+        withContext(Dispatchers.IO) {
+            if (apiKeys.isEmpty()) return@withContext emptyList()
+            refreshActiveApiVersions(force = forceRefresh)
+            coroutineScope {
+                apiKeys.map { k -> async { discoverAllModels(k, forceRefresh = forceRefresh) } }.awaitAll()
+            }
+        }
+
     suspend fun discoverAllModels(
         apiKey: String,
         forceRefresh: Boolean = false
@@ -221,24 +285,30 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         if (apiKey.isBlank()) return@withContext emptyList()
         val now = System.currentTimeMillis()
         val cached = cacheByKey[apiKey]
-        if (!forceRefresh && cached != null && (now - cached.first) < 30_000L && cached.second.isNotEmpty()) {
+        if (!forceRefresh && cached != null && (now - cached.first) < 900_000L && cached.second.isNotEmpty()) {
             return@withContext cached.second
         }
 
         val versionsToScan = refreshActiveApiVersions(force = forceRefresh)
+        val versionBodies = coroutineScope {
+            versionsToScan.map { ver ->
+                async {
+                    val req = Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/$ver/models?pageSize=200")
+                        .addHeader("x-goog-api-key", apiKey.trim())
+                        .build()
+                    ver to runCatching {
+                        http.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+                    }.getOrNull()
+                }
+            }.awaitAll()
+        }
+
         val byId = linkedMapOf<String, DiscoveredModel>()
         val foundLive = linkedSetOf<String>()
 
-        for (ver in versionsToScan) {
-            val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/$ver/models?pageSize=200")
-                .addHeader("x-goog-api-key", apiKey.trim())
-                .build()
-
-            val body = runCatching {
-                http.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
-            }.getOrNull() ?: continue
-
+        for ((ver, body) in versionBodies) {
+            if (body.isNullOrBlank()) continue
             val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: continue
             for (el in root["models"]?.jsonArray.orEmpty()) {
                 val obj = el.jsonObject
@@ -246,7 +316,6 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
                 val id = obj["name"]?.jsonPrimitive?.content?.removePrefix("models/")?.trim().orEmpty()
                 if (id.isBlank()) continue
                 if ("bidiGenerateContent" in methods) foundLive += id
-                // Aucun filtrage : tous les modeles exposes sont conserves
 
                 val disp = obj["displayName"]?.jsonPrimitive?.content.orEmpty()
                 val desc = obj["description"]?.jsonPrimitive?.content.orEmpty()
@@ -257,7 +326,6 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
 
                 if (nature == ModelNature.TEXT_CHAT && (inTok < 8_000 || outTok < 2_048)) continue
 
-                // Choisit la version d'API la plus stable pour l'appel (v1beta/v1 prioritaire sur v1alpha)
                 val existing = byId[id]
                 val betterVer = existing == null || (existing.apiVersion == "v1alpha" && ver != "v1alpha")
                 if (betterVer) {
@@ -277,24 +345,24 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
                         outputLimit = outTok.coerceAtMost(65_536),
                         rpmLimit = when {
                             isDecision -> 200
-                            isGemma -> 25
-                            isLite -> 14
-                            else -> 4
+                            isGemma -> 30
+                            isLite -> 15
+                            else -> 5
                         },
                         tpmLimit = when {
                             isDecision -> 50_000
-                            isGemma -> 14_000
-                            else -> 220_000
+                            isGemma -> 16_000
+                            else -> 250_000
                         },
                         rpdLimit = when {
                             isDecision -> 10_000
-                            isGemma -> 14_000
-                            isLite -> 480
+                            isGemma -> 14_400
+                            isLite -> 500
                             else -> 20
                         },
                         minGapMs = when {
                             isDecision -> 350L
-                            isGemma || isLite -> 4_000L
+                            isGemma || isLite -> 3_800L
                             else -> 11_000L
                         },
                         dynamicScore = 0.0,
@@ -332,19 +400,15 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         val all = discoverAllModels(apiKey, forceRefresh).filter { it.nature == nature }
         return if (nature == ModelNature.TEXT_CHAT) sortTextModels(all, preferQuality = false, keyHash = keyHash)
         else all.sortedByDescending {
-            val hBonus = when (keyHash?.let { kh -> getPairHealth(kh, it.id) }) {
-                true -> 500.0
-                false -> -200.0
-                null -> 0.0
-            }
-            hBonus + (versionRegex.find(it.id.lowercase())?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0) -
+            val markov = keyHash?.let { kh -> getMarkovStats(kh, it.id)?.markovScore() } ?: 0.0
+            markov + (versionRegex.find(it.id.lowercase())?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0) -
                 (if ("preview" in it.id.lowercase()) 0.3 else 0.0)
         }
     }
 
     /**
-     * Sonde Multi-Cles en Matrice Complete : teste TOUTES les cles sur TOUTES les natures
-     * (DECISION, TEXT_CHAT, IMAGE_GEN, TTS_AUDIO) sans quarantaine.
+     * Vraie Sonde Multi-Cles Parallele : interroge TOUTES les cles et TOUS les modeles en parallele,
+     * mesure la latence reelle et met a jour la Chaine de Markov.
      */
     suspend fun probeAllKeysMatrix(
         apiKeys: List<String>,
@@ -358,10 +422,9 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
             quotaDao.upsert(st.copy(dailyBlocked = false))
         }
 
-        refreshActiveApiVersions(force = true)
-
+        val perKeyAll = discoverAllKeysParallel(apiKeys, forceRefresh = true)
         val perKeyDiscovered = apiKeys.mapIndexed { idx, k ->
-            Triple(idx + 1, k, discoverAllModels(k, forceRefresh = true).filter {
+            Triple(idx + 1, k, perKeyAll.getOrElse(idx) { emptyList() }.filter {
                 it.nature in setOf(ModelNature.DECISION, ModelNature.TEXT_CHAT, ModelNature.IMAGE_GEN, ModelNature.TTS_AUDIO, ModelNature.SPECIALIZED)
             })
         }
@@ -389,11 +452,13 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
                             .addHeader("x-goog-api-key", apiKey)
                             .post(pl.toRequestBody("application/json".toMediaType()))
                             .build()
+                        val t0 = System.currentTimeMillis()
                         val outcome = runCatching {
                             probeClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() }
                         }
+                        val latMs = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
                         val symbol = if (outcome.isFailure) {
-                            setPairHealth(kh, spec.id, false)
+                            recordOutcome(kh, spec.id, success = false, latencyMs = latMs, httpCode = 408)
                             "⏱"
                         } else {
                             val (code, _) = outcome.getOrThrow()
@@ -401,16 +466,16 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
                             val cur = quotaDao.getState(stateKey) ?: AiModelStateEntity(stateKey, ptDay)
                             when (code) {
                                 200 -> {
-                                    setPairHealth(kh, spec.id, true)
+                                    recordOutcome(kh, spec.id, success = true, latencyMs = latMs, httpCode = 200)
                                     quotaDao.upsert(cur.copy(pacificDay = ptDay, dailyBlocked = false, cooldownUntilMs = 0L))
-                                    "✅"
+                                    "✅${latMs}ms"
                                 }
                                 503 -> {
-                                    setPairHealth(kh, spec.id, false)
-                                    "⏳"
+                                    recordOutcome(kh, spec.id, success = false, latencyMs = latMs, httpCode = 503)
+                                    "⏳503"
                                 }
                                 else -> {
-                                    setPairHealth(kh, spec.id, false)
+                                    recordOutcome(kh, spec.id, success = false, latencyMs = latMs, httpCode = code)
                                     "❌$code"
                                 }
                             }
@@ -429,18 +494,18 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         val sb = StringBuilder("Versions API actives : ${activeApiVersions.joinToString(", ")}\n\n")
         for (nat in listOf(ModelNature.DECISION, ModelNature.TEXT_CHAT, ModelNature.IMAGE_GEN, ModelNature.TTS_AUDIO, ModelNature.SPECIALIZED)) {
             val rows = matrix.entries.filter { it.key.second == nat }
-                .sortedByDescending { e -> e.value.values.count { it == "✅" } * 100 - e.value.values.count { it.startsWith("❌") } }
+                .sortedByDescending { e -> e.value.values.count { it.startsWith("✅") } * 100 - e.value.values.count { it.startsWith("❌") } }
             if (rows.isEmpty()) continue
             sb.append("### ${nat.name} (${rows.size} modèles × ${apiKeys.size} clés)\n")
             rows.forEach { (meta, cols) ->
-                val okKeys = cols.filterValues { it == "✅" }.keys
+                val okKeys = cols.filterValues { it.startsWith("✅") }.keys
                 val statusStr = cols.entries.joinToString(" ") { "#${it.key}:${it.value}" }
                 val star = if (okKeys.isNotEmpty()) "★ " else ""
-                sb.append("$star${meta.first} (${meta.third / 1000}k) → $statusStr\n")
+                sb.append("$star${meta.first} (in:${meta.third / 1000}k) → $statusStr\n")
             }
             sb.append("\n")
         }
-        val fullFirst = discoverAllModels(apiKeys.first(), forceRefresh = false)
+        val fullFirst = perKeyAll.firstOrNull().orEmpty()
         for (nat in listOf(ModelNature.LIVE_BIDI, ModelNature.MUSIC_AUDIO, ModelNature.VIDEO_GEN, ModelNature.EMBEDDING)) {
             val list = fullFirst.filter { it.nature == nat }
             if (list.isNotEmpty()) {
@@ -477,6 +542,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
         keyHash: String? = null,
         preferHighRpd: Boolean = false
     ): List<DiscoveredModel> {
+        val now = System.currentTimeMillis()
         return models.map { m ->
             val low = m.id.lowercase()
             val isLite = "lite" in low
@@ -484,11 +550,8 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
             val isStandard = isStandardTierName(low)
             val isLatestAlias = low.endsWith("-latest")
             val verNum = versionRegex.find(low)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
-            val healthBonus = when (keyHash?.let { getPairHealth(it, m.id) }) {
-                true -> 1500.0
-                false -> -900.0
-                null -> if (isModelVerifiedHealthy(m.id)) 300.0 else -120.0
-            }
+            val markov = keyHash?.let { getMarkovStats(it, m.id)?.markovScore(now) }
+                ?: if (isModelVerifiedHealthy(m.id)) 350.0 else 0.0
             val tier = when {
                 preferHighRpd && m.rpdLimit >= 1000 -> 150.0
                 isGemma -> 20.0
@@ -499,7 +562,7 @@ class DynamicModelDiscovery(private val http: OkHttpClient) {
             val latestBonus = if (isLatestAlias) 1.5 else 0.0
             val previewPen = if ("preview" in low || "exp" in low) -0.4 else 0.0
             val v1b = if (m.apiVersion == "v1beta") 0.1 else 0.0
-            m.copy(dynamicScore = healthBonus + tier + verNum + latestBonus + previewPen + v1b)
+            m.copy(dynamicScore = markov + tier + verNum + latestBonus + previewPen + v1b)
         }.sortedByDescending { it.dynamicScore }
     }
 }

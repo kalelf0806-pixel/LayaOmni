@@ -42,7 +42,7 @@ class AppContainer(context: Context) {
     val wavRecorder = WavAudioRecorder(appContext)
     val db = LayaDatabase.build(appContext)
     val offlineReader = OfflineVaultReader()
-    val discovery = DynamicModelDiscovery(httpClient)
+    val discovery = DynamicModelDiscovery(httpClient, storageGuard)
     val hardwareProfiler = HardwareProfiler(appContext, httpClient)
     val localGemma = LocalGemmaEngine(appContext, vault, hardwareProfiler, logger)
     val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma, logger)

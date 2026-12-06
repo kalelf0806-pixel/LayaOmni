@@ -112,9 +112,9 @@ class UnifiedAiRouter(
         val ptDay = pacificDay()
         quotaDao.purgeStaleDays(ptDay)
 
-        // Sonde 0-token temps reel (Laya, Science, Emploi, Outils, Studio) : decouvre serveurs & modeles actifs avant de choisir la caisse
-        onProgress?.invoke("Sonde serveurs & modèles disponibles...")
-        apiKeys.forEach { k -> runCatching { discovery.discoverAllModels(k, forceRefresh = false) } }
+        // Decouverte 0-token en PARALLELE sur toutes les cles (cache 15min, quasi instantane)
+        onProgress?.invoke("Vérification matrice serveurs & Markov...")
+        discovery.discoverAllKeysParallel(apiKeys, forceRefresh = false)
 
         // 1. Routage dynamique par nature + complexite (0 token si evident, sinon petit modele Cloud + tableau dynamique)
         var routedNature = when {
@@ -198,7 +198,7 @@ class UnifiedAiRouter(
             discovery.discoverGeminiModels(apiKey, preferQuality = effectivePreferQuality, forceRefresh = false, keyHash = kh, preferHighRpd = preferHighRpd)
                 .mapNotNull { spec ->
                     if ((encodedMedia.isNotEmpty() || estInputTokens > 8_000) && "gemma" in spec.id.lowercase()) return@mapNotNull null
-                    if (estInputTokens > spec.inputLimit) return@mapNotNull null
+                    // Si le texte depasse spec.inputLimit (et pas de media bloquant), on autorise le decoupage automatique Map-Reduce sur spec.inputLimit
 
                     val stateKey = "$kh|${spec.id}"
                     val st = statesMap[stateKey]?.takeIf { it.pacificDay == ptDay } ?: AiModelStateEntity(stateKey, ptDay)
@@ -233,21 +233,69 @@ class UnifiedAiRouter(
 
             networkAttempts++
             val remRpd = (cand.spec.rpdLimit - cand.st.dailyCount).coerceAtLeast(0)
-            onProgress?.invoke("Cloud ${cand.spec.id} [Clé #${cand.keyIdx + 1} • ${remRpd} RPD]...")
+            val safeChunkChars = ((cand.spec.inputLimit * 0.72) * 2.5).toInt().coerceAtLeast(16_000)
 
+            // Si le texte complet tient dans spec.inputLimit -> envoi 100% integral ; sinon decoupage automatique a spec.inputLimit
+            if (effectivePrompt.length > safeChunkChars && encodedMedia.isEmpty() && !jsonOutput) {
+                val chunks = splitTextByBudget(effectivePrompt, safeChunkChars)
+                onProgress?.invoke("Découpage auto (${chunks.size} blocs × ${cand.spec.inputLimit / 1000}k) sur ${cand.spec.id}...")
+                val partials = mutableListOf<String>()
+                var chunkFailed = false
+                for ((cIdx, chunk) in chunks.withIndex()) {
+                    onProgress?.invoke("${cand.spec.id} [Clé #${cand.keyIdx + 1}] — Partie ${cIdx + 1}/${chunks.size}...")
+                    val partPrompt = "Voici la partie ${cIdx + 1}/${chunks.size} d'un long document. Extrais tous les éléments pertinents pour répondre à la demande finale :\n\n$chunk"
+                    val plPart = buildGeminiPayload(cand.spec, systemInstruction, emptyList(), partPrompt, emptyList(), temperature, false)
+                    val rqPart = Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/${cand.spec.apiVersion}/models/${cand.spec.id}:generateContent")
+                        .addHeader("x-goog-api-key", cand.apiKey)
+                        .post(plPart.toRequestBody("application/json".toMediaType())).build()
+                    val t0 = System.currentTimeMillis()
+                    val resPart = runCatching { callClient.newCall(rqPart).execute().use { it.code to it.body?.string().orEmpty() } }
+                    val lat = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                    if (resPart.isFailure || resPart.getOrThrow().first != 200) {
+                        val cCode = resPart.getOrNull()?.first ?: 408
+                        discovery.recordOutcome(cand.keyHash, cand.spec.id, false, lat, cCode)
+                        chunkFailed = true; break
+                    }
+                    val txt = extractGeminiText(resPart.getOrThrow().second, false)
+                    discovery.recordOutcome(cand.keyHash, cand.spec.id, txt.isNotBlank(), lat, 200)
+                    if (txt.isNotBlank()) partials += "### Partie ${cIdx + 1}\n$txt"
+                }
+                if (!chunkFailed && partials.isNotEmpty()) {
+                    val synthPrompt = "Synthétise de manière unifiée et complète ces ${partials.size} analyses partielles :\n\n${partials.joinToString("\n\n").take(safeChunkChars)}"
+                    val plSyn = buildGeminiPayload(cand.spec, systemInstruction, history, synthPrompt, emptyList(), temperature, false)
+                    val rqSyn = Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/${cand.spec.apiVersion}/models/${cand.spec.id}:generateContent")
+                        .addHeader("x-goog-api-key", cand.apiKey)
+                        .post(plSyn.toRequestBody("application/json".toMediaType())).build()
+                    val synOut = runCatching { callClient.newCall(rqSyn).execute().use { it.code to it.body?.string().orEmpty() } }.getOrNull()
+                    if (synOut != null && synOut.first == 200) {
+                        val finalTxt = extractGeminiText(synOut.second, false)
+                        if (finalTxt.isNotBlank()) {
+                            val keyTag = if (apiKeys.size > 1) " [Clé #${cand.keyIdx + 1}]" else ""
+                            return@withContext Result.success(RouterResponse(finalTxt, "${cand.spec.id}$keyTag (${chunks.size} blocs)", webContextUsed = webCtxUsed))
+                        }
+                    }
+                }
+                continue
+            }
+
+            onProgress?.invoke("Cloud ${cand.spec.id} [Clé #${cand.keyIdx + 1} • ${remRpd} RPD]...")
             val pl = buildGeminiPayload(cand.spec, systemInstruction, history, effectivePrompt, encodedMedia, temperature, jsonOutput)
             val rq = Request.Builder()
                 .url("https://generativelanguage.googleapis.com/${cand.spec.apiVersion}/models/${cand.spec.id}:generateContent")
                 .addHeader("x-goog-api-key", cand.apiKey)
                 .post(pl.toRequestBody("application/json".toMediaType())).build()
 
+            val tCall0 = System.currentTimeMillis()
             val outcome = runCatching { callClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() } }
+            val callLatMs = (System.currentTimeMillis() - tCall0).coerceAtLeast(1L)
             if (outcome.isFailure) {
                 timeoutCount++
                 val ex = outcome.exceptionOrNull()
                 lastErr = "Réseau/Timeout (${cand.spec.id} [Clé #${cand.keyIdx + 1}]) : ${ex?.message}"
                 logger?.error("CloudRouter", lastErr, ex)
-                discovery.setPairHealth(cand.keyHash, cand.spec.id, false)
+                discovery.recordOutcome(cand.keyHash, cand.spec.id, false, callLatMs, 408)
                 if (ex is java.net.SocketTimeoutException || ex is java.io.InterruptedIOException) skip503ThisCall += cand.spec.id
                 quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + 20_000L))
                 continue
@@ -265,7 +313,7 @@ class UnifiedAiRouter(
                         }?.joinToString("")?.trim().orEmpty()
                     val clean = if (jsonOutput) text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim() else text
                     if (clean.isNotBlank()) {
-                        discovery.setPairHealth(cand.keyHash, cand.spec.id, true)
+                        discovery.recordOutcome(cand.keyHash, cand.spec.id, true, callLatMs, 200)
                         val totalTok = root?.get("usageMetadata")?.jsonObject?.get("totalTokenCount")?.jsonPrimitive?.intOrNull ?: (estInputTokens + 512)
                         quotaDao.upsert(
                             cand.st.copy(
@@ -288,7 +336,7 @@ class UnifiedAiRouter(
                 else -> {
                     lastErr = "HTTP $code (${cand.spec.id} [Clé #${cand.keyIdx + 1}]) : ${rawBody.take(120)}"
                     logger?.info("CloudRouter", lastErr)
-                    discovery.setPairHealth(cand.keyHash, cand.spec.id, false)
+                    discovery.recordOutcome(cand.keyHash, cand.spec.id, false, callLatMs, code)
                     if (code == 503 || code == 404) skip503ThisCall += cand.spec.id
                     val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 503) 10_000L else 12_000L
                     quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + retryMs))
@@ -719,10 +767,10 @@ class UnifiedAiRouter(
                         })
                         put("needs_files", buildJsonObject {
                             put("type", "choice")
-                            put("instructions", "Does this message ask to read, inspect, list, find, analyze or fix a local file or folder in LayaOmni (e.g. Images/, Chat/, Docs/, .md, .py, .txt)?")
+                            put("instructions", "Is the user explicitly asking to inspect, list, read, rename or edit one of THEIR OWN saved local files/folders inside LayaOmni workspace (NOT asking a general coding/theory question about how files work)?")
                             put("criteria", buildJsonObject {
-                                put("FILE_NO", "No local file or folder path mentioned.")
-                                put("FILE_YES", "User mentions a local file or folder to read, list, search, analyze or fix.")
+                                put("FILE_NO", "General question, programming how-to, concept explanation, or no personal LayaOmni local file operation requested.")
+                                put("FILE_YES", "Explicit request to read, list, find, rename or edit an actual saved file/folder inside LayaOmni.")
                             })
                         })
                     })
@@ -832,83 +880,39 @@ Question : ${prompt.take(450)}""")
         val ua = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
         val out = mutableListOf<String>()
 
-        // 1. Wikipedia FR (Encyclopedie francophone complete)
+        // 1. DuckDuckGo Lite (0 cle, fonctionne sur reseau mobile sans 429)
         runCatching {
-            val searchUrl = "https://fr." + "wikipedia.org/w/api.php?action=query&list=search&srsearch=$enc&srlimit=2&format=json"
-            val sJson = webClient.newCall(
-                Request.Builder().url(searchUrl).header("User-Agent", "LayaOmni/1.0 (contact@bennoura.local)").build()
+            val html = webClient.newCall(
+                Request.Builder().url("https://lite.duckduckgo.com/lite/?q=$enc").header("User-Agent", ua).build()
             ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
-            val hits = runCatching {
-                json.parseToJsonElement(sJson).jsonObject["query"]?.jsonObject?.get("search")?.jsonArray.orEmpty()
-            }.getOrDefault(emptyList())
-            for (hit in hits.take(2)) {
-                val pageTitle = hit.jsonObject["title"]?.jsonPrimitive?.contentOrNull ?: continue
-                val tEnc = URLEncoder.encode(pageTitle, "UTF-8")
-                val extUrl = "https://fr." + "wikipedia.org/w/api.php?action=query&prop=extracts&exintro=false&explaintext=true&exchars=2600&titles=$tEnc&format=json"
-                val eJson = webClient.newCall(
-                    Request.Builder().url(extUrl).header("User-Agent", "LayaOmni/1.0 (contact@bennoura.local)").build()
-                ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
-                val pages = runCatching {
-                    json.parseToJsonElement(eJson).jsonObject["query"]?.jsonObject?.get("pages")?.jsonObject
-                }.getOrNull()
-                val extract = pages?.values?.firstOrNull()?.jsonObject?.get("extract")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                if (extract.isNotBlank()) out += "• [Wikipédia FR : $pageTitle] ${extract.take(2400)}"
+            if (html.isNotBlank()) {
+                val doc = Jsoup.parse(html)
+                val links = doc.select("a.result-link").map { it.text().trim() }
+                val snips = doc.select("td.result-snippet").map { it.text().trim() }
+                for (i in 0 until minOf(6, maxOf(links.size, snips.size))) {
+                    val t = links.getOrNull(i).orEmpty()
+                    val s = snips.getOrNull(i).orEmpty()
+                    if (t.isNotBlank() || s.isNotBlank()) out += "• [Web] $t : $s"
+                }
             }
         }
 
-        // 2. Wikidata (Base de connaissances structuree officielle : definition exacte, lieu, nature)
-        runCatching {
-            val wdUrl = "https://www." + "wikidata.org/w/api.php?action=wbsearchentities&search=$enc&language=fr&limit=2&format=json"
-            val wdJson = webClient.newCall(
-                Request.Builder().url(wdUrl).header("User-Agent", "LayaOmni/1.0 (contact@bennoura.local)").build()
-            ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
-            val entities = runCatching {
-                json.parseToJsonElement(wdJson).jsonObject["search"]?.jsonArray.orEmpty()
-            }.getOrDefault(emptyList())
-            for (ent in entities.take(2)) {
-                val lbl = ent.jsonObject["label"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val desc = ent.jsonObject["description"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                if (lbl.isNotBlank() && desc.isNotBlank()) out += "• [Wikidata] $lbl : $desc"
-            }
-        }
-
-        // 3. Wikipedia EN (Complement encyclopedique international)
-        runCatching {
-            val enSearchUrl = "https://en." + "wikipedia.org/w/api.php?action=query&list=search&srsearch=$enc&srlimit=1&format=json"
-            val enJson = webClient.newCall(
-                Request.Builder().url(enSearchUrl).header("User-Agent", "LayaOmni/1.0 (contact@bennoura.local)").build()
-            ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
-            val enTitle = runCatching {
-                json.parseToJsonElement(enJson).jsonObject["query"]?.jsonObject?.get("search")?.jsonArray?.firstOrNull()?.jsonObject?.get("title")?.jsonPrimitive?.contentOrNull
-            }.getOrNull()
-            if (!enTitle.isNullOrBlank()) {
-                val tEnc = URLEncoder.encode(enTitle, "UTF-8")
-                val enExtUrl = "https://en." + "wikipedia.org/w/api.php?action=query&prop=extracts&exintro=true&explaintext=true&exchars=1400&titles=$tEnc&format=json"
-                val eJson = webClient.newCall(
-                    Request.Builder().url(enExtUrl).header("User-Agent", "LayaOmni/1.0 (contact@bennoura.local)").build()
-                ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
-                val pages = runCatching { json.parseToJsonElement(eJson).jsonObject["query"]?.jsonObject?.get("pages")?.jsonObject }.getOrNull()
-                val extract = pages?.values?.firstOrNull()?.jsonObject?.get("extract")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                if (extract.isNotBlank()) out += "• [Wikipedia EN : $enTitle] ${extract.take(1200)}"
-            }
-        }
-
-        // 4. Google News RSS (1 seule breve contemporaine max pour la touche culturelle actuelle)
+        // 2. Google News RSS (actualites recentes 2026)
         runCatching {
             val xml = webClient.newCall(
-                Request.Builder().url("https://news." + "google." + "com/rss/search?q=$enc&hl=fr&gl=FR&ceid=FR:fr").header("User-Agent", ua).build()
+                Request.Builder().url("https://news.google.com/rss/search?q=$enc&hl=fr&gl=FR&ceid=FR:fr").header("User-Agent", ua).build()
             ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
             if (xml.isNotBlank()) {
                 val parser = Xml.newPullParser().apply { setInput(StringReader(xml)) }
                 var inItem = false; var tag = ""; var title = ""; var pub = ""
                 var ev = parser.eventType; var count = 0
-                while (ev != XmlPullParser.END_DOCUMENT && count < 1) {
+                while (ev != XmlPullParser.END_DOCUMENT && count < 3) {
                     when (ev) {
                         XmlPullParser.START_TAG -> { tag = parser.name; if (tag == "item") { inItem = true; title = ""; pub = "" } }
                         XmlPullParser.TEXT -> if (inItem) when (tag) { "title" -> title += parser.text; "pubDate" -> pub += parser.text }
                         XmlPullParser.END_TAG -> if (parser.name == "item" && inItem) {
                             inItem = false
-                            if (title.isNotBlank()) { out += "• [Écho culturel actuel] ${title.trim()}"; count++ }
+                            if (title.isNotBlank()) { out += "• [Actu ${pub.take(16)}] ${title.trim()}"; count++ }
                         }
                     }
                     ev = parser.next()
@@ -916,7 +920,7 @@ Question : ${prompt.take(450)}""")
             }
         }
 
-        out.joinToString("\n").take(6000)
+        out.joinToString("\n").take(4000)
     }.getOrDefault("")
 
     private suspend fun runLocal(sys: String, prompt: String, keepConv: Boolean, media: List<MultimodalMedia>): Result<RouterResponse> {
@@ -973,6 +977,35 @@ Question : ${prompt.take(450)}""")
             }
         })
     }.toString()
+
+    private fun extractGeminiText(rawBody: String, jsonOutput: Boolean): String {
+        val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
+        val text = root?.get("candidates")?.jsonArray?.firstOrNull()?.jsonObject
+            ?.get("content")?.jsonObject?.get("parts")?.jsonArray
+            ?.mapNotNull { part ->
+                val obj = part.jsonObject
+                if (obj["thought"]?.jsonPrimitive?.booleanOrNull == true) null else obj["text"]?.jsonPrimitive?.contentOrNull
+            }?.joinToString("")?.trim().orEmpty()
+        return if (jsonOutput) text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim() else text
+    }
+
+    private fun splitTextByBudget(text: String, maxCharsPerChunk: Int): List<String> {
+        val chunks = mutableListOf<String>()
+        var idx = 0
+        while (idx < text.length) {
+            val end = (idx + maxCharsPerChunk).coerceAtMost(text.length)
+            if (end == text.length) {
+                chunks += text.substring(idx)
+                break
+            }
+            val splitAt = text.lastIndexOf('
+', end).takeIf { it > idx + maxCharsPerChunk / 2 } ?: end
+            chunks += text.substring(idx, splitAt)
+            idx = if (splitAt < end && text[splitAt] == '
+') splitAt + 1 else splitAt
+        }
+        return chunks.filter { it.isNotBlank() }
+    }
 
     private fun parseRetryDelayMs(rawBody: String): Long? {
         val m = Regex("""retryDelay"\s*:\s*"(\d+)(?:\.\d+)?s""").find(rawBody) ?: return null

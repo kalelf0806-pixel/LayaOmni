@@ -178,7 +178,7 @@ fun SettingsScreen(vm: LayaViewModel) {
                             LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
                             if (showQuotaDetails) {
                                 k.models.take(8).forEach { m ->
-                                    Text("   • ${m.id} : RPD ${m.remaining}/${m.rpdLimit} | RPM ${m.rpmUsed}/${m.rpmLimit} | TPM ${m.tpmUsed / 1000}/${m.tpmLimit / 1000}k${if (m.cooldownSec > 0) " | CD ${m.cooldownSec}s" else ""}", style = MaterialTheme.typography.labelSmall)
+                                    Text("   • ${m.id} : RPD ${m.remaining}/${m.rpdLimit} | RPM ${m.rpmUsed}/${m.rpmLimit} | TPM ${m.tpmUsed / 1000}/${m.tpmLimit / 1000}k | Markov ${m.markovPct}%${if (m.latencyMs > 0) " (${m.latencyMs}ms)" else ""}${if (m.cooldownSec > 0) " | CD ${m.cooldownSec}s" else ""}", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -241,7 +241,7 @@ fun SettingsScreen(vm: LayaViewModel) {
                                     Column(Modifier.padding(8.dp)) {
                                         Text("${if (isSel) "✅ " else ""}${opt.id} [${opt.nature.name}]", style = MaterialTheme.typography.labelLarge)
                                         Text(
-                                            "Clés OK: ${opt.healthyKeys}/${opt.totalKeys} • RPM dispo: ${opt.rpmRemainingSum}/${opt.rpmPerKey * opt.totalKeys} • TPM/clé: ${opt.tpmPerKey / 1000}k • RPD: ${opt.remainingRpd}/${opt.totalRpd} • in:${opt.inputLimit / 1000}k${if (opt.maxCooldownSec > 0) " • CD ${opt.maxCooldownSec}s" else ""}",
+                                            "Clés OK: ${opt.healthyKeys}/${opt.totalKeys} • Markov: ${opt.markovPct}%${if (opt.avgLatencyMs > 0) " (${opt.avgLatencyMs}ms)" else ""} • RPM: ${opt.rpmRemainingSum}/${opt.rpmPerKey * opt.totalKeys} • RPD: ${opt.remainingRpd}/${opt.totalRpd} • in:${opt.inputLimit / 1000}k${if (opt.maxCooldownSec > 0) " • CD ${opt.maxCooldownSec}s" else ""}",
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     }
