@@ -166,10 +166,11 @@ RÈGLES STRICTES POUR [NARRATION] :
                 }
             }.awaitAll()
         }
-        renderBatch((0 until minOf(6, scenes.size)).toList())
-        if (scenes.size > 6) renderBatch((6 until scenes.size).toList())
-        val missing = slots.indices.filter { slots[it] == null }
-        if (missing.isNotEmpty()) renderBatch(missing)
+        scenes.indices.chunked(3).forEach { batch -> renderBatch(batch) }
+        repeat(2) {
+            val missing = slots.indices.filter { slots[it] == null }
+            if (missing.isNotEmpty()) missing.chunked(3).forEach { renderBatch(it) }
+        }
         val generatedImgs = slots.filterNotNull()
 
         val mdReport = buildString {

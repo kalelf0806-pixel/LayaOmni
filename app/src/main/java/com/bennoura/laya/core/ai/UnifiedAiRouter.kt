@@ -9,6 +9,8 @@ import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.LayaLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -60,6 +62,9 @@ class UnifiedAiRouter(
     @Volatile private var lastPollinationsCallMs = 0L
     @Volatile private var googleImageCooldownUntil = 0L
     private val imageRoundRobinCounter = java.util.concurrent.atomic.AtomicInteger(0)
+    private val polliMutex = Mutex()
+    private val hfSpaceMutex = Mutex()
+    private val hordeMutex = Mutex()
     @Volatile private var cachedPollinationsModels: Pair<Long, List<String>> = 0L to listOf("sana")
     @Volatile private var cachedCfAccountId: String = ""
     private val callClient = http.newBuilder()
@@ -406,6 +411,7 @@ class UnifiedAiRouter(
         val maxM = perKey.maxOfOrNull { it.third.size } ?: 0
         var lastImgErr = "Google Image en cooldown quota (429)"
         if (System.currentTimeMillis() >= googleImageCooldownUntil) {
+            googleImageCooldownUntil = System.currentTimeMillis() + 600_000L
             for (mIdx in 0 until maxM) {
             for ((kIdx, apiKey, list) in perKey) {
                 if (mIdx >= list.size) continue
@@ -514,7 +520,7 @@ class UnifiedAiRouter(
             "HF_FLUX_DEV" -> { onProgress?.invoke("HF FLUX.1-dev..."); callGradioInfer("black-forest-labs-flux-1-dev", "/infer", "flux_d", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive(768)); add(JsonPrimitive(768)); add(JsonPrimitive(3.5)); add(JsonPrimitive(20)) }).map { "HF FLUX.1-dev" to it } }
             "HF_Z_IMAGE" -> { onProgress?.invoke("HF Z-Image-Turbo..."); callGradioInfer("tongyi-mai-z-image-turbo", "/generate", "z_img", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive("1024x1024 ( 1:1 )")); add(JsonPrimitive(sd)); add(JsonPrimitive(8)); add(JsonPrimitive(3.0)); add(JsonPrimitive(true)); add(buildJsonArray {}) }).map { "HF Z-Image-Turbo" to it } }
             "HF_QWEN_IMAGE" -> { onProgress?.invoke("HF Qwen-Image..."); callGradioInfer("qwen-qwen-image", "/infer", "qwen", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive("1:1")); add(JsonPrimitive(4.0)); add(JsonPrimitive(24)); add(JsonPrimitive(true)) }).map { "HF Qwen-Image" to it } }
-            "POLLI_SANA" -> {
+            "POLLI_SANA" -> polliMutex.withLock {
                 val pm = discoverPollinationsModels().first()
                 val w = (lastPollinationsCallMs + 5_500L - System.currentTimeMillis()).coerceAtLeast(0L)
                 if (w > 0L) delay(w); lastPollinationsCallMs = System.currentTimeMillis()
@@ -528,7 +534,7 @@ class UnifiedAiRouter(
                     }
                 }
             }
-            else -> { onProgress?.invoke("AI Horde HD..."); generateViaAiHorde(prompt, photoStyle = isPhoto).map { "AI Horde HD" to it } }
+            else -> hordeMutex.withLock { onProgress?.invoke("AI Horde HD..."); generateViaAiHorde(prompt, photoStyle = isPhoto).map { "AI Horde HD" to it } }
         }
     }
 
@@ -544,7 +550,7 @@ class UnifiedAiRouter(
         return cachedPollinationsModels.second
     }
 
-    private suspend fun callGradioInfer(sub: String, ep: String, tag: String, dataArray: JsonArray): Result<File> = runCatching {
+    private suspend fun callGradioInfer(sub: String, ep: String, tag: String, dataArray: JsonArray): Result<File> = hfSpaceMutex.withLock { runCatching {
         val base = "https://$sub." + "hf.space"; val cleanEp = ep.trimStart('/'); val hfTok = vault.getHfTokens().randomOrNull()
         val callRaw = callClient.newCall(Request.Builder().url("$base/gradio_api/call/$cleanEp").header("User-Agent", "LayaOmni/1.0").apply { if (!hfTok.isNullOrBlank()) header("Authorization", "Bearer $hfTok") }.post(buildJsonObject { put("data", dataArray) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("$tag HTTP ${it.code}"); it.body?.string().orEmpty() }
         val eid = json.parseToJsonElement(callRaw).jsonObject["event_id"]?.jsonPrimitive?.contentOrNull ?: error("$tag eid")
@@ -554,7 +560,7 @@ class UnifiedAiRouter(
         val b = callClient.newCall(Request.Builder().url(full).build()).execute().use { if (!it.isSuccessful) error("$tag dl"); it.body?.bytes() ?: error("$tag vide") }
         if (b.size < 1500) error("$tag petit")
         File(vault.imagesDir(), "img_${System.currentTimeMillis()}_$tag.webp").apply { writeBytes(b) }
-    }
+    } }
 
     private fun resolveCloudflareAccountId(token: String): String {
         vault.getCfAccountId().takeIf { it.isNotBlank() }?.let { return it }
