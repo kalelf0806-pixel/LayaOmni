@@ -482,9 +482,9 @@ class UnifiedAiRouter(
         val isPhotoReal = !isFantasy && Regex("""\b(voiture|car|auto|moto|avion|renard|fox|animal|chien|chat|cheval|oiseau|loup|paysage|for[êe]t|montagne|mer|plage|produit|objet|photo|r[eé]aliste|photorealistic)\b""", RegexOption.IGNORE_CASE).containsMatchIn("$prompt $refinedPrompt")
 
         val allEngines = if (isPhotoReal) {
-            listOf("CF_FLUX", "FAL_FLUX", "SEGMIND_FLUX", "HF_API_FLUX", "POLLI_SANA", "AI_HORDE", "HF_FLUX_DEV", "HF_Z_IMAGE", "HF_QWEN_IMAGE", "HF_SD35")
+            listOf("CF_FLUX", "FAL_FLUX", "SEGMIND_FLUX", "HF_API_FLUX", "HF_FLUX_DEV", "HF_QWEN_IMAGE", "HF_SD35", "AI_HORDE", "POLLI_SANA")
         } else {
-            listOf("CF_FLUX", "FAL_FLUX", "SEGMIND_FLUX", "HF_API_FLUX", "POLLI_SANA", "AI_HORDE", "HF_FLUX_SCHNELL", "HF_SD35", "HF_FLUX_MERGED", "HF_Z_IMAGE")
+            listOf("CF_FLUX", "FAL_FLUX", "SEGMIND_FLUX", "HF_API_FLUX", "HF_FLUX_SCHNELL", "HF_SD35", "HF_FLUX_MERGED", "HF_FLUX_DEV", "AI_HORDE", "POLLI_SANA")
         }
         val slot = (imageRoundRobinCounter.getAndIncrement() and 0x7FFFFFFF) % allEngines.size
         val providersOrder = allEngines.drop(slot) + allEngines.take(slot)
