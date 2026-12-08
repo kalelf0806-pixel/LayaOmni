@@ -119,7 +119,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _hwReport = MutableStateFlow(c.hardwareProfiler.inspect())
     val hwReport: StateFlow<HardwareReport> = _hwReport.asStateFlow()
 
-    private val _folderStats = MutableStateFlow(c.storageGuard.inspectSubfolders())
+    private val _folderStats = MutableStateFlow<List<FolderStats>>(emptyList())
     val folderStats: StateFlow<List<FolderStats>> = _folderStats.asStateFlow()
 
     private val _outlookConnected = MutableStateFlow(c.outlookImap.isConnected())
@@ -213,14 +213,22 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private var activeTaskJob: Job? = null
 
     init {
-        val ptDay = c.aiRouter.pacificDay()
-        if (c.vault.getExecutionMode() != ExecutionMode.LOCAL_ONLY &&
-            c.vault.getGeminiApiKeys().isNotEmpty() &&
-            c.vault.getLastProbeDay() != ptDay
-        ) {
-            probeLiveModels(silent = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            _folderStats.value = c.storageGuard.inspectSubfolders()
+        }
+        if (c.vault.getExecutionMode() != ExecutionMode.LOCAL_ONLY && c.vault.getGeminiApiKeys().isNotEmpty()) {
+            refreshQuotaDashboard(forceDiscover = false)
         }
         refreshMemoryTraces()
+    }
+
+    fun onAppBackgrounded() {
+        if (_isRecordingVoice.value) { c.wavRecorder.stop(); _isRecordingVoice.value = false }
+        if (_isDictating.value) { c.speechHelper.stop(); _isDictating.value = false }
+        c.voiceEngine.stopAndRelease()
+        if (!_busy.value) {
+            c.localGemma.unload()
+        }
     }
 
     fun getVaultSnapshot() = c.vault
