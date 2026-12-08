@@ -299,26 +299,13 @@ $transcript"""
     private data class LocalDecisionResult(val skillId: String, val skillArg: String, val needsLlmFollowUp: Boolean)
 
     private fun evaluateLocalDecisionEngine(rawQuery: String): LocalDecisionResult? {
-        val q = rawQuery.trim(); val low = q.lowercase()
+        val q = rawQuery.trim()
         if (q.isBlank()) return null
-        val unitRx = Regex("""^convert(?:is|ir)?\s+[-0-9.,]+\s+(dbm|mw|w|bar|pa|psi|deg|rad|c|°c|f|°f|k|mbps|mo/s|go|gb|mo|mb|km/h|m/s)\s+(?:en|to|->|vers)\s+(dbm|mw|w|bar|pa|psi|deg|rad|c|°c|f|°f|k|mbps|mo/s|go|gb|mo|mb|km/h|m/s)\b""", RegexOption.IGNORE_CASE)
-        val wordsCount = q.split(Regex("\\s+")).size
-        return when {
-            low.startsWith("vidéo tiktok:") || low.startsWith("video tiktok:") || low.startsWith("script tiktok:") || low.startsWith("tiktok studio:") -> LocalDecisionResult("tiktok_studio", q.substringAfter(":").trim().ifBlank { q }, false)
-            low.startsWith("chaîne ") || low.startsWith("chaine ") || low.startsWith("enchaîne ") || low.startsWith("enchaine ") -> LocalDecisionResult("agent_chain", q.substringAfter(" ").trim(), false)
-            low.startsWith("ping ") && wordsCount <= 3 -> LocalDecisionResult("ping_diag", q.drop(5).trim(), false)
-            low.startsWith("scrape ") -> LocalDecisionResult("web_scrape", q, false)
-            (low.startsWith("météo") || low.startsWith("meteo")) && wordsCount <= 4 -> LocalDecisionResult("weather_now", q.replace(Regex("^(météo|meteo)\\s*(à|a|de|pour)?\\s*", RegexOption.IGNORE_CASE), "").trim(), false)
-            low == "job radar" || low.startsWith("lance le job radar") || low.startsWith("scanne les offres") -> LocalDecisionResult("job_radar", "", false)
-            low == "synchro outlook" || low == "sync outlook" || low.startsWith("synchronise outlook") -> LocalDecisionResult("imap_sync", "", false)
-            low == "briefing vocal" || low == "briefing emploi" -> LocalDecisionResult("voice_briefing", "", false)
-            low in setOf("nettoyer ram", "nettoie ram", "purger ram", "vider cache") -> LocalDecisionResult("storage_cleaner", "", false)
-            low in setOf("santé système", "sante systeme", "état système", "etat systeme", "état ram") -> LocalDecisionResult("device_health", "", false)
-            low.startsWith("medical:") || low.startsWith("médical:") -> LocalDecisionResult("medical_fts_lookup", q.substringAfter(":").trim(), false)
-            low.startsWith("calc ") || low.startsWith("calcule ") || low.startsWith("=") || low.startsWith("stats ") || (Regex("^[-+*/^()0-9.,\\s]+$").matches(q) && q.any { it in "+-*/^" } && q.any { it.isDigit() }) || unitRx.containsMatchIn(q) -> LocalDecisionResult("math_calc", q, false)
-            low in setOf("lister", "ls", "lister fichiers", "lister layaomni") || Regex("^lister\\s+(chat|images|audio|science|skills|emploi|memoire)$", RegexOption.IGNORE_CASE).matches(q) -> LocalDecisionResult("laya_files", q, false)
-            else -> null
+        val unitRx = Regex("""^[-0-9.,]+\s+(dbm|mw|w|bar|pa|psi|deg|rad|c|°c|f|°f|k|mbps|mo/s|go|gb|mo|mb|km/h|m/s)\s+(?:en|to|->|vers)\s+(dbm|mw|w|bar|pa|psi|deg|rad|c|°c|f|°f|k|mbps|mo/s|go|gb|mo|mb|km/h|m/s)$""", RegexOption.IGNORE_CASE)
+        if ((Regex("^[-+*/^()0-9.,\s]+$").matches(q) && q.any { it in "+-*/^" } && q.any { it.isDigit() }) || unitRx.containsMatchIn(q)) {
+            return LocalDecisionResult("math_calc", q, false)
         }
+        return null
     }
 
     fun togglePinSkill(skillId: String) { _pinnedSkillIds.value = c.vault.togglePinnedSkill(skillId) }

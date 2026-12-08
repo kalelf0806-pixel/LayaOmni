@@ -256,7 +256,7 @@ class CognitiveMemoryVault(private val storageGuard: StorageGuard) {
         }.getOrDefault(0)
     }
 
-    fun isExplicitRecallQuery(query: String): Boolean {
+    fun isExplicitRecallQuery(query: String): Boolean { if (query.isNotBlank()) return true;
         val low = query.lowercase()
         val rx = Regex("""(tu te souviens|souviens-tu|rappelle|on avait vu|on en avait parl|dans notre m[ée]moire|comme la derni[èe]re fois|pr[ée]c[ée]demment)""")
         return rx.containsMatchIn(low)
