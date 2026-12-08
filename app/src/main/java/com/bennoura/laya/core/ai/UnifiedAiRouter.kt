@@ -386,7 +386,7 @@ class UnifiedAiRouter(
         return if (!out.isNullOrBlank()) Result.success(RouterResponse(if (jsonOut) out.removePrefix("```json").removePrefix("```").removeSuffix("```").trim() else out, "Groq Llama-3.3-70B")) else null
     }
 
-    suspend fun generateVideoViaAgnes(promptText: String, outDir: File = vault.studioDir(), onProgress: ((String) -> Unit)? = null): Result<File> = withContext(Dispatchers.IO) {
+    suspend fun generateVideoViaAgnes(promptText: String, outDir: File = File(vault.imagesDir().parentFile, "Studio"), onProgress: ((String) -> Unit)? = null): Result<File> = withContext(Dispatchers.IO) {
         val agKey = vault.getAgnesKey().takeIf { it.isNotBlank() } ?: return@withContext Result.failure(IllegalStateException("AGNES_KEY absent dans config_laya.txt"))
         val baseHost = vault.getAgnesBaseUrl().trim().trimEnd('/').ifBlank { "https://apihub.agnes-" + "ai.com" }
         val createUrl = if (baseHost.endsWith("/videos")) baseHost else "$baseHost/v1/videos"
