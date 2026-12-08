@@ -867,9 +867,15 @@ $transcript"""
                 }
                 append(query.ifBlank { "Analyse ces pièces jointes de manière précise et structurée." })
             }
+            val personaText = runCatching { c.storageGuard.personaFile.readText(Charsets.UTF_8) }.getOrDefault("")
+            val prof = careerProfile.value
+            val userIdentity = if (prof != null && prof.fullName.isNotBlank()) {
+                "Utilisateur : ${prof.fullName} | ${prof.contactLine} | ${prof.locationLine}"
+            } else ""
             val sysBase = buildString {
-                append("Tu es LayaOmni, assistant expert polyvalent. Date du jour : ${LocalDate.now()}. Conserve le fil de la discussion, cite les numéros exacts et noms d'images/fichiers si joints, et réponds avec précision.")
-                append(" RÈGLE STRICTE : N'invente JAMAIS le contenu d'un fichier absent. Si le contenu d'un fichier ou d'un outil est affiché dans le message courant, traite-le directement comme le vrai contenu du fichier demandé.")
+                append(personaText)
+                append("\nDate du jour : ${LocalDate.now()}.")
+                if (userIdentity.isNotBlank()) append("\n").append(userIdentity)
                 if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
             }
             val media = atts.mapNotNull { a -> a.file?.let { MultimodalMedia(it, a.mimeType, a.displayName) } }

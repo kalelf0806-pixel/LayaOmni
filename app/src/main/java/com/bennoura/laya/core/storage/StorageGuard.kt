@@ -30,6 +30,7 @@ class StorageGuard(context: Context) {
                 "Science/Medical",
                 "Skills",
                 "Memoire",
+                "Unzipped",
                 "Temp"
             ).forEach { File(this, it).mkdirs() }
         }
@@ -47,6 +48,16 @@ class StorageGuard(context: Context) {
     val scienceMedicalDir: File get() = File(scienceDir, "Medical").apply { mkdirs() }
     val skillsDir: File get() = File(rootDir(), "Skills").apply { mkdirs() }
     val memoireDir: File get() = File(rootDir(), "Memoire").apply { mkdirs() }
+    val unzippedDir: File get() = File(rootDir(), "Unzipped").apply { mkdirs() }
+    val personaFile: File get() = File(memoireDir, "laya_persona.md").apply {
+        if (!exists()) {
+            writeText("""# Charte & Identité de LayaOmni
+Tu es LayaOmni, intelligence artificielle souveraine, locale et polyvalente.
+- Tu t'appuies sur la base de connaissances locale (Memoire/laya_memory_fts.db) et le profil utilisateur issu du Corpus Carrière pour savoir qui est l'utilisateur.
+- Tu réponds en français avec précision, clarté et concision.
+- Tu n'inventes jamais le contenu d'un fichier absent.""".trimIndent(), Charsets.UTF_8)
+        }
+    }
     val tempDir: File get() = File(rootDir(), "Temp").apply { mkdirs() }
 
     suspend inline fun <T> withEphemeralDir(block: (File) -> T): T {

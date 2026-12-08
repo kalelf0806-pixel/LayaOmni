@@ -64,7 +64,7 @@ class ZipArchiveNativeSkill(
             if (!src.path.startsWith(rootCan.path) || !src.exists()) {
                 return@withContext SkillResult.Error("Dossier/fichier introuvable dans LayaOmni/ : $targetRel")
             }
-            val outZip = File(unzippedRoot, "${src.name}_${System.currentTimeMillis() / 1000}.zip")
+            val outZip: File = File(unzippedRoot, "${src.name}_${System.currentTimeMillis() / 1000}.zip")
             return@withContext runCatching {
                 compressPathToZip(src, outZip)
                 SkillResult.Files("Archive ZIP créée", "Archive créée dans `Download/LayaOmni/Unzipped/${outZip.name}`.", listOf(outZip.absolutePath))

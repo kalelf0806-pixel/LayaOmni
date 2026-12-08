@@ -51,7 +51,7 @@ class AgriChronoEngine(
 ) {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
-    fun resolveCoordinates(explicitLat: Double? = null, explicitLon: Double? = null): Triple<Double, Double, String> {
+    suspend fun resolveCoordinates(explicitLat: Double? = null, explicitLon: Double? = null): Triple<Double, Double, String>? {
         if (explicitLat != null && explicitLon != null) {
             return Triple(explicitLat, explicitLon, "Coordonnées manuelles")
         }
@@ -65,7 +65,12 @@ class AgriChronoEngine(
                 return Triple(loc.latitude, loc.longitude, "GPS Android hors-ligne")
             }
         }
-        return Triple(48.8566, 2.3522, "Défaut (GPS indisponible)")
+        val saved = memoryVault.recallRelevant("parcelle gps", limit = 1, maxChars = 300).firstOrNull()
+        val coords = saved?.liensAssoc?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() }
+        if (coords != null && coords.size == 2) {
+            return Triple(coords[0], coords[1], "Parcelle mémorisée (${saved.entites})")
+        }
+        return null
     }
 
     fun computeAstro(date: LocalDate = LocalDate.now(), lat: Double, lon: Double, source: String): AstroSnapshot {
@@ -158,7 +163,9 @@ Réponds STRICTEMENT en JSON valide :
     }
 
     suspend fun buildMonthlyReport(queryCrop: String = "", explicitLat: Double? = null, explicitLon: Double? = null): String {
-        val (lat, lon, src) = resolveCoordinates(explicitLat, explicitLon)
+        val resolved = resolveCoordinates(explicitLat, explicitLon)
+            ?: return "📍 Position GPS indisponible et aucune parcelle enregistrée en mémoire. Indique ta parcelle (ex: `parcelle Jardin 48.85, 2.35`) ou active la localisation Android."
+        val (lat, lon, src) = resolved
         val astro = computeAstro(LocalDate.now(), lat, lon, src)
         val month = astro.date.monthValue
         var crops = if (queryCrop.isBlank()) cropDao.getAllSnapshot() else cropDao.search(queryCrop)

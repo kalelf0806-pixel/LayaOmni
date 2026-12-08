@@ -141,7 +141,7 @@ class OutlookImapEngine(
                     }
                 }
                 else -> {
-                    val prompt = """Coach carrière pour Ali Bennoura (Architecte IA & Systèmes / Senior Technical Program Manager, Paris, M2 EVA, PSM I, RQTH).
+                    val prompt = """Coach carrière du candidat (profil issu de la base de connaissances locale, Paris, M2 EVA, PSM I, RQTH).
 Analyse : De=${m.from} | Reply-To=${m.replyTo} | Sujet=${m.subject} | Contenu=${m.body}
 JSON strict : {"categorie":"ENTRETIEN|REFUS|ACCUSE_RECEPTION|AUTRE","entreprise":"","poste":"","resume":"1 phrase","proposition_rapide":"","proposition_negociation":"","proposition_angle_technique":"","conseil_tactique":""}"""
                     val parsed = aiRouter.generate(prompt, mode = AiMode.HIGH_QUALITY, jsonOutput = true, allowLocalFallback = false).getOrNull()

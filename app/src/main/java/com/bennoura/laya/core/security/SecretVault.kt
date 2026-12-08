@@ -78,7 +78,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun setFtClientId(v: String) { putSecret("ft_client_id", v); syncToConfigTxt() }
     fun getFtClientSecret(): String = getSecret("ft_client_secret").orEmpty()
     fun setFtClientSecret(v: String) { putSecret("ft_client_secret", v); syncToConfigTxt() }
-    fun getOutlookEmail(): String = getSecret("outlook_email") ?: "ali.bennoura@hotmail.fr"
+    fun getOutlookEmail(): String = getSecret("outlook_email") ?: ""
     fun setOutlookEmail(v: String) { putSecret("outlook_email", v); syncToConfigTxt() }
     fun getOutlookRefreshToken(): String? = getSecret("outlook_refresh_token")
     fun setOutlookRefreshToken(v: String) { putSecret("outlook_refresh_token", v); syncToConfigTxt() }
