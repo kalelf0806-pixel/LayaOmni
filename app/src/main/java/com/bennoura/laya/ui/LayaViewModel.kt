@@ -563,6 +563,17 @@ $transcript"""
                             _progressText.value = null
                             finalRes.onSuccess { fr -> _chat.update { (it + ChatEntry(false, "Laya", fr.text, "${r.modelUsed} → ${r.preSkillId}")).takeLast(40) } }
                                 .onFailure { _chat.update { (it + ChatEntry(false, "Laya (${r.preSkillId})", toolOut, r.modelUsed)).takeLast(40) } }
+                        } else if (r.skillDispatchId == "__CREATE_TOOL__") {
+                            _progressText.value = null; _busy.value = false
+                            createDynamicSkill(query)
+                            return@launch
+                        } else if (r.skillDispatchId == "__MODIFY_TOOL__") {
+                            _progressText.value = "Mise à jour de l'outil..."
+                            c.dynamicFactory.modifySkillFromIntent(curSkill?.id ?: query, query).onSuccess { sk ->
+                                _activeSkill.value = sk
+                                _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été adapté selon ta demande.")).takeLast(40) }
+                            }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec")).takeLast(40) } }
+                            _progressText.value = null
                         } else if (!r.skillDispatchId.isNullOrBlank()) {
                             _progressText.value = "Skill routé → ${r.skillDispatchId}..."
                             val sRes = c.skillRegistry.executeSkillById(r.skillDispatchId, query, c.skillContext)

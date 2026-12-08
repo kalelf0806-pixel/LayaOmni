@@ -751,6 +751,8 @@ class UnifiedAiRouter(
                                 put("TEXT_CHAT", "Normal question, greeting, explanation, coding, math, translation, conversation.")
                                 put("IMAGE_GEN", "User explicitly asks to draw, paint or generate an image, photo or logo.")
                                 put("TTS_AUDIO", "User asks to generate a spoken audio or voice file.")
+                                put("CREATE_TOOL", "User wants the AI to build, learn or acquire a new reusable tool, workflow, tracker or capability.")
+                                put("MODIFY_TOOL", "User wants to edit, improve, fix or customize an existing tool or skill.")
                                 if (!hasMedia) {
                                     if (routableTools.isNotEmpty()) {
                                         routableTools.take(28).forEach { tool ->
@@ -820,6 +822,8 @@ class UnifiedAiRouter(
                     val nat = when (natStr) {
                         "IMAGE_GEN" -> ModelNature.IMAGE_GEN
                         "TTS_AUDIO" -> ModelNature.TTS_AUDIO
+                        "CREATE_TOOL" -> return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__")
+                        "MODIFY_TOOL" -> return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__")
                         else -> ModelNature.TEXT_CHAT
                     }
                     val comp = when (compStr) {
@@ -849,7 +853,7 @@ class UnifiedAiRouter(
                             add(buildJsonObject {
                                 put("text", """Ne réponds PAS à la question. Choisis depuis ce tableau dynamique :
 $table
-JSON strict 1 ligne : {"nature":"TEXT_CHAT|IMAGE_GEN|TTS_AUDIO","complexity":"TRIVIAL|SIMPLE|COMPLEX"}
+JSON strict 1 ligne : {"nature":"TEXT_CHAT|IMAGE_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL","complexity":"TRIVIAL|SIMPLE|COMPLEX"}
 Question : ${prompt.take(450)}""")
                             })
                         })
@@ -876,6 +880,8 @@ Question : ${prompt.take(450)}""")
                 val up = raw.uppercase()
                 val nat = when {
                     "IMAGE_GEN" in up -> ModelNature.IMAGE_GEN
+                    "CREATE_TOOL" in up -> return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__")
+                    "MODIFY_TOOL" in up -> return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__")
                     "TTS_AUDIO" in up -> ModelNature.TTS_AUDIO
                     else -> ModelNature.TEXT_CHAT
                 }
