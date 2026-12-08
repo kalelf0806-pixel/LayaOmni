@@ -226,7 +226,14 @@ fun AssistantScreen(vm: LayaViewModel) {
                                 OutlinedTextField(editingText, { editingText = it }, Modifier.fillMaxWidth(), maxLines = 4)
                             } else {
                                 item.imagePath?.let { imgPath ->
-                                    val bmp = remember(imgPath) { BitmapFactory.decodeFile(imgPath)?.asImageBitmap() }
+                                    val bmp = remember(imgPath) {
+                                        runCatching {
+                                            val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                            BitmapFactory.decodeFile(imgPath, b)
+                                            var s = 1; while (maxOf(b.outWidth, b.outHeight) / s > 1024) s *= 2
+                                            BitmapFactory.decodeFile(imgPath, BitmapFactory.Options().apply { inSampleSize = s })?.asImageBitmap()
+                                        }.getOrNull()
+                                    }
                                     if (bmp != null) {
                                         Image(
                                             bitmap = bmp,

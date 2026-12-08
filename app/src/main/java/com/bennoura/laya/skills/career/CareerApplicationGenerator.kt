@@ -104,8 +104,9 @@ ${job.summary}
         val folderName = listOf(slugRole, slugComp, job.uid.take(6)).filter { it.isNotBlank() }.joinToString("_")
         val outDir = File(storageGuard.candidaturesDir, folderName).apply { mkdirs() }
 
-        val cvFile = File(outDir, "Ali_Bennoura_${slugRole}_${if (isEn) "Resume" else "CV"}.pdf")
-        val clFile = File(outDir, "Ali_Bennoura_${slugRole}_${if (isEn) "CoverLetter" else "Lettre"}.pdf")
+        val slugUser = profile.fullName.replace(Regex("[^A-Za-zÀ-ÿ0-9]+"), "_").trim('_').ifBlank { "Candidat" }
+        val cvFile = File(outDir, "${slugUser}_${slugRole}_${if (isEn) "Resume" else "CV"}.pdf")
+        val clFile = File(outDir, "${slugUser}_${slugRole}_${if (isEn) "CoverLetter" else "Lettre"}.pdf")
 
         pdfRenderer.renderBlocksToPdf(buildCvBlocks(profile, parsed, isEn), cvFile)
         pdfRenderer.renderBlocksToPdf(buildLetterBlocks(profile, job, parsed, isEn), clFile)
@@ -205,7 +206,7 @@ ${job.summary}
 
     private fun buildCvBlocks(profile: CareerProfileEntity, d: GeneratedApplicationJson, isEn: Boolean): List<PdfBlock> = buildList {
         val dateStr = SimpleDateFormat(if (isEn) "MMMM dd, yyyy" else "dd/MM/yyyy", if (isEn) Locale.ENGLISH else Locale.FRENCH).format(Date())
-        add(PdfBlock.Header(profile.fullName, d.cv.headline, "${profile.address}\n${profile.contactLine}", profile.availabilityBadge, "Paris, $dateStr"))
+        add(PdfBlock.Header(profile.fullName, d.cv.headline, "${profile.address}\n${profile.contactLine}", profile.availabilityBadge, val city = profile.address.substringAfterLast(',').trim().ifBlank { "" }; if (city.isNotBlank()) "$city, $dateStr" else dateStr))
         add(PdfBlock.Section(if (isEn) "EXECUTIVE SUMMARY" else "PROFIL"))
         add(PdfBlock.Paragraph(d.cv.summary))
         val hl = d.cv.highlights.take(5).filter { it.isNotBlank() }.joinToString("  |  ")
@@ -225,7 +226,7 @@ ${job.summary}
     private fun buildLetterBlocks(profile: CareerProfileEntity, job: JobEntity, d: GeneratedApplicationJson, isEn: Boolean): List<PdfBlock> = buildList {
         val dateStr = SimpleDateFormat(if (isEn) "MMMM dd, yyyy" else "dd/MM/yyyy", if (isEn) Locale.ENGLISH else Locale.FRENCH).format(Date())
         val rightDest = buildString {
-            append("Paris, ").append(dateStr)
+            val city = profile.address.substringAfterLast(',').trim(); if (city.isNotBlank()) append("$city, "); append(dateStr)
             if (d.company.isNotBlank()) {
                 append("\n").append(d.company)
                 if (job.location.isNotBlank() && !d.company.contains(job.location, ignoreCase = true)) {
