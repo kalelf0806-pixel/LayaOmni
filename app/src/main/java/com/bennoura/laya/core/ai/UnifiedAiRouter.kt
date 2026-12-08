@@ -594,7 +594,7 @@ class UnifiedAiRouter(
                 val (label, file) = genRes.getOrThrow()
                 return Result.success(RouterResponse("Image générée dans `Download/LayaOmni/Images/${file.name}` *(via $label)*.", label, file.absolutePath))
             }
-            errors += "$prov(${genRes.exceptionOrNull()?.message})"
+            val errMsg = "$prov(${genRes.exceptionOrNull()?.message})"; errors += errMsg; logger?.info("ImageRouter", errMsg)
         }
         return Result.failure(IllegalStateException("Échec 9 générateurs : ${errors.joinToString(" | ")}"))
     }
@@ -1003,7 +1003,7 @@ Question : ${prompt.take(450)}""")
         spec: DiscoveredModel, sys: String, history: List<ChatMessageTurn>, prompt: String,
         encodedMedia: List<Triple<String, String, String>>, temp: Double, jsonOut: Boolean
     ): String = buildJsonObject {
-        if (sys.isNotBlank()) {
+        if (sys.isNotBlank() && spec.apiVersion != "v1") {
             put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", sys) }) }) })
         }
         put("contents", buildJsonArray {
@@ -1025,7 +1025,7 @@ Question : ${prompt.take(450)}""")
                             })
                         })
                     }
-                    add(buildJsonObject { put("text", prompt) })
+                    add(buildJsonObject { put("text", if (sys.isNotBlank() && spec.apiVersion == "v1") "Instructions : $sys\n\n$prompt" else prompt) })
                 })
             })
         })

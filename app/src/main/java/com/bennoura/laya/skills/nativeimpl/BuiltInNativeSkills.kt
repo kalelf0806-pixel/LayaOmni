@@ -248,6 +248,7 @@ class WeatherNativeSkill : NativeSkill {
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult = withContext(Dispatchers.IO) {
         val cleanIn = input.replace(Regex("""\b(dehors|en ce moment|actuellement|maintenant|aujourd'hui)\b""", RegexOption.IGNORE_CASE), " ").replace(Regex("""\s+"""), " ").trim()
         val city = extractCity(cleanIn)
+        if (city.lowercase() in setOf("mars", "uranus", "venus", "vénus", "jupiter", "saturne", "mercure", "neptune", "pluton", "lune", "soleil")) return@withContext SkillResult.Error("Hors atmosphère terrestre ($city)")
         val wttr = runCatching {
             ctx.http.newCall(Request.Builder().url("https://wttr.in/${URLEncoder.encode(city, "UTF-8")}?format=3").header("User-Agent", "curl/8.0").build())
                 .execute().use { resp ->
