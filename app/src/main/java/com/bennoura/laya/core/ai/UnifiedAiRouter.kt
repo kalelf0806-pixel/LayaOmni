@@ -395,6 +395,10 @@ class UnifiedAiRouter(
         runCatching {
             val payload = buildJsonObject {
                 put("model", "agnes-video-2.5-flash")
+                put("mode", "text")
+                put("size", "720P")
+                put("seconds", "5")
+                put("n", 1)
                 put("prompt", cleanPrompt.take(500))
             }.toString()
             val rq = Request.Builder().url(createUrl).header("Authorization", "Bearer $agKey")
