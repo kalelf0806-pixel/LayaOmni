@@ -25,6 +25,7 @@ class StorageGuard(context: Context) {
                 "Images",
                 "Audio",
                 "Studio",
+                "Studio",
                 "Emploi/candidatures",
                 "Science/Recherches",
                 "Science/Medical",
@@ -39,6 +40,7 @@ class StorageGuard(context: Context) {
     val configTxtFile: File get() = File(rootDir(), "config_laya.txt")
     val chatDir: File get() = File(rootDir(), "Chat").apply { mkdirs() }
     val imagesDir: File get() = File(rootDir(), "Images").apply { mkdirs() }
+    val studioDir: File get() = File(rootDir(), "Studio").apply { mkdirs() }
     val audioDir: File get() = File(rootDir(), "Audio").apply { mkdirs() }
     val emploiDir: File get() = File(rootDir(), "Emploi").apply { mkdirs() }
     val candidaturesDir: File get() = File(emploiDir, "candidatures").apply { mkdirs() }
@@ -79,7 +81,8 @@ Tu es LayaOmni, intelligence artificielle souveraine, locale et polyvalente.
 
     fun inspectSubfolders(): List<FolderStats> {
         val root = rootDir()
-        return listOf("Chat", "Images", "Audio", "Studio", "Emploi", "Science", "Skills", "Memoire", "Temp").map { sub ->
+        return listOf("Chat", "Images", "Audio",
+                "Studio", "Studio", "Emploi", "Science", "Skills", "Memoire", "Temp").map { sub ->
             val f = File(root, sub)
             val files = f.walkTopDown().filter { it.isFile }.toList()
             FolderStats(sub, f.absolutePath, files.size, files.sumOf { it.length() })

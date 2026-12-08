@@ -172,11 +172,14 @@ RÈGLES STRICTES POUR [NARRATION] :
             if (missing.isNotEmpty()) missing.chunked(3).forEach { renderBatch(it) }
         }
         val generatedImgs = slots.filterNotNull()
+        val videoFile = scenes.firstOrNull()?.let { sc ->
+            ctx.aiRouter.generateVideoViaAgnes(sc.visualPrompt, studioDir).getOrNull()
+        }
 
         val mdReport = buildString {
             append("# 🕯️ L'Archive de l'Ombre — Dossier Bestiaire : $topic$nl$nl")
             append("**Accroche (Hook) :** $hook$nl")
-            append("**Dossier projet :** `LayaOmni/Studio/${studioDir.name}/`$nl$nl")
+            append("**Dossier projet :** `LayaOmni/Studio/${studioDir.name}/`$nl"); if (videoFile != null) append("**Clip Vidéo Agnès IA :** `LayaOmni/Studio/${studioDir.name}/${videoFile.name}`$nl"); append(nl)
             append("## 🎙️ Pistes Audio Générées (${generatedAudios.size} bloc(s) calibrés ~7800 tokens)$nl")
             if (generatedAudios.isEmpty()) append("- *(Aucun fichier WAV généré — vérifie quota TTS)*$nl")
             else generatedAudios.forEach { append("- `LayaOmni/$it`$nl") }

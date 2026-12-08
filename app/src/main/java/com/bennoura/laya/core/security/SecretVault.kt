@@ -94,6 +94,10 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getFalKey(): String = getSecret("fal_key").orEmpty()
     fun getSegmindKey(): String = getSecret("segmind_key").orEmpty()
     fun getHereKey(): String = getSecret("here_api_key").orEmpty()
+    fun getGroqKey(): String = getSecret("groq_key").orEmpty()
+    fun getOpenRouterKey(): String = getSecret("openrouter_key").orEmpty()
+    fun getAgnesKey(): String = getSecret("agnes_key").orEmpty()
+    fun getAgnesBaseUrl(): String = getSecret("agnes_base_url").orEmpty()
 
     fun getExecutionMode(): ExecutionMode = runCatching { ExecutionMode.valueOf(prefs.getString("exec_mode", ExecutionMode.CLOUD_AUTO.name)!!) }.getOrDefault(ExecutionMode.CLOUD_AUTO)
     fun setExecutionMode(m: ExecutionMode) { prefs.edit().putString("exec_mode", m.name).apply(); syncToConfigTxt() }
@@ -179,6 +183,10 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
                 "FAL_KEY=${getFalKey()}",
                 "SEGMIND_KEY=${getSegmindKey()}",
                 "HERE_API_KEY=${getHereKey()}",
+                "GROQ_KEY=${getGroqKey()}",
+                "OPENROUTER_KEY=${getOpenRouterKey()}",
+                "AGNES_KEY=${getAgnesKey()}",
+                "AGNES_BASE_URL=${getAgnesBaseUrl()}",
                 "GEMMA_MODEL_PATH=${getLocalModelPath()}",
                 "MEDICAL_DB_PATH=${getMedicalDbPath()}",
                 "PINNED_SKILLS=${getPinnedSkillIds().joinToString(",")}",
@@ -220,6 +228,10 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
             map["FAL_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("fal_key", it) }
             map["SEGMIND_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("segmind_key", it) }
             map["HERE_API_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("here_api_key", it) }
+            map["GROQ_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("groq_key", it) }
+            map["OPENROUTER_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("openrouter_key", it) }
+            map["AGNES_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("agnes_key", it) }
+            map["AGNES_BASE_URL"]?.takeIf { it.isNotBlank() }?.let { putSecret("agnes_base_url", it) }
 
             val ed = prefs.edit()
             map["EXEC_MODE"]?.let { ed.putString("exec_mode", it) }

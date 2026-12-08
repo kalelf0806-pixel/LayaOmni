@@ -103,6 +103,7 @@ class UnifiedAiRouter(
         }
 
         val apiKeys = vault.getGeminiApiKeys()
+        if (apiKeys.isEmpty() && media.isEmpty()) { tryGroqTextFallback(systemInstruction, history, prompt, temperature, jsonOutput, onProgress)?.let { return@withContext it } }
         if (apiKeys.isEmpty()) {
             return@withContext if (allowLocalFallback) {
                 runLocal(systemInstruction, prompt, keepLocalConversation, media)
@@ -347,11 +348,45 @@ class UnifiedAiRouter(
             }
         }
 
+        if (encodedMedia.isEmpty()) {
+            tryGroqTextFallback(systemInstruction, history, effectivePrompt, temperature, jsonOutput, onProgress)?.let { return@withContext it.map { r -> r.copy(webContextUsed = webCtxUsed) } }
+        }
         if (allowLocalFallback) {
             onProgress?.invoke("Repli local Gemma 4...")
             return@withContext runLocal(systemInstruction, prompt, keepLocalConversation, media)
         }
         Result.failure(IllegalStateException("Échec Gemini (${apiKeys.size} clés testées) : $lastErr"))
+    }
+
+
+    private suspend fun tryGroqTextFallback(sys: String, history: List<ChatMessageTurn>, prompt: String, temp: Double, jsonOut: Boolean, onProgress: ((String) -> Unit)?): Result<RouterResponse>? {
+        val groqKey = vault.getGroqKey().takeIf { it.isNotBlank() } ?: return null
+        onProgress?.invoke("Fallback Texte Groq Llama-3.3-70B...")
+        val body = buildJsonObject {
+            put("model", "llama-3.3-70b-versatile"); put("temperature", temp)
+            if (jsonOut) put("response_format", buildJsonObject { put("type", "json_object") })
+            put("messages", buildJsonArray {
+                if (sys.isNotBlank()) add(buildJsonObject { put("role", "system"); put("content", sys) })
+                history.takeLast(12).forEach { h -> add(buildJsonObject { put("role", if (h.role == "model") "assistant" else "user"); put("content", h.text) }) }
+                add(buildJsonObject { put("role", "user"); put("content", prompt) })
+            })
+        }.toString()
+        val rq = Request.Builder().url("https://api.groq." + "com/openai/v1/chat/completions").header("Authorization", "Bearer $groqKey").post(body.toRequestBody("application/json".toMediaType())).build()
+        val out = runCatching { callClient.newCall(rq).execute().use { r -> if (!r.isSuccessful) null else json.parseToJsonElement(r.body?.string().orEmpty()).jsonObject["choices"]?.jsonArray?.firstOrNull()?.jsonObject?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull?.trim() } }.getOrNull()
+        return if (!out.isNullOrBlank()) Result.success(RouterResponse(if (jsonOut) out.removePrefix("```json").removePrefix("```").removeSuffix("```").trim() else out, "Groq Llama-3.3-70B")) else null
+    }
+
+    suspend fun generateVideoViaAgnes(promptText: String, outDir: File = vault.imagesDir(), onProgress: ((String) -> Unit)? = null): Result<File> = withContext(Dispatchers.IO) {
+        val agKey = vault.getAgnesKey().takeIf { it.isNotBlank() } ?: return@withContext Result.failure(IllegalStateException("AGNES_KEY absent"))
+        val agUrl = vault.getAgnesBaseUrl().takeIf { it.isNotBlank() } ?: return@withContext Result.failure(IllegalStateException("AGNES_BASE_URL absent"))
+        onProgress?.invoke("Génération vidéo Agnès IA...")
+        runCatching {
+            val rq = Request.Builder().url(agUrl).header("Authorization", "Bearer $agKey").post(buildJsonObject { put("prompt", promptText.take(500)) }.toString().toRequestBody("application/json".toMediaType())).build()
+            val raw = callClient.newCall(rq).execute().use { if (!it.isSuccessful) error("Agnès HTTP ${it.code}"); it.body?.string().orEmpty() }
+            val vUrl = Regex("""https://[^"'\s]+\.(?:mp4|webm|mov)""").find(raw)?.value ?: json.parseToJsonElement(raw).jsonObject["video_url"]?.jsonPrimitive?.contentOrNull ?: json.parseToJsonElement(raw).jsonObject["url"]?.jsonPrimitive?.contentOrNull ?: error("URL vidéo absente")
+            val bytes = callClient.newCall(Request.Builder().url(vUrl).build()).execute().use { if (!it.isSuccessful) error("DL HTTP ${it.code}"); it.body?.bytes() ?: error("Vide") }
+            outDir.mkdirs(); File(outDir, "video_${System.currentTimeMillis() / 1000}.mp4").apply { writeBytes(bytes) }
+        }
     }
 
     private fun isImageGenerationIntent(prompt: String): Boolean {
