@@ -1,8 +1,7 @@
 package com.bennoura.laya.skills.nativeimpl
 
-import com.bennoura.laya.core.db.AgriCropDao
-import com.bennoura.laya.core.db.AgriCropEntity
 import com.bennoura.laya.skills.agri.AgriChronoEngine
+import com.bennoura.laya.skills.agri.CropFicha
 import com.bennoura.laya.skills.core.NativeSkill
 import com.bennoura.laya.skills.core.SkillContext
 import com.bennoura.laya.skills.core.SkillResult
@@ -10,8 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class AgriFarmNativeSkill(
-    private val engine: AgriChronoEngine,
-    private val cropDao: AgriCropDao
+    private val engine: AgriChronoEngine
 ) : NativeSkill {
     override val id = "agri_farm"
 
@@ -27,7 +25,7 @@ class AgriFarmNativeSkill(
                 val lon = m.groupValues[3].toDouble()
                 engine.saveParcelCoordinates(pName, lat, lon)
                 val report = engine.buildMonthlyReport("", lat, lon)
-                return@withContext SkillResult.Markdown("Parcelle $pName ($lat, $lon)", report, "AgriChrono Dynamique")
+                return@withContext SkillResult.Markdown("Parcelle $pName ($lat, $lon)", report, "AgriChrono Vault")
             }
         }
 
@@ -35,14 +33,13 @@ class AgriFarmNativeSkill(
             val body = raw.substringAfter(" ").trim()
             val parts = body.split("|").map { it.trim() }
             val name = parts.getOrNull(0).orEmpty()
-            if (name.isBlank()) return@withContext SkillResult.Error("Format : modifier/ajouter <Nom> | <Catégorie> | semis:3,4 | repiquage:5 | récolte:7,8 | taille:2 | eau:Modéré | gel:5 | notes:...")
-            val existing = cropDao.search(name).firstOrNull { it.cropName.equals(name, true) }
+            if (name.isBlank()) return@withContext SkillResult.Error("Format : ajouter <Nom> | <Catégorie> | semis:3,4 | repiquage:5 | récolte:7,8 | taille:2 | eau:Modéré | gel:5 | notes:...")
+            val existing = engine.loadStoredCrops(name).firstOrNull { it.cropName.equals(name, true) }
             val cat = parts.getOrNull(1)?.takeIf { ":" !in it && it.isNotBlank() } ?: existing?.category ?: "Culture"
             val kv = parts.filter { ":" in it }.associate {
                 it.substringBefore(":").trim().lowercase() to it.substringAfter(":").trim()
             }
-            val entity = AgriCropEntity(
-                id = existing?.id ?: name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_'),
+            val ficha = CropFicha(
                 cropName = existing?.cropName ?: name,
                 category = cat,
                 sowingMonths = kv["semis"] ?: existing?.sowingMonths.orEmpty(),
@@ -53,8 +50,8 @@ class AgriFarmNativeSkill(
                 minTempC = kv["gel"]?.toIntOrNull() ?: existing?.minTempC ?: 5,
                 notes = kv["notes"] ?: existing?.notes.orEmpty()
             )
-            cropDao.upsert(entity)
-            return@withContext SkillResult.Markdown("BDD Agricole mise à jour", "✅ **${entity.cropName}** enregistrée/modifiée à chaud dans `agri_crops`.", "AgriChrono Dynamique")
+            engine.saveCropToVault(ficha, "AgriFarm Manuel")
+            return@withContext SkillResult.Markdown("Mémoire Agricole mise à jour", "✅ **${ficha.cropName}** enregistrée dans `laya_memory_fts.db`.", "AgriChrono Vault")
         }
 
         val gpsMatch = Regex("""(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)""").find(raw)
@@ -68,6 +65,6 @@ class AgriFarmNativeSkill(
             .trim()
 
         val report = engine.buildMonthlyReport(cleanQuery, lat, lon)
-        SkillResult.Markdown("Moteur Agricole & Saisonnier", report, "AgriChrono Dynamique")
+        SkillResult.Markdown("Moteur Agricole & Saisonnier", report, "AgriChrono Vault")
     }
 }
