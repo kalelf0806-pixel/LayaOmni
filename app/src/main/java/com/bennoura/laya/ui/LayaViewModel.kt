@@ -870,7 +870,7 @@ $transcript"""
             val personaText = runCatching { c.storageGuard.personaFile.readText(Charsets.UTF_8) }.getOrDefault("")
             val prof = careerProfile.value
             val userIdentity = if (prof != null && prof.fullName.isNotBlank()) {
-                "Utilisateur : ${prof.fullName} | ${prof.contactLine} | ${prof.locationLine}"
+                "Utilisateur : ${prof.fullName} | ${prof.contactLine} | ${prof.address}"
             } else ""
             val sysBase = buildString {
                 append(personaText)

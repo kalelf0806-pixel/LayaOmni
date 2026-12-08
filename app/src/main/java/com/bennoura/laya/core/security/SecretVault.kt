@@ -93,6 +93,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getCfApiToken(): String = getSecret("cf_api_token").orEmpty()
     fun getFalKey(): String = getSecret("fal_key").orEmpty()
     fun getSegmindKey(): String = getSecret("segmind_key").orEmpty()
+    fun getHereKey(): String = getSecret("here_api_key").orEmpty()
 
     fun getExecutionMode(): ExecutionMode = runCatching { ExecutionMode.valueOf(prefs.getString("exec_mode", ExecutionMode.CLOUD_AUTO.name)!!) }.getOrDefault(ExecutionMode.CLOUD_AUTO)
     fun setExecutionMode(m: ExecutionMode) { prefs.edit().putString("exec_mode", m.name).apply(); syncToConfigTxt() }
@@ -177,6 +178,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
                 "CF_API_TOKEN=${getCfApiToken()}",
                 "FAL_KEY=${getFalKey()}",
                 "SEGMIND_KEY=${getSegmindKey()}",
+                "HERE_API_KEY=${getHereKey()}",
                 "GEMMA_MODEL_PATH=${getLocalModelPath()}",
                 "MEDICAL_DB_PATH=${getMedicalDbPath()}",
                 "PINNED_SKILLS=${getPinnedSkillIds().joinToString(",")}",
@@ -217,6 +219,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
             map["CF_API_TOKEN"]?.takeIf { it.isNotBlank() }?.let { putSecret("cf_api_token", it) }
             map["FAL_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("fal_key", it) }
             map["SEGMIND_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("segmind_key", it) }
+            map["HERE_API_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("here_api_key", it) }
 
             val ed = prefs.edit()
             map["EXEC_MODE"]?.let { ed.putString("exec_mode", it) }
