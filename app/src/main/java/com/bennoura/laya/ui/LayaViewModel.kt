@@ -515,7 +515,7 @@ $transcript"""
             if (curSkill != null) {
                 val lastBot = _chat.value.lastOrNull { !it.isUser }
                 val isCoderQ = curSkill.id == "polyglot_coder" && (lastBot?.title?.contains("Cadrage requis", true) == true || lastBot?.body?.contains("Avant de coder, réponds", true) == true)
-                if (lastBot != null && !isCoderQ && history.isNotEmpty()) {
+                if (lastBot != null && !isCoderQ && !curSkill.isDynamic && history.isNotEmpty()) {
                     _progressText.value = "Suite (${curSkill.name})..."
                     val res = c.aiRouter.generate(effectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = _webSearchEnabled.value)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()

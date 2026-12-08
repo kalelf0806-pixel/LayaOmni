@@ -496,7 +496,8 @@ class UnifiedAiRouter(
         }
         val maxM = perKey.maxOfOrNull { it.third.size } ?: 0
         var lastImgErr = "Google Image en cooldown quota (429)"
-        if (System.currentTimeMillis() >= googleImageCooldownUntil) {
+        val hasFastImageKey = vault.getCfApiToken().isNotBlank() || vault.getFalKey().isNotBlank() || vault.getSegmindKey().isNotBlank()
+        if (!hasFastImageKey && System.currentTimeMillis() >= googleImageCooldownUntil) {
             googleImageCooldownUntil = System.currentTimeMillis() + 600_000L
             for (mIdx in 0 until maxM) {
             for ((kIdx, apiKey, list) in perKey) {
@@ -585,8 +586,7 @@ class UnifiedAiRouter(
             listOf("POLLI_SANA", "HF_FLUX_SCHNELL", "HF_SD35", "HF_FLUX_MERGED", "AI_HORDE", "HF_FLUX_DEV")
         }
         val allEngines = paidFreeEngines + baseEngines
-        val slot = (imageRoundRobinCounter.getAndIncrement() and 0x7FFFFFFF) % allEngines.size
-        val providersOrder = allEngines.drop(slot) + allEngines.take(slot)
+        val providersOrder = allEngines
         val errors = mutableListOf<String>()
         for (prov in providersOrder) {
             val genRes = dispatchSingleImageEngine(prov, refinedPrompt, isPhotoReal, onProgress)

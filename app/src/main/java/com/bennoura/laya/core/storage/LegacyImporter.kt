@@ -25,7 +25,7 @@ class LegacyImporter(
         val email = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""").find(text.take(1500))?.value.orEmpty()
         val phone = Regex("""(?:\+33|0)[1-9](?:[\s.-]?\d{2}){4}""").find(text.take(1500))?.value.orEmpty()
         val contact = listOf(phone, email).filter { it.isNotBlank() }.joinToString(" | ")
-        val addrLine = lines.firstOrNull { Regex("""\d{5}""").containsMatchIn(it) || it.startsWith("Adresse", true) || it.startsWith("Ville", true) }?.substringAfter(":")?.trim().orEmpty()
+        val addrLine = lines.firstOrNull { Regex("""\d{5}""").containsMatchIn(it) || it.startsWith("Adresse", true) || it.startsWith("Ville", true) || it.startsWith("Localisation", true) }?.substringAfter(":")?.trim().orEmpty()
         return cur.copy(
             fullName = cur.fullName.ifBlank { parsedName },
             contactLine = cur.contactLine.ifBlank { contact },
