@@ -614,7 +614,7 @@ class UnifiedAiRouter(
             "HF_Z_IMAGE" -> { onProgress?.invoke("HF Z-Image-Turbo..."); callGradioInfer("tongyi-mai-z-image-turbo", "/generate", "z_img", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive("1024x1024 ( 1:1 )")); add(JsonPrimitive(sd)); add(JsonPrimitive(8)); add(JsonPrimitive(3.0)); add(JsonPrimitive(true)); add(buildJsonArray {}) }).map { "HF Z-Image-Turbo" to it } }
             "HF_QWEN_IMAGE" -> { onProgress?.invoke("HF Qwen-Image..."); callGradioInfer("qwen-qwen-image", "/infer", "qwen", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive("1:1")); add(JsonPrimitive(4.0)); add(JsonPrimitive(24)); add(JsonPrimitive(true)) }).map { "HF Qwen-Image" to it } }
             "POLLI_SANA" -> polliMutex.withLock {
-                val pmList = discoverPollinationsModels(); val pm = pmList.firstOrNull { "flux" in it.lowercase() } ?: pmList.first()
+                val pm = "flux"
                 val w = (lastPollinationsCallMs + 5_500L - System.currentTimeMillis()).coerceAtLeast(0L)
                 if (w > 0L) delay(w); lastPollinationsCallMs = System.currentTimeMillis()
                 onProgress?.invoke("Pollinations ($pm)...")
@@ -712,7 +712,7 @@ class UnifiedAiRouter(
                         put("role", "user")
                         put("parts", buildJsonArray {
                             add(buildJsonObject {
-                                put("text", "Translate and expand this image request into a single concise photorealistic English image prompt (max 35 words, no quotes, no commentary): $userPrompt")
+                                put("text", "Translate this image description literally into English, keeping the exact subject, animal, colors and setting (max 30 words, no quotes): $userPrompt")
                             })
                         })
                     })
@@ -866,9 +866,14 @@ class UnifiedAiRouter(
                         else -> "SIMPLE"
                     }
                     val fileStr = parsed["needs_files"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val preSkill = if (!hasMedia && skillId == null && fileStr == "FILE_YES") "laya_files" else null
+                    val effectiveSkillId = if (skillId == "weather_now") null else skillId
+                    val preSkill = when {
+                        !hasMedia && skillId == "weather_now" -> "weather_now"
+                        !hasMedia && effectiveSkillId == null && fileStr == "FILE_YES" -> "laya_files"
+                        else -> null
+                    }
                     val needsWeb = (webStr == "WEB_YES") && !hasMedia && comp != "TRIVIAL" && preSkill == null
-                    return OrchestratorDecision(nat, comp, skillId, needsWeb, preSkill)
+                    return OrchestratorDecision(nat, comp, effectiveSkillId, needsWeb, preSkill)
                 }
                 continue
             }

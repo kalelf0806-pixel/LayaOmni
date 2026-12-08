@@ -238,7 +238,7 @@ class WeatherNativeSkill : NativeSkill {
         var c = raw.trim()
         c = c.replace(Regex("""[?!.,]+"""), " ")
         c = c.replace(
-            Regex("""\b(quel|quelle|temps|fait-il|fait|il|m[eé]t[eé]o|pr[eé]visions?|en ce moment|aujourd'hui|actuellement|maintenant|demain|donne|moi|la|le|du|de|pour|sur|à|a)\b""", RegexOption.IGNORE_CASE),
+            Regex("""\b(quel|quelle|temps|fait-il|fait|il|m[eé]t[eé]o|pr[eé]visions?|en ce moment|aujourd'hui|actuellement|maintenant|dehors|demain|donne|moi|la|le|du|de|pour|sur|à|a)\b""", RegexOption.IGNORE_CASE),
             " "
         )
         c = c.replace(Regex("\\s+"), " ").trim()
@@ -246,7 +246,8 @@ class WeatherNativeSkill : NativeSkill {
     }
 
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult = withContext(Dispatchers.IO) {
-        val city = extractCity(input)
+        val cleanIn = input.replace(Regex("""\b(dehors|en ce moment|actuellement|maintenant|aujourd'hui)\b""", RegexOption.IGNORE_CASE), " ").replace(Regex("""\s+"""), " ").trim()
+        val city = extractCity(cleanIn)
         val wttr = runCatching {
             ctx.http.newCall(Request.Builder().url("https://wttr.in/${URLEncoder.encode(city, "UTF-8")}?format=3").header("User-Agent", "curl/8.0").build())
                 .execute().use { resp ->
