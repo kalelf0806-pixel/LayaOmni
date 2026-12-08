@@ -302,7 +302,7 @@ $transcript"""
         val q = rawQuery.trim()
         if (q.isBlank()) return null
         val unitRx = Regex("""^[-0-9.,]+\s+(dbm|mw|w|bar|pa|psi|deg|rad|c|°c|f|°f|k|mbps|mo/s|go|gb|mo|mb|km/h|m/s)\s+(?:en|to|->|vers)\s+(dbm|mw|w|bar|pa|psi|deg|rad|c|°c|f|°f|k|mbps|mo/s|go|gb|mo|mb|km/h|m/s)$""", RegexOption.IGNORE_CASE)
-        if ((Regex("^[-+*/^()0-9.,\s]+$").matches(q) && q.any { it in "+-*/^" } && q.any { it.isDigit() }) || unitRx.containsMatchIn(q)) {
+        if ((Regex("""^[-+*/^()0-9.,\s]+$""").matches(q) && q.any { it in "+-*/^" } && q.any { it.isDigit() }) || unitRx.containsMatchIn(q)) {
             return LocalDecisionResult("math_calc", q, false)
         }
         return null
