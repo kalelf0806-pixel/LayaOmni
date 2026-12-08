@@ -389,7 +389,7 @@ class SkillRegistry(private val skillDao: SkillDao, private val aiRouter: Unifie
                     val contentToSave = step.promptTemplate.ifBlank { "{{prev}}" }.replace("{{input}}", input).replace("{{prev}}", prev.take(2500))
                     ctx.memoryVault?.addTrace(domaine = dom, entites = input.take(80), motsCles = "${entity.id}, ${input.take(60)}", liensAssoc = "", statut = "ACTIF", valence = 4, sourceRef = "Outil: ${entity.name}", contenu = contentToSave)
                     runCatching {
-                        val fichesDir = File(File(storageGuard.skillsDir, entity.id), "fiches").apply { mkdirs() }
+                        val fichesDir = File(File(ctx.storageGuard.skillsDir, entity.id), "fiches").apply { mkdirs() }
                         val safeSlug = input.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(40).ifBlank { "fiche" }
                         File(fichesDir, "${safeSlug}_${System.currentTimeMillis() / 1000}.md").writeText("# ${input.take(80)}\n\n$contentToSave", Charsets.UTF_8)
                     }
