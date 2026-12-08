@@ -206,7 +206,8 @@ ${job.summary}
 
     private fun buildCvBlocks(profile: CareerProfileEntity, d: GeneratedApplicationJson, isEn: Boolean): List<PdfBlock> = buildList {
         val dateStr = SimpleDateFormat(if (isEn) "MMMM dd, yyyy" else "dd/MM/yyyy", if (isEn) Locale.ENGLISH else Locale.FRENCH).format(Date())
-        add(PdfBlock.Header(profile.fullName, d.cv.headline, "${profile.address}\n${profile.contactLine}", profile.availabilityBadge, val city = profile.address.substringAfterLast(',').trim().ifBlank { "" }; if (city.isNotBlank()) "$city, $dateStr" else dateStr))
+        val city = profile.address.substringAfterLast(',').trim()
+        add(PdfBlock.Header(profile.fullName, d.cv.headline, "${profile.address}\n${profile.contactLine}", profile.availabilityBadge, if (city.isNotBlank()) "$city, $dateStr" else dateStr))
         add(PdfBlock.Section(if (isEn) "EXECUTIVE SUMMARY" else "PROFIL"))
         add(PdfBlock.Paragraph(d.cv.summary))
         val hl = d.cv.highlights.take(5).filter { it.isNotBlank() }.joinToString("  |  ")
