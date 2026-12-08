@@ -22,6 +22,23 @@ import java.io.StringReader
 import java.net.URLEncoder
 
 @Serializable
+data class FunnelQuestion(
+    val id: String = "",
+    val level: String = "MACRO",
+    val question: String = "",
+    val options: List<String> = emptyList(),
+    val allowMultiple: Boolean = false
+)
+
+@Serializable
+data class SkillFunnelStepResult(
+    val stageSummary: String = "",
+    val readyToBuild: Boolean = false,
+    val questions: List<FunnelQuestion> = emptyList(),
+    val synthesizedSpecPrompt: String = ""
+)
+
+@Serializable
 private data class SynthesizedSkillPayload(
     val mode: String = "SKILL_ONLY",
     val id: String,
@@ -137,7 +154,9 @@ Connecteurs natifs Android disponibles pour "steps" (exécutables directement da
 - "HTTP_POST_JSON" : target = URL, bodyTemplate = JSON avec {{input}} et {{prev}}
 - "RSS_FEED" : target = URL flux RSS/Atom (ex: https://export.arxiv.org/rss/cs.AI ou {{input}})
 - "GITHUB_API" : target = endpoint relatif (ex: repos/{{input}}/releases ou search/repositories?q={{input}})
+- "WEB_SEARCH" : target = requête Web avec {{input}} ou {{prev}} (retourne résultats Web frais)
 - "SQLITE_READ" : target = "memory" ou "medical", promptTemplate = requête mots-clés {{input}}
+- "MEMORY_WRITE" : target = domaine_memoire (ex: Agriculture, Veille, Projet), promptTemplate = résumé structuré à mémoriser {{prev}}
 - "CALL_NATIVE" : target = web_scrape|ping_diag|weather_now|job_radar|imap_sync|medical_fts_lookup|polyglot_coder|elephant_goldfish|storage_cleaner|device_health
 - "LLM_TRANSFORM" : promptTemplate = consigne utilisant {{input}} et {{prev}}
 
@@ -157,7 +176,7 @@ Réponds STRICTEMENT en JSON valide :
 DEMANDE UTILISATEUR : "$userDescription"
 """.trimIndent()
 
-        val resp = aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.2)
+        val resp = aiRouter.generate(prompt, mode = AiMode.HIGH_QUALITY, jsonOutput = true, temperature = 0.15)
             .getOrElse { return@withContext Result.failure(it) }
         val rawJson = resp.text.let { t -> val s = t.indexOf('{'); val e = t.lastIndexOf('}'); if (s >= 0 && e > s) t.substring(s, e + 1) else t }
         val parsed = runCatching { json.decodeFromString<SynthesizedSkillPayload>(rawJson) }
@@ -194,6 +213,46 @@ DEMANDE UTILISATEUR : "$userDescription"
         )
         skillDao.upsert(entity)
         Result.success(entity)
+    }
+
+    suspend fun evaluateSkillFunnelStep(transcript: String): Result<SkillFunnelStepResult> = withContext(Dispatchers.IO) {
+        val prompt = """
+Tu es l'Architecte Cognitif de LayaOmni (méthode Éléphant-Poisson Rouge en entonnoir Macro -> Micro).
+Analyse la demande et les réponses déjà fournies par l'utilisateur pour concevoir un outil sur mesure.
+RÈGLES :
+- Ne te limite JAMAIS arbitrairement sur le nombre de questions : pose TOUTES les questions pertinentes nécessaires pour éliminer 100 % des ambiguïtés (d'abord MACRO : objectif global, entrées/caméra/fichiers, sources Web/BDD, persistance mémoire ; puis MICRO : format exact, règles métiers, cas limites, seuils, actions).
+- Pour chaque question, propose des choix concrets ("options") affichables sous forme de boutons radio/puces cliquables (tout en laissant l'utilisateur ajouter une précision libre).
+- Si et seulement si tu as cerné intégralement le besoin aux niveaux Macro et Micro sans aucune zone d'ombre, mets "readyToBuild": true et remplis "synthesizedSpecPrompt" avec le cahier des charges complet.
+
+Réponds STRICTEMENT en JSON valide :
+{
+  "stageSummary": "Synthèse de ce qui est déjà compris et du palier actuel (Macro ou Micro)",
+  "readyToBuild": false,
+  "questions": [
+    {"id": "q1", "level": "MACRO|MICRO", "question": "...", "options": ["Choix A", "Choix B", "Choix C"], "allowMultiple": false}
+  ],
+  "synthesizedSpecPrompt": ""
+}
+
+HISTORIQUE DU CADRAGE :
+$transcript
+""".trimIndent()
+        val resp = aiRouter.generate(prompt, mode = AiMode.HIGH_QUALITY, jsonOutput = true, temperature = 0.2)
+            .getOrElse { return@withContext Result.failure(it) }
+        val rawJson = resp.text.let { t -> val s = t.indexOf('{'); val e = t.lastIndexOf('}'); if (s >= 0 && e > s) t.substring(s, e + 1) else t }
+        runCatching { json.decodeFromString<SkillFunnelStepResult>(rawJson) }
+    }
+
+    suspend fun modifySkillFromIntent(skillIdOrName: String, userFeedback: String): Result<SkillEntity> = withContext(Dispatchers.IO) {
+        val all = skillDao.getAllSnapshot().filter { it.isDynamic }
+        val target = all.firstOrNull {
+            it.id.equals(skillIdOrName.trim(), true) || it.name.contains(skillIdOrName.trim(), true) || skillIdOrName.contains(it.id, true)
+        } ?: all.maxByOrNull { it.usageCount }
+        ?: return@withContext Result.failure(IllegalStateException("Aucun outil dynamique trouvé à modifier."))
+        val curDir = File(storageGuard.skillsDir, target.id)
+        val curMd = File(curDir, "SKILL.md").takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty()
+        val editReq = "Modifie l'outil existant '${target.name}' (id: ${target.id}).\nSKILL.md ACTUEL:\n$curMd\nWORKFLOW ACTUEL:\n${target.workflowJson.orEmpty()}\nMODIFICATION DEMANDÉE:\n$userFeedback"
+        createSkillFromIntent(editReq)
     }
 }
 
@@ -320,6 +379,15 @@ class SkillRegistry(private val skillDao: SkillDao, private val aiRouter: Unifie
                             it.body?.string().orEmpty().take(12_000)
                         }
                     }.getOrElse { return@withContext SkillResult.Error("GITHUB_API : ${it.message}") }
+                }
+                "WEB_SEARCH" -> {
+                    val q = step.target.ifBlank { "{{input}}" }.replace("{{input}}", input).replace("{{prev}}", prev.take(120))
+                    prev = aiRouter.fetchFreeWebContext(q).ifBlank { "Aucun résultat Web pour '$q'." }
+                }
+                "MEMORY_WRITE" -> {
+                    val dom = step.target.ifBlank { entity.domain }
+                    val contentToSave = step.promptTemplate.ifBlank { "{{prev}}" }.replace("{{input}}", input).replace("{{prev}}", prev.take(2500))
+                    ctx.memoryVault?.addTrace(domaine = dom, entites = input.take(80), motsCles = "${entity.id}, ${input.take(60)}", liensAssoc = "", statut = "ACTIF", valence = 4, sourceRef = "Outil: ${entity.name}", contenu = contentToSave)
                 }
                 "SQLITE_READ" -> {
                     val q = input.ifBlank { step.promptTemplate }

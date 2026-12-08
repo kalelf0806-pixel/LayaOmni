@@ -17,6 +17,7 @@ import com.bennoura.laya.core.di.AppContainer
 import com.bennoura.laya.core.hardware.HardwareReport
 import com.bennoura.laya.core.security.*
 import com.bennoura.laya.core.storage.FolderStats
+import com.bennoura.laya.skills.core.SkillFunnelStepResult
 import com.bennoura.laya.skills.core.SkillResult
 import com.bennoura.laya.skills.outlook.DeviceAuthChallenge
 import com.bennoura.laya.skills.science.*
@@ -86,6 +87,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _pendingAttachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
     val pendingAttachments: StateFlow<List<PendingAttachment>> = _pendingAttachments.asStateFlow()
     private val _activeSkill = MutableStateFlow<SkillEntity?>(null)
+    private val _skillFunnel = MutableStateFlow<SkillFunnelStepResult?>(null)
+    val skillFunnel: StateFlow<SkillFunnelStepResult?> = _skillFunnel.asStateFlow()
+    private val funnelHistory = mutableListOf<String>()
     val activeSkill: StateFlow<SkillEntity?> = _activeSkill.asStateFlow()
     private val _pinnedSkillIds = MutableStateFlow(c.vault.getPinnedSkillIds())
     val pinnedSkillIds: StateFlow<Set<String>> = _pinnedSkillIds.asStateFlow()
@@ -471,6 +475,25 @@ $transcript"""
     fun sendChatMessage(query: String, autoSpeakReply: Boolean = false) {
         val atts = _pendingAttachments.value; val curSkill = _activeSkill.value
         if ((query.isBlank() && atts.isEmpty()) || _busy.value) return
+        val qLow = query.trim().lowercase()
+        if (atts.isEmpty() && Regex("""^(cr[eé]e|fabrique|fais|construis|forge|invente).{0,25}(outil|skill|connecteur|module)""").containsMatchIn(qLow)) {
+            _chat.update { (it + ChatEntry(true, "Toi", query)).takeLast(40) }
+            createDynamicSkill(query)
+            return
+        }
+        if (atts.isEmpty() && Regex("""^(modifie|am[eé]liore|corrige|mets [àa] jour|adapte).{0,25}(outil|skill)""").containsMatchIn(qLow)) {
+            _chat.update { (it + ChatEntry(true, "Toi", query)).takeLast(40) }
+            activeTaskJob = viewModelScope.launch {
+                _busy.value = true; _progressText.value = "Mise à jour de l'outil..."
+                val targetHint = curSkill?.id ?: query
+                c.dynamicFactory.modifySkillFromIntent(targetHint, query).onSuccess { sk ->
+                    _activeSkill.value = sk
+                    _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été modifié et rechargé.")).takeLast(40) }
+                }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur modification", e.message ?: "Échec")).takeLast(40) } }
+                _progressText.value = null; _busy.value = false
+            }
+            return
+        }
         activeTaskJob?.cancel()
         activeTaskJob = viewModelScope.launch {
             _busy.value = true
@@ -598,7 +621,47 @@ $transcript"""
 
     fun createDynamicSkill(description: String) {
         if (description.isBlank() || _busy.value) return
-        activeTaskJob = viewModelScope.launch { _busy.value = true; c.dynamicFactory.createSkillFromIntent(description).onSuccess { _statusMessage.value = "Skill créé : ${it.name}" }.onFailure { _statusMessage.value = "Erreur : ${it.message}" }; _busy.value = false }
+        funnelHistory.clear()
+        funnelHistory += "Demande initiale : $description"
+        advanceSkillFunnel()
+    }
+
+    fun submitSkillFunnelAnswers(answersSummary: String) {
+        if (_busy.value) return
+        funnelHistory += "Réponses utilisateur :\n$answersSummary"
+        _chat.update { (it + ChatEntry(true, "Toi (Cadrage Outil)", answersSummary)).takeLast(40) }
+        advanceSkillFunnel()
+    }
+
+    fun cancelSkillFunnel() {
+        _skillFunnel.value = null
+        funnelHistory.clear()
+    }
+
+    private fun advanceSkillFunnel() {
+        activeTaskJob = viewModelScope.launch {
+            _busy.value = true
+            _progressText.value = "Analyse en entonnoir (Macro -> Micro)..."
+            val res = c.dynamicFactory.evaluateSkillFunnelStep(funnelHistory.joinToString("\n\n"))
+            res.onSuccess { step ->
+                if (step.readyToBuild && step.synthesizedSpecPrompt.isNotBlank()) {
+                    _progressText.value = "Forge de l'outil sur mesure..."
+                    c.dynamicFactory.createSkillFromIntent(step.synthesizedSpecPrompt).onSuccess { sk ->
+                        _skillFunnel.value = null
+                        funnelHistory.clear()
+                        _activeSkill.value = sk
+                        _chat.update { (it + ChatEntry(false, "Outil forgé : ${sk.name}", "✅ L'outil **${sk.name}** est créé dans `Download/LayaOmni/Skills/${sk.id}/` et activé !\n\nTu peux l'utiliser dès maintenant ou me demander de le modifier.")).takeLast(40) }
+                    }.onFailure { e -> _statusMessage.value = "Erreur forge : ${e.message}" }
+                } else {
+                    _skillFunnel.value = step
+                    if (step.stageSummary.isNotBlank()) {
+                        _chat.update { (it + ChatEntry(false, "Cadrage Entonnoir", step.stageSummary)).takeLast(40) }
+                    }
+                }
+            }.onFailure { e -> _statusMessage.value = "Erreur cadrage : ${e.message}" }
+            _progressText.value = null
+            _busy.value = false
+        }
     }
 
     fun syncSkillsFromDisk() { viewModelScope.launch { val cnt = c.dynamicFactory.syncSkillsFromDisk(); _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "$cnt skill(s) rechargé(s)." } }

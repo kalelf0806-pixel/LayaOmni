@@ -96,6 +96,7 @@ fun AssistantScreen(vm: LayaViewModel) {
     val hw by vm.hwReport.collectAsState()
     val atts by vm.pendingAttachments.collectAsState()
     val activeSkill by vm.activeSkill.collectAsState()
+    val skillFunnel by vm.skillFunnel.collectAsState()
     val recVoice by vm.isRecordingVoice.collectAsState()
     val isDictating by vm.isDictating.collectAsState()
     val ctx = LocalContext.current
@@ -316,6 +317,66 @@ fun AssistantScreen(vm: LayaViewModel) {
                     modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
                 ) {
                     Icon(Icons.Default.KeyboardArrowDown, "Aller en bas")
+                }
+            }
+        }
+
+        skillFunnel?.let { funnel ->
+            val selectedMap = remember(funnel) { mutableStateMapOf<String, MutableSet<String>>() }
+            val customNotes = remember(funnel) { mutableStateMapOf<String, String>() }
+            Card(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 310.dp).padding(vertical = 4.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            ) {
+                Column(Modifier.padding(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("🎯 Entonnoir de Cadrage (${funnel.questions.size} questions)", style = MaterialTheme.typography.labelLarge)
+                        IconButton(onClick = { vm.cancelSkillFunnel() }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.Close, "Annuler", Modifier.size(16.dp)) }
+                    }
+                    LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        itemsIndexed(funnel.questions, key = { _, q -> q.id }) { idx, q ->
+                            Column {
+                                Text("${idx + 1}. [${q.level}] ${q.question}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                q.options.forEach { opt ->
+                                    val chosen = selectedMap[q.id]?.contains(opt) == true
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        RadioButton(
+                                            selected = chosen,
+                                            onClick = {
+                                                val set = selectedMap.getOrPut(q.id) { mutableSetOf() }
+                                                if (q.allowMultiple) { if (chosen) set.remove(opt) else set.add(opt) }
+                                                else { set.clear(); set.add(opt) }
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(opt, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = customNotes[q.id].orEmpty(),
+                                    onValueChange = { customNotes[q.id] = it },
+                                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                    placeholder = { Text("Précision libre (optionnel)...", style = MaterialTheme.typography.labelSmall) },
+                                    singleLine = true
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Button(
+                        onClick = {
+                            val summary = funnel.questions.joinToString("\n") { q ->
+                                val picks = selectedMap[q.id]?.joinToString(", ").orEmpty()
+                                val note = customNotes[q.id]?.trim().orEmpty()
+                                val ans = listOf(picks, note).filter { it.isNotBlank() }.joinToString(" — ").ifBlank { "Sans préférence" }
+                                "- ${q.question} => $ans"
+                            }
+                            vm.submitSkillFunnelAnswers(summary)
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Valider mes choix ➔") }
                 }
             }
         }
