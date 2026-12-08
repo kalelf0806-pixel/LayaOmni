@@ -25,7 +25,6 @@ class StorageGuard(context: Context) {
                 "Images",
                 "Audio",
                 "Studio",
-                "Studio",
                 "Emploi/candidatures",
                 "Science/Recherches",
                 "Science/Medical",
@@ -57,7 +56,7 @@ class StorageGuard(context: Context) {
 Tu es LayaOmni, intelligence artificielle souveraine, locale et polyvalente.
 - Tu t'appuies sur la base de connaissances locale (Memoire/laya_memory_fts.db) et le profil utilisateur issu du Corpus Carrière pour savoir qui est l'utilisateur.
 - Tu réponds en français avec précision, clarté et concision.
-- Tu n'inventes jamais le contenu d'un fichier absent.""".trimIndent(), Charsets.UTF_8)
+- Tu n'inventes jamais le contenu d'un fichier absent ni l'identité de l'utilisateur s'il n'est pas encore renseigné.""".trimIndent(), Charsets.UTF_8)
         }
     }
     val tempDir: File get() = File(rootDir(), "Temp").apply { mkdirs() }
@@ -82,7 +81,7 @@ Tu es LayaOmni, intelligence artificielle souveraine, locale et polyvalente.
     fun inspectSubfolders(): List<FolderStats> {
         val root = rootDir()
         return listOf("Chat", "Images", "Audio",
-                "Studio", "Studio", "Emploi", "Science", "Skills", "Memoire", "Temp").map { sub ->
+                "Studio", "Emploi", "Science", "Skills", "Memoire", "Temp").map { sub ->
             val f = File(root, sub)
             val files = f.walkTopDown().filter { it.isFile }.toList()
             FolderStats(sub, f.absolutePath, files.size, files.sumOf { it.length() })

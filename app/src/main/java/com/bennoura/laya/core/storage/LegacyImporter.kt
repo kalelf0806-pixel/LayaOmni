@@ -19,6 +19,22 @@ class LegacyImporter(
     private val careerDao: CareerProfileDao,
     private val jobDao: JobDao
 ) {
+    private fun enrichProfileFromCorpus(cur: CareerProfileEntity, text: String): CareerProfileEntity {
+        val lines = text.lines().map { it.trim() }.filter { it.isNotBlank() && !it.startsWith("=") && !it.startsWith("-") && !it.equals("PROFIL & IDENTITÉ", true) }.take(12)
+        val parsedName = lines.firstOrNull { !it.contains("@") && !it.contains("http") && it.length in 4..60 && it.none { c -> c.isDigit() } }?.removePrefix("Nom :")?.removePrefix("Identité :")?.trim().orEmpty()
+        val email = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""").find(text.take(1500))?.value.orEmpty()
+        val phone = Regex("""(?:\+33|0)[1-9](?:[\s.-]?\d{2}){4}""").find(text.take(1500))?.value.orEmpty()
+        val contact = listOf(phone, email).filter { it.isNotBlank() }.joinToString(" | ")
+        val addrLine = lines.firstOrNull { Regex("""\d{5}""").containsMatchIn(it) || it.startsWith("Adresse", true) || it.startsWith("Ville", true) }?.substringAfter(":")?.trim().orEmpty()
+        return cur.copy(
+            fullName = cur.fullName.ifBlank { parsedName },
+            contactLine = cur.contactLine.ifBlank { contact },
+            address = cur.address.ifBlank { addrLine },
+            corpusText = text.take(45_000),
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
     suspend fun importCareerCorpusFromUri(uri: Uri): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val cr = context.contentResolver
@@ -37,7 +53,7 @@ class LegacyImporter(
 
             if (extracted.length < 50) error("Fichier vide ou illisible.")
             val cur = careerDao.getProfile() ?: error("Profil carrière non initialisé.")
-            careerDao.saveProfile(cur.copy(corpusText = extracted.take(45_000), updatedAt = System.currentTimeMillis()))
+            careerDao.saveProfile(enrichProfileFromCorpus(cur, extracted))
             extracted.length
         }
     }
@@ -63,7 +79,7 @@ class LegacyImporter(
                         corpusFile.readText(Charsets.UTF_8)
                     }.trim()
                     if (txt.length >= 50) {
-                        careerDao.saveProfile(curProf.copy(corpusText = txt.take(45_000), updatedAt = System.currentTimeMillis()))
+                        careerDao.saveProfile(enrichProfileFromCorpus(curProf, txt))
                         importedCorpus = true
                     }
                 }
