@@ -134,6 +134,11 @@ class UnifiedAiRouter(
         if (enableOrchestrator && chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && mode == AiMode.FAST_ECONOMY && hintQ.isNotBlank()) {
             onProgress?.invoke("Orchestrateur ($chosenOrchestrator)...")
             val dec = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, hintQ, hasMedia = hasAttachments, routableTools = routableTools)
+            if (dec.skillId == "__VIDEO_GEN__") {
+                val stDir = File(vault.imagesDir().parentFile, "Studio").apply { mkdirs() }
+                val vidRes = generateVideoViaAgnes(prompt, stDir, onProgress)
+                return@withContext vidRes.map { f -> RouterResponse("Vidéo générée dans `Download/LayaOmni/Studio/${f.name}` *(via Agnès Video 2.5)*.", "Agnes Video 2.5") }
+            }
             if (dec.skillId != null) {
                 return@withContext Result.success(RouterResponse("", chosenOrchestrator, skillDispatchId = dec.skillId))
             }
@@ -148,6 +153,11 @@ class UnifiedAiRouter(
             }
         }
 
+        if (enableOrchestrator && !jsonOutput && !hasAttachments && isVideoGenerationIntent(hintQ)) {
+            val stDir = File(vault.imagesDir().parentFile, "Studio").apply { mkdirs() }
+            val vidRes = generateVideoViaAgnes(prompt, stDir, onProgress)
+            return@withContext vidRes.map { f -> RouterResponse("Vidéo générée dans `Download/LayaOmni/Studio/${f.name}` *(via Agnès Video 2.5)*.", "Agnes Video 2.5") }
+        }
         if (routedNature == ModelNature.IMAGE_GEN) {
             val imgRes = generateImageViaCloud(apiKeys, ptDay, prompt, onProgress)
             if (imgRes != null) return@withContext imgRes
@@ -376,17 +386,60 @@ class UnifiedAiRouter(
         return if (!out.isNullOrBlank()) Result.success(RouterResponse(if (jsonOut) out.removePrefix("```json").removePrefix("```").removeSuffix("```").trim() else out, "Groq Llama-3.3-70B")) else null
     }
 
-    suspend fun generateVideoViaAgnes(promptText: String, outDir: File = vault.imagesDir(), onProgress: ((String) -> Unit)? = null): Result<File> = withContext(Dispatchers.IO) {
-        val agKey = vault.getAgnesKey().takeIf { it.isNotBlank() } ?: return@withContext Result.failure(IllegalStateException("AGNES_KEY absent"))
-        val agUrl = vault.getAgnesBaseUrl().takeIf { it.isNotBlank() } ?: return@withContext Result.failure(IllegalStateException("AGNES_BASE_URL absent"))
-        onProgress?.invoke("Génération vidéo Agnès IA...")
+    suspend fun generateVideoViaAgnes(promptText: String, outDir: File = vault.studioDir(), onProgress: ((String) -> Unit)? = null): Result<File> = withContext(Dispatchers.IO) {
+        val agKey = vault.getAgnesKey().takeIf { it.isNotBlank() } ?: return@withContext Result.failure(IllegalStateException("AGNES_KEY absent dans config_laya.txt"))
+        val baseHost = vault.getAgnesBaseUrl().trim().trimEnd('/').ifBlank { "https://apihub.agnes-" + "ai.com" }
+        val createUrl = if (baseHost.endsWith("/videos")) baseHost else "$baseHost/v1/videos"
+        val cleanPrompt = promptText.replace(Regex("""^(g[eé]n[eè]re|cr[eé]e|fais|produis)[^:]*vid[eé]o[^:]*:\s*""", RegexOption.IGNORE_CASE), "").trim()
+        onProgress?.invoke("Création tâche vidéo Agnès 2.5...")
         runCatching {
-            val rq = Request.Builder().url(agUrl).header("Authorization", "Bearer $agKey").post(buildJsonObject { put("prompt", promptText.take(500)) }.toString().toRequestBody("application/json".toMediaType())).build()
-            val raw = callClient.newCall(rq).execute().use { if (!it.isSuccessful) error("Agnès HTTP ${it.code}"); it.body?.string().orEmpty() }
-            val vUrl = Regex("""https://[^"'\s]+\.(?:mp4|webm|mov)""").find(raw)?.value ?: json.parseToJsonElement(raw).jsonObject["video_url"]?.jsonPrimitive?.contentOrNull ?: json.parseToJsonElement(raw).jsonObject["url"]?.jsonPrimitive?.contentOrNull ?: error("URL vidéo absente")
-            val bytes = callClient.newCall(Request.Builder().url(vUrl).build()).execute().use { if (!it.isSuccessful) error("DL HTTP ${it.code}"); it.body?.bytes() ?: error("Vide") }
-            outDir.mkdirs(); File(outDir, "video_${System.currentTimeMillis() / 1000}.mp4").apply { writeBytes(bytes) }
+            val payload = buildJsonObject {
+                put("model", "agnes-video-2.5-flash")
+                put("prompt", cleanPrompt.take(500))
+            }.toString()
+            val rq = Request.Builder().url(createUrl).header("Authorization", "Bearer $agKey")
+                .post(payload.toRequestBody("application/json".toMediaType())).build()
+            val raw = callClient.newCall(rq).execute().use { if (!it.isSuccessful) error("Agnès HTTP ${it.code}: ${it.body?.string()?.take(120)}"); it.body?.string().orEmpty() }
+            val root = json.parseToJsonElement(raw).jsonObject
+            var vUrl = Regex("""https://[^"'\s]+\.(?:mp4|webm|mov)[^"'\s]*""").find(raw)?.value
+                ?: root["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
+            if (vUrl.isNullOrBlank()) {
+                val vidId = root["video_id"]?.jsonPrimitive?.contentOrNull
+                    ?: root["id"]?.jsonPrimitive?.contentOrNull
+                    ?: error("video_id absent: ${raw.take(140)}")
+                val pollBase = baseHost.removeSuffix("/v1/videos").removeSuffix("/v1")
+                val pollUrl = "$pollBase/agnesapi?video_id=${URLEncoder.encode(vidId, "UTF-8")}&model_name=agnes-video-2.5-flash"
+                for (attempt in 1..45) {
+                    delay(3_000L)
+                    onProgress?.invoke("Rendu vidéo Agnès 2.5 (${attempt * 3}s)...")
+                    val stRaw = webClient.newCall(Request.Builder().url(pollUrl).header("Authorization", "Bearer $agKey").build())
+                        .execute().use { if (!it.isSuccessful) "" else it.body?.string().orEmpty() }
+                    if (stRaw.isBlank()) continue
+                    val stObj = runCatching { json.parseToJsonElement(stRaw).jsonObject }.getOrNull() ?: continue
+                    val status = stObj["status"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                    if (status == "failed" || status == "error") error("Agnès génération échouée: ${stRaw.take(120)}")
+                    val candUrl = stObj["url"]?.jsonPrimitive?.contentOrNull
+                        ?: stObj["video_url"]?.jsonPrimitive?.contentOrNull
+                        ?: Regex("""https://[^"'\s]+\.(?:mp4|webm|mov)[^"'\s]*""").find(stRaw)?.value
+                    if (status == "completed" && !candUrl.isNullOrBlank()) {
+                        vUrl = candUrl
+                        break
+                    }
+                }
+            }
+            val finalUrl = vUrl ?: error("Timeout vidéo Agnès IA (>2 min)")
+            onProgress?.invoke("Téléchargement MP4 Agnès IA...")
+            val bytes = callClient.newCall(Request.Builder().url(finalUrl).build()).execute().use {
+                if (!it.isSuccessful) error("DL MP4 HTTP ${it.code}"); it.body?.bytes() ?: error("MP4 vide")
+            }
+            outDir.mkdirs()
+            File(outDir, "agnes_${System.currentTimeMillis() / 1000}.mp4").apply { writeBytes(bytes) }
         }
+    }
+
+    private fun isVideoGenerationIntent(prompt: String): Boolean {
+        val rx = Regex("""\b(g[eé]n[eè]re|cr[eé]e|fais|produis|r[eé]alise|generate|create|make)\b.{0,35}\b(vid[eé]o|clip|animation|s[eé]quence vid[eé]o|video)\b""", RegexOption.IGNORE_CASE)
+        return rx.containsMatchIn(prompt)
     }
 
     private fun isImageGenerationIntent(prompt: String): Boolean {
@@ -691,7 +744,7 @@ class UnifiedAiRouter(
 
     private suspend fun generateViaSegmind(promptText: String): Result<File> = runCatching {
         val sk = vault.getSegmindKey().takeIf { it.isNotBlank() } ?: error("SEGMIND_KEY absent")
-        val b = callClient.newCall(Request.Builder().url("https://api.segmind." + "com/v1/flux-schnell").header("x-api-key", sk).post(buildJsonObject { put("prompt", promptText); put("steps", 4); put("width", 768); put("height", 768); put("base64", false) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("Seg ${it.code}"); it.body?.bytes() ?: error("Seg vide") }
+        val b = callClient.newCall(Request.Builder().url("https://api.segmind." + "com/v1/flux-schnell").header("x-api-key", sk).header("Accept", "image/*").post(buildJsonObject { put("prompt", promptText); put("steps", 4); put("width", 768); put("height", 768); put("base64", false) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("Seg ${it.code}"); it.body?.bytes() ?: error("Seg vide") }
         if (b.size < 1500) error("Seg petit")
         File(vault.imagesDir(), "img_${System.currentTimeMillis()}_seg.jpg").apply { writeBytes(b) }
     }
@@ -784,7 +837,8 @@ class UnifiedAiRouter(
                             put("instructions", "Which capability should handle this user message?")
                             put("criteria", buildJsonObject {
                                 put("TEXT_CHAT", "Normal question, greeting, explanation, coding, math, translation, conversation.")
-                                put("IMAGE_GEN", "User explicitly asks to draw, paint or generate an image, photo or logo.")
+                                put("IMAGE_GEN", "User explicitly asks to draw, paint or generate a static image, photo or logo.")
+                                put("VIDEO_GEN", "User explicitly asks to generate, create or render a video, animation or clip.")
                                 put("TTS_AUDIO", "User asks to generate a spoken audio or voice file.")
                                 put("CREATE_TOOL", "User wants the AI to build, learn or acquire a new reusable tool, workflow, tracker or capability.")
                                 put("MODIFY_TOOL", "User wants to edit, improve, fix or customize an existing tool or skill.")
@@ -856,6 +910,7 @@ class UnifiedAiRouter(
                     }
                     val nat = when (natStr) {
                         "IMAGE_GEN" -> ModelNature.IMAGE_GEN
+                        "VIDEO_GEN" -> return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__VIDEO_GEN__")
                         "TTS_AUDIO" -> ModelNature.TTS_AUDIO
                         "CREATE_TOOL" -> return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__")
                         "MODIFY_TOOL" -> return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__")
