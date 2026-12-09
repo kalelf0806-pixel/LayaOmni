@@ -96,7 +96,7 @@ class AppContainer(context: Context) {
     val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma, logger, localDecision, storageGuard)
     val liveDuplex = LiveDuplexClient(httpClient, discovery, vault, storageGuard)
     // ÉTAPE 6 — corps Plug-and-Play : le cerveau ne parle qu'aux contrats.
-    val robotBody: RobotBody = AndroidRobotBody(voiceEngine, wavRecorder, storageGuard)
+    val robotBody: RobotBody = AndroidRobotBody(voiceEngine, wavRecorder, storageGuard, hardwareProfiler)
     val pdfRenderer = NativePdfRenderer(appContext)
     // Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09) :
     // LegacyImporter, JobRadarEngine, CareerApplicationGenerator et

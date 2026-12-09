@@ -161,8 +161,6 @@ fun AssistantScreen(vm: LayaViewModel) {
 
     Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
         TelemetryBar(vm)
-        Spacer(Modifier.height(6.dp))
-        ThinkingCard(vm)
 
         capitalizationCandidates.forEach { candidate ->
             Spacer(Modifier.height(6.dp))
@@ -255,6 +253,10 @@ fun AssistantScreen(vm: LayaViewModel) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 3.dp))
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            // Index de la dernière réponse de l'assistant : la liste des
+            // pas cognitifs est globale (bus d'événements, pas d'instantané
+            // par message), elle appartient donc à cette bulle-là.
+            val lastAssistantIdx = remember(chat) { chat.indexOfLast { !it.isUser } }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
@@ -370,6 +372,10 @@ fun AssistantScreen(vm: LayaViewModel) {
                                         }
                                     }
                                 }
+                            }
+                            if (!item.isUser && index == lastAssistantIdx) {
+                                Spacer(Modifier.height(4.dp))
+                                AssistantThinkingAccordion(vm)
                             }
                         }
                     }

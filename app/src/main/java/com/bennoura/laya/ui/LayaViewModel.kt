@@ -61,18 +61,18 @@ data class PendingAttachment(
 )
 
 data class QuotaModelRow(
-    val id: String, val usedToday: Int, val rpdLimit: Int, val remaining: Int, val blocked: Boolean, val cooldownSec: Int,
-    val rpmUsed: Int = 0, val rpmLimit: Int = 0, val tpmUsed: Int = 0, val tpmLimit: Int = 0, val markovPct: Int = 50, val latencyMs: Long = 0L
+    val id: String, val usedToday: Long, val rpdLimit: Long, val remaining: Long, val blocked: Boolean, val cooldownSec: Int,
+    val rpmUsed: Long = 0L, val rpmLimit: Long = 0L, val tpmUsed: Long = 0L, val tpmLimit: Long = 0L, val markovPct: Int = 50, val latencyMs: Long = 0L
 )
 
 data class QuotaKeySummary(
-    val keyIndex: Int, val totalModels: Int, val activeModels: Int, val geminiRemainingRpd: Int, val geminiTotalRpd: Int,
-    val gemmaRemainingRpd: Int, val gemmaTotalRpd: Int, val blockedCount: Int, val cooldownCount: Int, val models: List<QuotaModelRow>
+    val keyIndex: Int, val totalModels: Int, val activeModels: Int, val geminiRemainingRpd: Long, val geminiTotalRpd: Long,
+    val gemmaRemainingRpd: Long, val gemmaTotalRpd: Long, val blockedCount: Int, val cooldownCount: Int, val models: List<QuotaModelRow>
 )
 
 data class OrchestratorModelOption(
-    val id: String, val nature: ModelNature, val healthyKeys: Int, val totalKeys: Int, val remainingRpd: Int, val totalRpd: Int,
-    val rpmPerKey: Int, val rpmRemainingSum: Int, val tpmPerKey: Int, val maxCooldownSec: Int, val inputLimit: Int, val outputLimit: Int,
+    val id: String, val nature: ModelNature, val healthyKeys: Int, val totalKeys: Int, val remainingRpd: Long, val totalRpd: Long,
+    val rpmPerKey: Long, val rpmRemainingSum: Long, val tpmPerKey: Long, val maxCooldownSec: Int, val inputLimit: Int, val outputLimit: Int,
     val supportsThinking: Boolean, val markovPct: Int = 50, val avgLatencyMs: Long = 0L
 )
 
@@ -86,7 +86,8 @@ data class RobotStatus(
     val visionAvailable: Boolean,
     val audioAvailable: Boolean,
     val speechAvailable: Boolean,
-    val mobilityAvailable: Boolean
+    val mobilityAvailable: Boolean,
+    val visionCameraCount: Int = 0
 )
 
 private enum class FunnelMode { FORGE_TOOL, CLARIFY_REQUEST }
@@ -179,7 +180,8 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             c.robotBody.vision.isAvailable,
             c.robotBody.audio.isAvailable,
             c.robotBody.speech.isAvailable,
-            c.robotBody.mobility.isAvailable
+            c.robotBody.mobility.isAvailable,
+            c.robotBody.vision.cameraCount
         )
     )
     val robotStatus: StateFlow<RobotStatus> = _robotStatus.asStateFlow()
@@ -457,13 +459,13 @@ $transcript"""
                 val hash = c.aiRouter.keyHash8(apiKey)
                 val rows = discovered.map { spec ->
                     val st = states["$hash|${spec.id}"]?.takeIf { it.pacificDay == ptDay }
-                    val used = st?.dailyCount ?: 0; val blocked = st?.dailyBlocked == true
+                    val used = (st?.dailyCount ?: 0).toLong(); val blocked = st?.dailyBlocked == true
                     val cdSec = (((st?.cooldownUntilMs ?: 0L) - nowMs) / 1000L).coerceAtLeast(0L).toInt()
-                    val rem = if (blocked) 0 else (spec.rpdLimit - used).coerceAtLeast(0)
+                    val rem = if (blocked) 0L else (spec.rpdLimit.toLong() - used).coerceAtLeast(0L)
                     val hist = runCatching { Json.decodeFromString<List<QuotaCallEntry>>(st?.minuteCallsJson ?: "[]") }.getOrDefault(emptyList()).filter { nowMs - it.ts < 60_500L }
                     val mk = c.discovery.getMarkovStats(hash, spec.id)
                     val mkPct = ((mk?.reliabilityProb(nowMs) ?: 0.5) * 100.0).toInt().coerceIn(1, 99)
-                    QuotaModelRow(spec.id, used, spec.rpdLimit, rem, blocked, cdSec, hist.size, spec.rpmLimit, hist.sumOf { it.tokens }, spec.tpmLimit, mkPct, mk?.lastLatencyMs ?: 0L)
+                    QuotaModelRow(spec.id, used, spec.rpdLimit.toLong(), rem, blocked, cdSec, hist.size.toLong(), spec.rpmLimit.toLong(), hist.sumOf { it.tokens.toLong() }, spec.tpmLimit.toLong(), mkPct, mk?.lastLatencyMs ?: 0L)
                 }
                 val geminiRows = rows.filter { "gemma" !in it.id.lowercase() }; val gemmaRows = rows.filter { "gemma" in it.id.lowercase() }
                 QuotaKeySummary(idx + 1, rows.size, rows.count { !it.blocked && it.remaining > 0 }, geminiRows.sumOf { it.remaining }, geminiRows.sumOf { it.rpdLimit }, gemmaRows.sumOf { it.remaining }, gemmaRows.sumOf { it.rpdLimit }, rows.count { it.blocked }, rows.count { it.cooldownSec > 0 }, rows)
@@ -476,17 +478,17 @@ $transcript"""
             keys.forEachIndexed { idx, k ->
                 val discList = c.discovery.discoverAllModels(k, forceRefresh = false).filter { it.nature in setOf(ModelNature.DECISION, ModelNature.TEXT_CHAT) }
                 val rowMap = summaries.getOrNull(idx)?.models?.associateBy { it.id }.orEmpty()
-                discList.forEach { sp -> byModelId.getOrPut(sp.id) { mutableListOf() } += sp to (rowMap[sp.id] ?: QuotaModelRow(sp.id, 0, sp.rpdLimit, sp.rpdLimit, false, 0)) }
+                discList.forEach { sp -> byModelId.getOrPut(sp.id) { mutableListOf() } += sp to (rowMap[sp.id] ?: QuotaModelRow(sp.id, 0L, sp.rpdLimit.toLong(), sp.rpdLimit.toLong(), false, 0)) }
             }
             _orchestratorOptions.value = byModelId.entries.mapNotNull { (mid, list) ->
                 val firstSp = list.first().first; if (firstSp.rpmLimit <= 0) return@mapNotNull null
                 val anyProbed = keys.any { k -> c.discovery.getPairHealth(c.aiRouter.keyHash8(k), mid) != null }
                 val healthyCnt = keys.indices.count { i -> c.discovery.getPairHealth(c.aiRouter.keyHash8(keys[i]), mid) == true }
                 if (anyProbed && healthyCnt == 0) return@mapNotNull null
-                val rpmRem = list.sumOf { (sp, rw) -> if (rw.cooldownSec > 0) 0 else (sp.rpmLimit - rw.rpmUsed).coerceAtLeast(0) }
+                val rpmRem = list.sumOf { (sp, rw) -> if (rw.cooldownSec > 0) 0L else (sp.rpmLimit.toLong() - rw.rpmUsed).coerceAtLeast(0L) }
                 val latList = list.mapNotNull { it.second.latencyMs.takeIf { l -> l > 0L } }
-                OrchestratorModelOption(mid, firstSp.nature, healthyCnt, list.size, list.sumOf { it.second.remaining }, list.sumOf { it.second.rpdLimit }, firstSp.rpmLimit, rpmRem, firstSp.tpmLimit, list.maxOfOrNull { it.second.cooldownSec } ?: 0, firstSp.inputLimit, firstSp.outputLimit, firstSp.supportsThinking, list.map { it.second.markovPct }.average().toInt().coerceIn(1, 99), if (latList.isEmpty()) 0L else latList.average().toLong())
-            }.sortedWith(compareByDescending<OrchestratorModelOption> { it.healthyKeys > 0 }.thenByDescending { it.rpmPerKey }.thenByDescending { it.tpmPerKey }.thenByDescending { it.remainingRpd })
+                OrchestratorModelOption(mid, firstSp.nature, healthyCnt, list.size, list.sumOf { it.second.remaining }, list.sumOf { it.second.rpdLimit }, firstSp.rpmLimit.toLong(), rpmRem, firstSp.tpmLimit.toLong(), list.maxOfOrNull { it.second.cooldownSec } ?: 0, firstSp.inputLimit, firstSp.outputLimit, firstSp.supportsThinking, list.map { it.second.markovPct }.average().toInt().coerceIn(1, 99), if (latList.isEmpty()) 0L else latList.average().toLong())
+            }.sortedWith(compareByDescending<OrchestratorModelOption> { it.nature == ModelNature.DECISION }.thenByDescending { it.healthyKeys > 0 }.thenByDescending { it.rpmPerKey }.thenByDescending { it.tpmPerKey }.thenByDescending { it.remainingRpd })
             _quotaDashboard.value = QuotaDashboardState(ptDay, nextEpoch, parisLabel, summaries, c.discovery.liveAudioModels, summaryTxt, false)
         }
     }

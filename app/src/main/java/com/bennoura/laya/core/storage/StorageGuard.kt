@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Environment
 import java.io.File
 import java.util.UUID
+import org.json.JSONObject
 
 data class FolderStats(val name: String, val path: String, val fileCount: Int, val sizeBytes: Long)
 
@@ -426,11 +427,36 @@ class StorageGuard(context: Context) {
                     outputStream().use { output -> input.copyTo(output) }
                 }
             }
+        } else if (isStorageReady && exists()) {
+            // Refresh versionné (§10) : l'asset porte une version
+            // (`"version"` en tête) ; si elle est supérieure à celle
+            // de la copie, la copie est écrasée depuis l'asset — le
+            // routeur relit le schéma à chaque décision, le nouveau
+            // schéma est pris aussitôt. Versions égales → jamais
+            // écrasé. Fichier sans version = version 0.
+            runCatching {
+                val assetText = appContext.assets.open("laya/prompts/decision_schema.json").use { it.readBytes().toString(Charsets.UTF_8) }
+                if (schemaVersion(assetText) > schemaVersion(readText(Charsets.UTF_8))) {
+                    appContext.assets.open("laya/prompts/decision_schema.json").use { input ->
+                        outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
         }
     }
 
+    /** Version du schéma de décision (`"version"` en tête, 0 si absente ou illisible). */
+    private fun schemaVersion(jsonText: String): Int =
+        runCatching { JSONObject(jsonText).optInt("version", 0) }.getOrDefault(0)
+
     /** Lecture stricte du schéma de décision externalisé. */
-    fun readDecisionSchemaJson(): String = readExternalPrompt("decision_schema.json")
+    fun readDecisionSchemaJson(): String {
+        // Touche le getter : semis ou refresh versionné (§10) — sans
+        // cela le getter ne serait jamais lu et le refresh ne
+        // s'exécuterait pas (aucun autre appelant ne le touche).
+        runCatching { decisionSchemaFile }
+        return readExternalPrompt("decision_schema.json")
+    }
 
     /** Lecture stricte du prompt de traduction visuelle. */
     fun readVisualTranslatePrompt(): String = readExternalPrompt("visual_translate.md")

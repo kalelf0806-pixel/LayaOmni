@@ -1,5 +1,6 @@
 package com.bennoura.laya.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -215,7 +216,11 @@ fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier) {
                     stringResource(if (execMode == ExecutionMode.LOCAL_ONLY) R.string.cockpit_mode_local else R.string.cockpit_mode_cloud),
                 if (execMode == ExecutionMode.LOCAL_ONLY) CockpitTone.OK else CockpitTone.INFO
             )
-            SensorChip(Icons.Default.Visibility, stringResource(R.string.cockpit_sensor_vision), robot.visionAvailable)
+            SensorChip(
+                Icons.Default.Visibility,
+                if (robot.visionAvailable) stringResource(R.string.cockpit_sensor_vision_count, robot.visionCameraCount) else stringResource(R.string.cockpit_sensor_vision),
+                robot.visionAvailable
+            )
             SensorChip(Icons.Default.Mic, stringResource(R.string.cockpit_sensor_audio), robot.audioAvailable)
             SensorChip(Icons.Default.VolumeUp, stringResource(R.string.cockpit_sensor_speech), robot.speechAvailable)
             SensorChip(Icons.Default.DirectionsWalk, stringResource(R.string.cockpit_sensor_mobility), robot.mobilityAvailable)
@@ -230,7 +235,8 @@ fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier) {
 }
 
 // ---------------------------------------------------------------------------
-// Carte de réflexion : étapes cognitives dépliables + événements récents.
+// Réflexion : étapes cognitives dépliables + événements récents, en
+// mini-accordéon dans la bulle de la dernière réponse de l'assistant.
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -315,56 +321,55 @@ private fun CognitiveEventRow(event: CognitiveEvent) {
 }
 
 @Composable
-fun ThinkingCard(vm: LayaViewModel, modifier: Modifier = Modifier) {
+fun AssistantThinkingAccordion(vm: LayaViewModel, modifier: Modifier = Modifier) {
     val steps by vm.cognitiveSteps.collectAsState()
     val events by vm.cognitiveEvents.collectAsState()
     var expanded by remember { mutableStateOf(false) }
     val running = steps.any { it.state == StepState.RUNNING }
-    CockpitCard(modifier = modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Icon(
-                    Icons.Default.Psychology,
-                    null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.cockpit_thinking_title), style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.width(8.dp))
-                if (running) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-            }
-            IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(32.dp)) {
-                Icon(
-                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    null,
-                    Modifier.size(20.dp)
-                )
-            }
-        }
-        if (steps.isEmpty() && events.isEmpty()) {
-            Text(
-                stringResource(R.string.cockpit_thinking_empty),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            Icon(
+                Icons.Default.Psychology,
+                null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
             )
-        } else if (expanded) {
-            steps.forEach { CognitiveStepRow(it) }
-        } else {
-            steps.takeLast(3).forEach { CognitiveStepRow(it) }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                stringResource(R.string.assistant_thinking),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.weight(1f)
+            )
+            if (running) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(6.dp))
+            }
+            Icon(
+                if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                null,
+                Modifier.size(18.dp)
+            )
         }
         if (expanded) {
-            if (events.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
+            if (steps.isEmpty() && events.isEmpty()) {
                 Text(
-                    stringResource(R.string.cockpit_thinking_events),
-                    style = MaterialTheme.typography.labelLarge
+                    stringResource(R.string.cockpit_thinking_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                events.takeLast(5).reversed().forEach { CognitiveEventRow(it) }
+            } else {
+                steps.forEach { CognitiveStepRow(it) }
+                if (events.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.cockpit_thinking_events),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    events.takeLast(5).reversed().forEach { CognitiveEventRow(it) }
+                }
             }
         }
     }

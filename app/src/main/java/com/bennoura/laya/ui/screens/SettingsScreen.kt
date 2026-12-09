@@ -60,6 +60,10 @@ import com.bennoura.laya.ui.LayaViewModel
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
+/** Quota affiché : « ∞ » tant que la limite vaut encore la sentinelle (aucun quota réel appris), sinon « valeur/limite » (avec diviseur/suffixe optionnels, ex. TPM en milliers). */
+private fun fmtQuota(value: Long, limit: Long, divisor: Long = 1L, suffix: String = ""): String =
+    if (limit >= Int.MAX_VALUE.toLong()) "∞" else "${value / divisor}/${limit / divisor}$suffix"
+
 @Composable
 fun SettingsScreen(vm: LayaViewModel) {
     val v = remember { vm.getVaultSnapshot() }
@@ -208,16 +212,17 @@ fun SettingsScreen(vm: LayaViewModel) {
                     Text(qState.mediaModelsSummary, style = MaterialTheme.typography.labelSmall)
                 }
                 qState.keys.forEach { k ->
-                    val ratio = if (k.geminiTotalRpd > 0) (k.geminiRemainingRpd.toFloat() / k.geminiTotalRpd.toFloat()).coerceIn(0f, 1f) else 0f
+                    val unlearned = k.geminiTotalRpd >= Int.MAX_VALUE.toLong()
+                    val ratio = if (unlearned) 1f else if (k.geminiTotalRpd > 0L) (k.geminiRemainingRpd.toFloat() / k.geminiTotalRpd.toFloat()).coerceIn(0f, 1f) else 0f
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(stringResource(R.string.settings_key_models, k.keyIndex, k.activeModels, k.totalModels), style = MaterialTheme.typography.labelMedium)
-                            Text(stringResource(R.string.settings_key_rpd, k.geminiRemainingRpd, k.geminiTotalRpd), style = MaterialTheme.typography.labelSmall)
+                            Text(if (unlearned) "Flash/Pro: ∞ RPD" else stringResource(R.string.settings_key_rpd, k.geminiRemainingRpd, k.geminiTotalRpd), style = MaterialTheme.typography.labelSmall)
                         }
                         LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
                         if (showQuotaDetails) {
                             k.models.take(8).forEach { m ->
-                                Text("   • ${m.id} : RPD ${m.remaining}/${m.rpdLimit} | RPM ${m.rpmUsed}/${m.rpmLimit} | TPM ${m.tpmUsed / 1000}/${m.tpmLimit / 1000}k | Markov ${m.markovPct}%${if (m.latencyMs > 0) " (${m.latencyMs}ms)" else ""}${if (m.cooldownSec > 0) " | CD ${m.cooldownSec}s" else ""}", style = MaterialTheme.typography.labelSmall)
+                                Text("   • ${m.id} : RPD ${fmtQuota(m.remaining, m.rpdLimit)} | RPM ${fmtQuota(m.rpmUsed, m.rpmLimit)} | TPM ${fmtQuota(m.tpmUsed, m.tpmLimit, 1000L, "k")} | Markov ${m.markovPct}%${if (m.latencyMs > 0) " (${m.latencyMs}ms)" else ""}${if (m.cooldownSec > 0) " | CD ${m.cooldownSec}s" else ""}", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -280,7 +285,7 @@ fun SettingsScreen(vm: LayaViewModel) {
                                 Column(Modifier.padding(8.dp)) {
                                     Text("${if (isSel) "✅ " else ""}${opt.id} [${opt.nature.name}]", style = MaterialTheme.typography.labelLarge)
                                     Text(
-                                        "Clés OK: ${opt.healthyKeys}/${opt.totalKeys} • Markov: ${opt.markovPct}%${if (opt.avgLatencyMs > 0) " (${opt.avgLatencyMs}ms)" else ""} • RPM: ${opt.rpmRemainingSum}/${opt.rpmPerKey * opt.totalKeys} • RPD: ${opt.remainingRpd}/${opt.totalRpd} • in:${opt.inputLimit / 1000}k${if (opt.maxCooldownSec > 0) " • CD ${opt.maxCooldownSec}s" else ""}",
+                                        "Clés OK: ${opt.healthyKeys}/${opt.totalKeys} • Markov: ${opt.markovPct}%${if (opt.avgLatencyMs > 0) " (${opt.avgLatencyMs}ms)" else ""} • RPM: ${fmtQuota(opt.rpmRemainingSum, opt.rpmPerKey * opt.totalKeys.toLong())} • RPD: ${fmtQuota(opt.remainingRpd, opt.totalRpd)} • in:${opt.inputLimit / 1000}k${if (opt.maxCooldownSec > 0) " • CD ${opt.maxCooldownSec}s" else ""}",
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 }

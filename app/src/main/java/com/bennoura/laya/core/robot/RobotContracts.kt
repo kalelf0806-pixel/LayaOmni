@@ -29,6 +29,8 @@ data class VisionFrame(
 /** Capteur de vision (caméra du téléphone, caméra du robot, ...). */
 interface VisionSensor {
     val isAvailable: Boolean
+    /** Nombre de caméras énumérées (0 si aucune, ou capteur sans énumération). */
+    val cameraCount: Int get() = 0
     suspend fun captureFrame(): VisionFrame?
 }
 

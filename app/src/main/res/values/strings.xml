@@ -3,7 +3,6 @@
     <string name="app_name">LayaOmni</string>
 
     <!-- Cockpit partagé -->
-    <string name="cockpit_thinking_title">Réflexion du cerveau</string>
     <string name="cockpit_thinking_empty">Aucune étape pour l’instant.</string>
     <string name="cockpit_thinking_events">Événements récents</string>
     <string name="cockpit_telemetry_ram">RAM libre</string>
@@ -12,6 +11,7 @@
     <string name="cockpit_mode_cloud">Cloud</string>
     <string name="cockpit_mode_local">Local</string>
     <string name="cockpit_sensor_vision">Vision</string>
+    <string name="cockpit_sensor_vision_count">Vision (%1$d caméras)</string>
     <string name="cockpit_sensor_audio">Audio</string>
     <string name="cockpit_sensor_speech">Parole</string>
     <string name="cockpit_sensor_mobility">Mobilité</string>
@@ -51,6 +51,7 @@
     <string name="assistant_save_db">Sauver BDD</string>
     <string name="assistant_archives">Archives (%1$d)</string>
     <string name="assistant_read">Lire</string>
+    <string name="assistant_thinking">Réflexion</string>
     <string name="assistant_speak">Parler</string>
     <string name="assistant_speak_send">Envoyer Vocal</string>
     <string name="assistant_engine">Moteur : %1$s</string>

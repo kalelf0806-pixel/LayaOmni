@@ -1,5 +1,6 @@
 package com.bennoura.laya.core.robot.android
 
+import com.bennoura.laya.core.hardware.HardwareProfiler
 import com.bennoura.laya.core.robot.AudioSensor
 import com.bennoura.laya.core.robot.MobilityActuator
 import com.bennoura.laya.core.robot.MobilityCommand
@@ -22,9 +23,12 @@ import java.io.File
  * - Parole : [VoiceBriefingEngine] (TTS français).
  * - Audio : [WavAudioRecorder] (microphone -> WAV temporaire dans
  *   `Download/LayaOmni/Temp/`, supprimé après lecture).
- * - Vision : indisponible sur ce téléphone (aucun pipeline caméra
- *   CameraX dans l'application) — `isAvailable = false` ; un robot
- *   (ou une future implémentation CameraX) fournira le capteur.
+ * - Vision : caméras du téléphone énumérées via
+ *   [HardwareProfiler.discoverCameras] — `isAvailable = true` dès
+ *   qu'au moins une caméra est énumérable ; `captureFrame()` reste
+ *   indisponible (aucun pipeline caméra CameraX dans
+ *   l'application — la disponibilité affichée signifie « caméras
+ *   présentes et énumérables », pas « capture fonctionnelle »).
  * - Mobilité : absente sur téléphone — `isAvailable = false`.
  *
  * Le cerveau ne voit que les interfaces : remplacer ce fichier par
@@ -56,9 +60,17 @@ class AndroidAudioSensor(
     }
 }
 
-/** Vision indisponible : aucun pipeline caméra dans cette version. */
-class NoVisionSensor : VisionSensor {
-    override val isAvailable: Boolean = false
+/**
+ * Vision par énumération des caméras : la liste est lue UNE fois à
+ * la construction via [HardwareProfiler.discoverCameras] (IO
+ * CameraManager) puis mise en cache — jamais relue à chaud.
+ * `isAvailable` = au moins une caméra énumérable. `captureFrame()`
+ * reste à `null` : aucun pipeline CameraX dans l'application.
+ */
+class CameraVisionSensor(hardwareProfiler: HardwareProfiler) : VisionSensor {
+    private val cameras = hardwareProfiler.discoverCameras()
+    override val isAvailable: Boolean = cameras.isNotEmpty()
+    override val cameraCount: Int = cameras.size
     override suspend fun captureFrame(): VisionFrame? = null
 }
 
@@ -72,9 +84,10 @@ class NoMobilityActuator : MobilityActuator {
 class AndroidRobotBody(
     voiceEngine: VoiceBriefingEngine,
     wavRecorder: WavAudioRecorder,
-    storageGuard: StorageGuard
+    storageGuard: StorageGuard,
+    hardwareProfiler: HardwareProfiler
 ) : RobotBody {
-    override val vision: VisionSensor = NoVisionSensor()
+    override val vision: VisionSensor = CameraVisionSensor(hardwareProfiler)
     override val audio: AudioSensor = AndroidAudioSensor(wavRecorder, storageGuard)
     override val speech: SpeechActuator = AndroidSpeechActuator(voiceEngine)
     override val mobility: MobilityActuator = NoMobilityActuator()

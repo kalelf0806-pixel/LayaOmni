@@ -1,4 +1,5 @@
 {
+  "version": 1,
   "confidenceThreshold": 0.62,
   "saveMemoryThreshold": 0.78,
   "webThreshold": 0.65,

@@ -1110,6 +1110,51 @@ class UnifiedAiRouter(
     }
 
     /**
+     * Extraction défensive d'une réponse `choice` de l'API Decisions.
+     * La forme exacte renvoyée varie selon la version de l'API
+     * (`v1alpha/decisions` ne renvoie pas toujours `{"choice": ...}`) :
+     * (a) `choice` chaîne ; (b) `choices` tableau — premier élément,
+     * chaîne directe ou objet `choice` / `value` / `text` ; (c)
+     * `topChoice` chaîne ; (d) l'élément lui-même s'il est une
+     * primitive chaîne. Aucune forme devinée au-delà de celles-ci :
+     * "" si illisible (le journal brut permet de voir la forme réelle).
+     * Le paramètre est un `JsonElement` (et non `JsonObject`) pour que
+     * la forme (d) soit lisible sans que `.jsonObject` ne lève.
+     */
+    private fun extractChoiceAnswer(el: JsonElement?): String {
+        if (el is JsonPrimitive) return el.contentOrNull.orEmpty()
+        if (el !is JsonObject) return ""
+        el["choice"]?.let { v -> if (v is JsonPrimitive) v.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it } }
+        val choices = el["choices"]
+        if (choices is JsonArray && choices.isNotEmpty()) {
+            val first = choices[0]
+            if (first is JsonPrimitive) first.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it }
+            if (first is JsonObject) {
+                for (k in listOf("choice", "value", "text")) {
+                    first[k]?.let { v -> if (v is JsonPrimitive) v.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it } }
+                }
+            }
+        }
+        el["topChoice"]?.let { v -> if (v is JsonPrimitive) v.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it } }
+        return ""
+    }
+
+    /**
+     * Extraction défensive d'une réponse numérique (`noul` / `score`) :
+     * essaie les clés données dans l'ordre (`noul` sinon `probability`
+     * sinon `value` ; `score` sinon `value`), ou l'élément lui-même
+     * s'il est un nombre. null si illisible.
+     */
+    private fun extractNumberAnswer(el: JsonElement?, vararg keys: String): Double? {
+        if (el is JsonPrimitive) return el.doubleOrNull
+        if (el !is JsonObject) return null
+        for (k in keys) {
+            el[k]?.let { v -> if (v is JsonPrimitive) v.doubleOrNull?.let { return it } }
+        }
+        return null
+    }
+
+    /**
      * Passe 1 Cloud — modèle décisionnel configuré (Gemini Decision ou
      * modèle choisi). L'API de décision structurée pose les questions
      * (les critères sont des descriptions en langage naturel lues par le
@@ -1204,17 +1249,23 @@ class UnifiedAiRouter(
                     // officiel) : choice → `choice`, score → `score`
                     // (espérance 0..2 sur 3 critères), noul → `noul`
                     // (P(true) ∈ [0,1]). Les seuils viennent du schéma.
-                    val natObj = parsed["nature"]?.jsonObject
-                    val natStr = natObj?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val natConf = natObj?.get("confidence")?.jsonPrimitive?.doubleOrNull ?: 1.0
-                    val compScore = parsed["complexity"]?.jsonObject?.get("score")?.jsonPrimitive?.doubleOrNull ?: 1.0
+                    val natEl = parsed["nature"]
+                    val natStr = extractChoiceAnswer(natEl)
+                    if (natStr.isBlank()) {
+                        // Nature illisible : on journalise l'objet brut
+                        // pour voir la forme réelle — jamais de repli
+                        // deviné vers une intention.
+                        logger?.info("CloudRouter", "Passe 1 structurée : nature illisible — answers[\"nature\"] = ${natEl.toString().take(500)}")
+                    }
+                    val natConf = extractNumberAnswer(natEl, "confidence") ?: 1.0
+                    val compScore = extractNumberAnswer(parsed["complexity"], "score", "value") ?: 1.0
                     val comp = when { compScore < 0.6 -> "TRIVIAL"; compScore >= 1.5 -> "COMPLEX"; else -> "SIMPLE" }
-                    val needsMemory = (parsed["needs_memory"]?.jsonObject?.get("noul")?.jsonPrimitive?.doubleOrNull ?: 0.0) >= memTh
-                    val shouldSave = (parsed["should_save_memory"]?.jsonObject?.get("noul")?.jsonPrimitive?.doubleOrNull ?: 0.0) >= saveMemTh
-                    val webProb = parsed["needs_web"]?.jsonObject?.get("noul")?.jsonPrimitive?.doubleOrNull ?: 0.0
-                    val fileProb = parsed["needs_files"]?.jsonObject?.get("noul")?.jsonPrimitive?.doubleOrNull ?: 0.0
+                    val needsMemory = (extractNumberAnswer(parsed["needs_memory"], "noul", "probability", "value") ?: 0.0) >= memTh
+                    val shouldSave = (extractNumberAnswer(parsed["should_save_memory"], "noul", "probability", "value") ?: 0.0) >= saveMemTh
+                    val webProb = extractNumberAnswer(parsed["needs_web"], "noul", "probability", "value") ?: 0.0
+                    val fileProb = extractNumberAnswer(parsed["needs_files"], "noul", "probability", "value") ?: 0.0
                     val visualStyle = VisualStyle.fromModelValue(
-                        parsed["visual_style"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull
+                        extractChoiceAnswer(parsed["visual_style"]).takeIf { it.isNotBlank() }
                     )
                     if (natStr == "CLARIFY_NEEDED" || natConf < confTh) return SemanticDecision(ModelNature.TEXT_CHAT, comp, needsClarification = true, needsMemory = needsMemory, shouldSaveMemory = shouldSave, visualStyle = visualStyle)
                     // USE_SKILL = second temps JSON léger — sélection du
