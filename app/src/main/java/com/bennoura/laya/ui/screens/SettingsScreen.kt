@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -142,9 +143,13 @@ fun SettingsScreen(vm: LayaViewModel) {
             Text("RAM libre: ${hw.availRamMb}/${hw.totalRamMb} Mo | ${hw.thermalStatusLabel}", style = MaterialTheme.typography.bodySmall)
             Text("OpenCL GPU: ${if (hw.hasOpenCl) "OK" else "Non"} | CDSP NPU: ${if (hw.hasCdspRpc) "OK" else "Non"} | Libs QNN: ${hw.installedNpuLibs.size}", style = MaterialTheme.typography.bodySmall)
             Text(hw.adviceSummary, style = MaterialTheme.typography.bodySmall)
-            if (hw.suggestedNpuFolder != null) {
+            // `hw` est une propriété déléguée (collectAsState) : le
+            // compilateur ne peut pas smart-caster `hw.suggestedNpuFolder`
+            // après un test de nullité — on capture d'abord en local.
+            val npuFolder = hw.suggestedNpuFolder
+            if (npuFolder != null) {
                 OutlinedTextField(githubPat, { githubPat = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_github_pat_label)) }, singleLine = true)
-                OutlinedButton(onClick = { vm.downloadNpuLibsForCurrentSoc(githubPat) }) { Text(stringResource(R.string.settings_npu_download, hw.suggestedNpuFolder)) }
+                OutlinedButton(onClick = { vm.downloadNpuLibsForCurrentSoc(githubPat) }) { Text(stringResource(R.string.settings_npu_download, npuFolder)) }
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(LocalBackendChoice.entries) { b -> FilterChip(editCfg.backend == b, { editCfg = editCfg.copy(backend = b) }, label = { Text(b.name) }) }
