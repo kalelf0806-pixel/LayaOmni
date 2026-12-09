@@ -393,7 +393,7 @@ class UnifiedAiRouter(
                         break
                     }
                     if (ex is java.net.SocketTimeoutException || ex is java.io.InterruptedIOException) skip503ThisCall += cand.spec.id
-                    db.aiQuotaDao().upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + 20_000L))
+                    quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + 20_000L))
                     continue
                 }
 
@@ -411,7 +411,7 @@ class UnifiedAiRouter(
                         if (clean.isNotBlank()) {
                             discovery.recordOutcome(cand.keyHash, cand.spec.id, true, callLatMs, 200)
                             val totalTok = root?.get("usageMetadata")?.jsonObject?.get("totalTokenCount")?.jsonPrimitive?.intOrNull ?: (estInputTokens + 512)
-                            db.aiQuotaDao().upsert(
+                            quotaDao.upsert(
                                 cand.st.copy(
                                     pacificDay = ptDay,
                                     dailyCount = cand.st.dailyCount + 1,
@@ -436,7 +436,7 @@ class UnifiedAiRouter(
                         if (code == 404) { skip503ThisCall += cand.spec.id; discovery.invalidateAllCaches() }
                         val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 429) 60_000L else if (code == 503) 10_000L else 12_000L
                         val isDailyQuota = (code == 429 && (rawBody.contains("PerDay", true) || rawBody.contains("daily", true))) || code == 403 || code == 404
-                        db.aiQuotaDao().upsert(cand.st.copy(pacificDay = ptDay, dailyBlocked = isDailyQuota, cooldownUntilMs = if (isDailyQuota) 0L else System.currentTimeMillis() + retryMs))
+                        quotaDao.upsert(cand.st.copy(pacificDay = ptDay, dailyBlocked = isDailyQuota, cooldownUntilMs = if (isDailyQuota) 0L else System.currentTimeMillis() + retryMs))
                     }
                 }
             }
@@ -712,13 +712,13 @@ class UnifiedAiRouter(
                     if (!b64.isNullOrBlank()) {
                         wavChunks += Base64.decode(b64, Base64.DEFAULT)
                         val cur = quotaDao.getState("$kh|${spec.id}") ?: AiModelStateEntity("$kh|${spec.id}", ptDay)
-                        db.aiQuotaDao().upsert(cur.copy(pacificDay = ptDay, dailyCount = cur.dailyCount + 1, cooldownUntilMs = 0L))
+                        quotaDao.upsert(cur.copy(pacificDay = ptDay, dailyCount = cur.dailyCount + 1, cooldownUntilMs = 0L))
                     } else { hitQuota = true; break }
                 } else {
                     discovery.recordOutcome(kh, spec.id, false, 1000L, code)
                     val cur = quotaDao.getState("$kh|${spec.id}") ?: AiModelStateEntity("$kh|${spec.id}", ptDay)
                     val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 429) 60_000L else 15_000L
-                    db.aiQuotaDao().upsert(cur.copy(pacificDay = ptDay, cooldownUntilMs = System.currentTimeMillis() + retryMs))
+                    quotaDao.upsert(cur.copy(pacificDay = ptDay, cooldownUntilMs = System.currentTimeMillis() + retryMs))
                     hitQuota = true; break
                 }
             }
@@ -844,13 +844,13 @@ class UnifiedAiRouter(
                         }
                         if (savedPath != null) {
                             discovery.setPairHealth(kh, spec.id, true)
-                            db.aiQuotaDao().upsert(st.copy(pacificDay = ptDay, dailyCount = st.dailyCount + 1, cooldownUntilMs = 0L))
+                            quotaDao.upsert(st.copy(pacificDay = ptDay, dailyCount = st.dailyCount + 1, cooldownUntilMs = 0L))
                             return Result.success(RouterResponse(textSb.toString().trim().ifBlank { "Image générée dans Download/LayaOmni/Images/${File(savedPath).name}" }, "${spec.id} [Clé #${kIdx + 1}]", generatedImagePath = savedPath))
                         }
                     } else {
                         discovery.recordOutcome(kh, spec.id, false, 1000L, code)
                         val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 429) 600_000L else 15_000L
-                        db.aiQuotaDao().upsert(st.copy(pacificDay = ptDay, cooldownUntilMs = System.currentTimeMillis() + retryMs))
+                        quotaDao.upsert(st.copy(pacificDay = ptDay, cooldownUntilMs = System.currentTimeMillis() + retryMs))
                     }
                 }
             }
@@ -1137,6 +1137,8 @@ class UnifiedAiRouter(
                     val visualStyle = VisualStyle.fromModelValue(obj["visualStyle"]?.jsonPrimitive?.contentOrNull)
                     val imageCount = obj["imageCount"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 1
 
+                    val needsMemory = obj["needsMemory"]?.jsonPrimitive?.booleanOrNull == true
+                    val shouldSaveMemory = obj["shouldSaveMemory"]?.jsonPrimitive?.booleanOrNull == true
                     val needsWeb = obj["needsWeb"]?.jsonPrimitive?.booleanOrNull == true
                     val needsFiles = obj["needsFiles"]?.jsonPrimitive?.booleanOrNull == true
                     val comp = obj["complexity"]?.jsonPrimitive?.contentOrNull?.let { if (it in setOf("TRIVIAL", "COMPLEX")) it else "SIMPLE" } ?: "SIMPLE"
@@ -1157,7 +1159,6 @@ class UnifiedAiRouter(
             if (raw.isBlank()) logger?.info("CloudRouter", "Passe 1 JSON (${safeSpec.id}) : réponse vide")
             else logger?.info("CloudRouter", "Passe 1 JSON (${safeSpec.id}) : JSON illisible (${raw.take(200)})")
         return null
-    }
     }
 
 
