@@ -44,7 +44,7 @@ class ZipArchiveNativeSkill(
         if (raw.isBlank() || low in setOf("lister", "list", "archives")) {
             val dirs = unzippedRoot.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.lastModified() }.orEmpty()
             val body = if (dirs.isEmpty()) {
-                "Aucune archive décompressée dans `Download/LayaOmni/Unzipped/`.\n\n**Utilisation :**\n- Partage un `.zip` vers LayaOmni depuis n'importe quelle app.\n- `dezippe <chemin_du_zip>`\n- `compresse <sous_dossier_LayaOmni>`"
+                "Aucune archive décompressée dans `Download/LayaOmni/Unzipped/`.\n\n**Utilisation :**\n- Partage un `.zip` vers LayaOmni depuis n'importe quelle app.\n- Donne le chemin d'un `.zip` pour l'extraire, ou d'un dossier pour le compresser."
             } else {
                 dirs.joinToString("\n") { d ->
                     val cnt = d.walkTopDown().filter { it.isFile }.count()
@@ -54,23 +54,6 @@ class ZipArchiveNativeSkill(
             return@withContext SkillResult.Markdown("Dézippeur Natif (0-Token)", body, "java.util.zip natif")
         }
 
-        if (low.startsWith("compresse ") || low.startsWith("zip ")) {
-            val targetRel = raw.substringAfter(" ").trim()
-                .replace("Download/LayaOmni/", "")
-                .replace("LayaOmni/", "")
-                .trim('/')
-            val rootCan = ctx.storageGuard.rootDir().canonicalFile
-            val src = File(rootCan, targetRel).canonicalFile
-            if (!src.path.startsWith(rootCan.path) || !src.exists()) {
-                return@withContext SkillResult.Error("Dossier/fichier introuvable dans LayaOmni/ : $targetRel")
-            }
-            val outZip: File = File(unzippedRoot, "${src.name}_${System.currentTimeMillis() / 1000}.zip")
-            return@withContext runCatching {
-                compressPathToZip(src, outZip)
-                SkillResult.Files("Archive ZIP créée", "Archive créée dans `Download/LayaOmni/Unzipped/${outZip.name}`.", listOf(outZip.absolutePath))
-            }.getOrElse { SkillResult.Error("Erreur compression : ${it.message}") }
-        }
-
         if (raw.startsWith("content://") || raw.startsWith("file://")) {
             return@withContext extractFromUri(Uri.parse(raw), unzippedRoot).fold(
                 onSuccess = { sum -> formatSummaryResult(sum) },
@@ -78,7 +61,24 @@ class ZipArchiveNativeSkill(
             )
         }
 
-        val pathCandidate = raw.replace(Regex("^(dezippe|dézippe|unzip|extrait|extrais)\\s+", RegexOption.IGNORE_CASE), "").trim()
+        // ZÉRO mot-clé (2026-12-09) : plus de dispatch « compresse » /
+        // « dézippe » par préfixe. L'opération est décidée par la NATURE
+        // du chemin (cleanArg de la décision sémantique) : un dossier (ou
+        // un fichier non-.zip) est compressé, un fichier .zip est extrait.
+        val pathCandidate = raw
+            .replace("Download/LayaOmni/", "")
+            .replace("LayaOmni/", "")
+            .trim().trim('/')
+        val rootCan = ctx.storageGuard.rootDir().canonicalFile
+        val direct = File(rootCan, pathCandidate).canonicalFile
+        if (direct.exists() && direct.path.startsWith(rootCan.path) && (direct.isDirectory || !direct.extension.equals("zip", true))) {
+            val outZip: File = File(unzippedRoot, "${direct.name}_${System.currentTimeMillis() / 1000}.zip")
+            return@withContext runCatching {
+                compressPathToZip(direct, outZip)
+                SkillResult.Files("Archive ZIP créée", "Archive créée dans `Download/LayaOmni/Unzipped/${outZip.name}`.", listOf(outZip.absolutePath))
+            }.getOrElse { SkillResult.Error("Erreur compression : ${it.message}") }
+        }
+
         val f = resolveArchiveFile(ctx, pathCandidate)
             ?: return@withContext SkillResult.Error("Archive .zip introuvable : $pathCandidate")
 

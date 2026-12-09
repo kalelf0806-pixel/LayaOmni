@@ -22,7 +22,7 @@ import java.util.Locale
         AiModelStateEntity::class,
         SkillEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class LayaDatabase : RoomDatabase() {
@@ -85,6 +85,18 @@ abstract class LayaDatabase : RoomDatabase() {
                         "('job_radar', 'imap_sync', 'voice_briefing', " +
                         "'cv_ats_diff', 'recruiter_reply', 'interview_coach', 'linkedin_opt')"
                 )
+            }
+        }
+        /**
+         * ZÉRO mot-clé (2026-12-09) : la colonne `keywords` de `skills`
+         * est supprimée — la décision sémantique ne lit que le nom et la
+         * description en langage naturel. `DROP COLUMN` est supporté par
+         * le SQLite livré (BundledSQLiteDriver, SQLite >= 3.35). Les
+         * autres colonnes et tables ne sont pas touchées.
+         */
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE skills DROP COLUMN keywords")
             }
         }
 
@@ -180,7 +192,7 @@ abstract class LayaDatabase : RoomDatabase() {
             backupDbFile(dbFile, storageGuard)
             return Room.databaseBuilder(appContext, LayaDatabase::class.java, dbFile.absolutePath)
                 .setDriver(BundledSQLiteDriver())
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         db.execSQL("PRAGMA cache_size = -4000;")

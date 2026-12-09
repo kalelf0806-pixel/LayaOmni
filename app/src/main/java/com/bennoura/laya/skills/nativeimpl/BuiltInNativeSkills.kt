@@ -204,21 +204,11 @@ class PingDiagNativeSkill : NativeSkill {
 class WeatherNativeSkill : NativeSkill {
     override val id = "weather_now"
 
-    private fun extractCity(raw: String): String {
-        var c = raw.trim()
-        c = c.replace(Regex("""[?!.,]+"""), " ")
-        c = c.replace(
-            Regex("""\b(quel|quelle|temps|fait-il|fait|il|m[eé]t[eé]o|pr[eé]visions?|en ce moment|aujourd'hui|actuellement|maintenant|dehors|demain|donne|moi|la|le|du|de|pour|sur|à|a)\b""", RegexOption.IGNORE_CASE),
-            " "
-        )
-        c = c.replace(Regex("\\s+"), " ").trim()
-        return c.ifBlank { "Paris" }
-    }
-
+    // ZÉRO mot-clé (2026-12-09) : `extractCity` (liste de mots météo à
+    // effacer) est supprimé. Le lieu est l'entrée telle quelle — cleanArg
+    // de la décision sémantique (« Paris »).
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult = withContext(Dispatchers.IO) {
-        val cleanIn = input.replace(Regex("""\b(dehors|en ce moment|actuellement|maintenant|aujourd'hui)\b""", RegexOption.IGNORE_CASE), " ").replace(Regex("""\s+"""), " ").trim()
-        val city = extractCity(cleanIn)
-        if (city.lowercase() in setOf("mars", "uranus", "venus", "vénus", "jupiter", "saturne", "mercure", "neptune", "pluton", "lune", "soleil")) return@withContext SkillResult.Error("Hors atmosphère terrestre ($city)")
+        val city = input.trim().ifBlank { "Paris" }
         val wttr = runCatching {
             ctx.http.newCall(Request.Builder().url("https://wttr.in/${URLEncoder.encode(city, "UTF-8")}?format=3").header("User-Agent", "curl/8.0").build())
                 .execute().use { resp ->

@@ -1,0 +1,26 @@
+# LayaOmni — Décision cloud (Gemini Decision, Passe 1)
+
+Prompt utilisé par le routeur cloud quand le modèle décisionnel configuré
+n'expose pas l'API de décision structurée. (Quand l'API structurée est
+disponible, les mêmes questions sont posées via ses critères — voir le
+code du routeur.) Lu à chaud depuis `System/prompts/router_cloud_decision.md`, modifiable librement.
+
+Ne réponds PAS à la question. Analyse son sens et choisis l'intention.
+JSON strict sur une seule ligne :
+{"intent":"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL","skillId":"<id exact de la liste ou vide>","cleanArg":"<argument propre extrait ou vide>","imageCount":1,"needsMemory":false,"complexity":"TRIVIAL|SIMPLE|COMPLEX","needsWeb":false,"needsFiles":false}
+
+Règles : `SKILL` uniquement si la demande correspond exactement à une
+compétence de la liste fournie (nom + description) ; `cleanArg` est
+l'argument propre extrait de la phrase (pour un calcul : l'expression
+seule ; pour la météo : le lieu seul ; pour la navigation : la
+destination seule, préfixée par `voiture:` si la voiture est demandée
+explicitement, sinon `marche:` ; pour les fichiers : la demande
+complète ; sinon la partie utile sans le verbe d'action). Pour
+`IMAGE_GEN`, `cleanArg` est le sujet de l'image et `imageCount` le
+nombre d'images demandées (1 par défaut, jamais plus de 20).
+`needsMemory` vaut true si la demande fait référence au passé, à un
+souvenir ou à un fait sur l'utilisateur. `needsWeb` vaut true si des
+faits récents ou en direct sont nécessaires. `needsFiles` vaut true si
+la personne demande explicitement d'inspecter un de SES fichiers locaux
+dans LayaOmni. `CLARIFY_NEEDED` si la demande est ambiguë et qu'il faut
+demander une précision avant d'agir.

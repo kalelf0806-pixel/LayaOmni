@@ -1,8 +1,9 @@
 # LayaOmni — Migration Étapes 1 à 6 (+ auto-restauration)
 
 Date : 2026-12-09. Archive : projet complet patché (Étapes 1 à 6),
-+ ajustement du matcher algorithmique + **extraction du module
-Emploi / Carrière / Outlook IMAP** (voir §7, base Room v5).
++ extraction du module Emploi / Carrière / Outlook IMAP (§7, base Room v5),
++ **correction `MathCalc` et pipeline sémantique 100 % langage naturel,
+zéro mot-clé (§8, base Room v6)**.
 Build : via GitHub Actions (`gradle assembleDebug`). **Le build Gradle complet
 n'a pas été exécuté dans l'environnement de préparation (pas de JDK / Android SDK).**
 Vérifications faites ici : références croisées (aucune méthode manquante,
@@ -140,22 +141,13 @@ ensuite est restauré au lancement suivant.
 
 1. **Règles locales déterministes** (`LayaViewModel.evaluateLocalDecisionEngine`,
    inchangées) : calcul, zip, agriculture, navigation, météo, santé système...
-2. **Correspondance sur le catalogue validé** — nouveau
-   `core/ai/AlgorithmicSkillMatcher.kt` (0 token, 0 réseau) : score
-   déterministe sur identifiant (+10), mots-clés (+6), nom (+3), domaine
-   (+2), épinglé (+2). Dispatch si score >= 6, déclencheur fort
-   (identifiant ou mot-clé) et marge >= 3 sur le deuxième score — sinon le
-   cloud arbitre. Seules les compétences **validées** sont éligibles
-   (natives, catalogue livré, manifeste de production APPROVED, héritage
-   pré-Étape 3) ; une compétence en staging ne peut jamais être dispatchée.
-   *Ajustement du 2026-12-09 (test de routage)* : le seuil était 8 alors
-   qu'un mot-clé exact vaut 6, donc « calcule 42 * 18 » partait vers
-   Gemini Cloud. Le seuil est désormais **6 avec mot-clé exact et marge
-   >= 3**, et un mot-clé de 4 lettres ou plus correspond aussi par préfixe
-   (« calcule » déclenche « calcul », « mathématiques » déclenche « math » ;
-   les mots-clés courts restent exacts). Le catalogue ajoute
-   `calcule|calculer` aux mots-clés de `math_calc` pour les installations
-   neuves — la tolérance morphologique couvre les bases existantes.
+2. **Décision sémantique** — voir §8 (remplace le matcher algorithmique
+   supprimé le 2026-12-09) : le modèle décisionnel (Gemini Decision en
+   cloud, Gemma Decision en local) analyse le sens de la phrase et
+   choisit l'intention, le skill APPROVED et son argument propre. Seules
+   les compétences **validées** sont éligibles (natives, catalogue livré,
+   manifeste de production APPROVED, héritage pré-Étape 3) ; une
+   compétence en staging ne peut jamais être dispatchée.
 3. **Cloud (Gemini Decision)** — `UnifiedAiRouter.classifyWithChosenOrchestrator`,
    inchangé, mais désormais appelé uniquement si les deux étapes locales
    n'ont rien trouvé (le routeur vérifie le matcher avant l'orchestrateur,
@@ -232,18 +224,118 @@ et la sauvegarde permet un retour en arrière manuel si besoin.
 
 ---
 
-## Fichiers modifiés / créés (Étapes 1-6 + extraction)
+## 8. Correctif `MathCalc` + ZÉRO mot-clé : pipeline sémantique 100 % langage naturel (2026-12-09)
+
+### 8.1 Bug `MathCalc` corrigé
+
+`MathCalcNativeSkill` supprimait le préfixe `^(calc|calcule|calculer)` :
+l'alternance regex essayait `calc` d'abord, donc « calcule 42 * 18 »
+devenait « ule 42 * 18 » → erreur `Fonction inconnue : ule`. Désormais
+**aucun préfixe n'est coupé** : l'expression est extraite par sa forme —
+seuls les jetons de la grammaire de l'évaluateur sont retenus, dans
+l'ordre (nombres, opérateurs, parenthèses, fonctions `sqrt`/`sin`/...,
+constantes `pi`/`e`). « calcule 42 * 18 » donne « 42 * 18 » → **756**.
+La conversion (`20 dBm en mW`) est détectée par sa forme structurelle
+`<nombre> <unité> en <unité>` ; une simple liste de nombres (>= 2)
+devient des statistiques. Aucun mot-clé.
+
+### 8.2 Règle absolue : zéro mot-clé hardcodé pour deviner une intention
+
+Supprimés :
+
+- **`core/ai/AlgorithmicSkillMatcher.kt`** (fichier entier) + ses
+  références dans `AppContainer` et `LayaViewModel`.
+- **`LayaViewModel.evaluateLocalDecisionEngine`** : toutes les branches
+  par mots-clés (zip, agriculture, navigation, météo, système, fichiers).
+  Il ne reste que `evaluatePureMathDecision` — la SEULE exception
+  autorisée : une expression mathématique pure (chiffres + opérateurs,
+  ex. `42 * 18`, sans aucun mot) ou une conversion structurelle.
+- **`UnifiedAiRouter`** : `isVideoGenerationIntent`,
+  `isImageGenerationIntent`, `isTtsAudioIntent` supprimés.
+- **`CognitiveMemoryVault.isExplicitRecallQuery`** supprimé.
+- **Raccourcis du `LayaViewModel`** : créer/modifier un outil par regex
+  et compter les images demandées par regex — remplacés par la décision
+  (`CREATE_TOOL` / `MODIFY_TOOL` / `IMAGE_GEN` + `imageCount`).
+- **Colonne `keywords` de la table `skills`** : base Room **v5 → v6**,
+  `MIGRATION_5_6` = `ALTER TABLE skills DROP COLUMN keywords`. Le
+  catalogue (`SkillCatalogSeeder`), la fabrique (`DynamicSkillFactory`)
+  et le choix de profil du codeur (`PolyglotCoderEngine`, désormais
+  choisi par le sens via un appel JSON léger) n'ont plus aucune liste
+  de mots-clés.
+- **Skills** : suppression des effacements de préfixes par mots-clés
+  (`TikTokStudio`, `ZipArchive`, `AgriFarm`, `HereNavigation`,
+  `WeatherNativeSkill`, `FileVaultNativeSkill`). Les skills reçoivent
+  désormais `cleanArg` (argument propre extrait par la décision) et
+  l'utilisent tel quel ; les paramètres structurels restent extraits
+  par leur forme (coordonnées GPS, chemins de fichiers, nombres).
+
+Ce qui reste (et n'est PAS de la détection d'intention) : la grammaire
+du convertisseur d'unités, l'extraction de coordonnées GPS / chemins /
+URL, la classification des ID de modèles du catalogue fournisseur
+(`DynamicModelDiscovery`), la recherche FTS5/BM25 dans la mémoire
+(récupération, pas intention), et les formats documentés de chaque
+skill (`parcelle <nom> <lat>, <lon>`, `ajouter <Nom> | ...`).
+
+### 8.3 Pipeline de décision sémantique en 2 passes (identique Cloud et Local)
+
+**Passe 1 — Décision** (`UnifiedAiRouter.decide()`, `SemanticDecision`) :
+
+- **Cloud** : orchestrateur / modèle décisionnel configuré (Gemini
+  Decision ou modèle choisi) — API de décision structurée quand elle
+  existe (avec une question `needs_memory` ajoutée), sinon un appel
+  JSON unique avec le prompt externalisé
+  `assets/laya/prompts/router_cloud_decision.md`. Quand l'API
+  structurée choisit un skill, un second appel léger extrait `cleanArg`
+  (+ `imageCount`) avec `router_cloud_extract.md`.
+- **Local (`LOCAL_ONLY` ou sans clé Gemini)** : **Gemma Decision**
+  (`core/ai/LocalGemmaDecision.kt`) — Gemma 4 local est interrogé avec
+  le prompt externalisé `assets/laya/prompts/router_local.md` (copié
+  dans `System/prompts/router_local.md`, modifiable à chaud, zéro prompt
+  en dur) + la liste dynamique des skills **APPROVED** (même règle
+  d'approbation que le registre d'exécution, factorisée dans
+  `SkillStaging.kt`). Il renvoie un mini-JSON très court : intention
+  (`TEXT_CHAT`, `IMAGE_GEN`, `VIDEO_GEN`, `TTS_AUDIO`, `CREATE_TOOL`,
+  `MODIFY_TOOL`, `CLARIFY_NEEDED`, `SKILL`), `skillId`, `cleanArg`
+  extrait en langage naturel (ex. `"42 * 18"`), `needsMemory`,
+  `imageCount`. Un `skillId` absent de la liste APPROVED est ignoré.
+
+**Passe 2 — Exécution** : si un skill APPROVED est sélectionné, il est
+exécuté avec `cleanArg` (le `LayaViewModel` passe `cleanArg` à
+`executeSkillById`, `routeAndExecute` aussi) ; sinon, génération
+complète — en local, avec Gemma 4 sur le moteur **déjà chargé en RAM**
+(même signature, pas de rechargement entre les deux passes ; la
+conversation de décision est neuve, sans contexte conservé).
+
+**Mémoire** : `NEEDS_MEMORY` est décidé par la Passe 1. Le `LayaViewModel`
+rappelle la mémoire si elle est activée, ou si la décision dit
+`needsMemory` — le rappel lui-même reste FTS5/BM25.
+
+**Images multiples** : `imageCount` (1..20) vient de la décision, pas
+d'une regex. La boucle multi-images appelle désormais `generate()` avec
+la décision fournie, ce qui corrige aussi l'ancien flux qui ne
+produisait que du texte.
+
+**Navigation** : la décision préfixe `cleanArg` par `voiture:` si la
+voiture est demandée explicitement, sinon `marche:` (protocole
+structuré, pas de mot-clé dans le code).
+
+---
+
+## Fichiers modifiés / créés (Étapes 1-6 + extraction + §8)
 
 **Créés :** `core/security/SsrfUrlValidator.kt`, `skills/core/SkillStaging.kt`,
-`core/storage/BackupRestore.kt`, `core/ai/AlgorithmicSkillMatcher.kt`,
+`core/storage/BackupRestore.kt`, `core/ai/LocalGemmaDecision.kt`,
 `core/robot/RobotContracts.kt`, `core/robot/android/AndroidRobotBody.kt`,
-`assets/laya/prompts/persona.md`, ce README.
+`assets/laya/prompts/persona.md`,
+`assets/laya/prompts/router_local.md`,
+`assets/laya/prompts/router_cloud_decision.md`,
+`assets/laya/prompts/router_cloud_extract.md`, ce README.
 
 **Supprimés :** `workers/JobRadarWorker.kt` (et la dépendance WorkManager),
 `skills/career/JobRadarEngine.kt`,
 `skills/career/CareerApplicationGenerator.kt`,
 `skills/outlook/OutlookImapEngine.kt`, `core/storage/LegacyImporter.kt`,
-`ui/screens/CareerScreen.kt`.
+`ui/screens/CareerScreen.kt`, `core/ai/AlgorithmicSkillMatcher.kt`.
 
 **Modifiés :** `LayaApplication.kt`, `core/di/AppContainer.kt`,
 `core/security/SecretVault.kt`, `core/storage/StorageGuard.kt`,
@@ -252,9 +344,15 @@ et la sauvegarde permet un retour en arrière manuel si besoin.
 `core/db/Entities.kt`, `core/db/Daos.kt`,
 `core/db/CognitiveMemoryVault.kt`, `core/hardware/HardwareProfiler.kt`,
 `core/ai/LocalGemmaEngine.kt`, `core/ai/UnifiedAiRouter.kt`,
-`core/ai/AlgorithmicSkillMatcher.kt`, `skills/core/DynamicSkillFactory.kt`,
+`skills/core/DynamicSkillFactory.kt`,
 `skills/core/SkillContracts.kt`, `skills/core/SkillCatalogSeeder.kt`,
-`skills/nativeimpl/BuiltInNativeSkills.kt`, `ui/LayaViewModel.kt`,
+`skills/core/SkillStaging.kt`,
+`skills/nativeimpl/BuiltInNativeSkills.kt`,
+`skills/nativeimpl/AgriFarmNativeSkill.kt`,
+`skills/nativeimpl/HereNavigationSkill.kt`,
+`skills/nativeimpl/TikTokStudioNativeSkill.kt`,
+`skills/nativeimpl/ZipArchiveNativeSkill.kt`,
+`skills/coder/PolyglotCoderEngine.kt`, `ui/LayaViewModel.kt`,
 `ui/MainActivity.kt`, `ui/screens/AssistantScreen.kt`,
 `ui/screens/SettingsScreen.kt`, `skills/nativeimpl/AdvancedUtilitySkills.kt`,
 `assets/laya/config/defaults.json`, `app/build.gradle.kts`.

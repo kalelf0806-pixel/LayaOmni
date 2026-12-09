@@ -1,0 +1,87 @@
+package com.bennoura.laya.core.ai
+
+import com.bennoura.laya.core.db.SkillDao
+import com.bennoura.laya.core.storage.StorageGuard
+import com.bennoura.laya.skills.core.SkillStagingStore
+import com.bennoura.laya.skills.core.isSkillApprovedForExecution
+import org.json.JSONObject
+
+/**
+ * Gemma Decision — Passe 1 sémantique en mode LOCAL_ONLY (architecture
+ * en 2 passes, comme Gemini Decision).
+ *
+ * Passe 1 (décision légère) : Gemma 4 local est interrogé avec le prompt
+ * de routage externalisé (`System/prompts/router_local.md`, modifiable à
+ * chaud, zéro prompt en dur) + la liste dynamique des compétences
+ * APPROVED (nom + description). Il renvoie un mini-JSON très court :
+ * intention exacte (`skillId` + `cleanArg` extrait en langage naturel,
+ * `needsMemory`, ou réponse directe). Le moteur déjà chargé en RAM est
+ * réutilisé (même signature, pas de rechargement) ; la conversation est
+ * neuve à chaque décision (aucun contexte conservé).
+ *
+ * Passe 2 (exécution) : faite par l'appelant — si un skill APPROVED est
+ * sélectionné, il est exécuté avec `cleanArg` ; sinon la génération
+ * complète repart avec Gemma 4 local sur le moteur déjà chargé.
+ *
+ * Aucun mot-clé, aucune regex d'intention : tout est compris par le sens
+ * de la phrase. Un `skillId` renvoyé par le modèle mais absent de la
+ * liste APPROVED est ignoré (retour à TEXT_CHAT).
+ */
+class LocalGemmaDecision(
+    private val localGemma: LocalGemmaEngine,
+    private val skillDao: SkillDao,
+    private val storageGuard: StorageGuard?
+) {
+    suspend fun decide(query: String, hasMedia: Boolean): SemanticDecision {
+        // Avec des pièces jointes, on ne dispatche pas de skill : le
+        // modèle analyse directement les fichiers (même règle que cloud).
+        if (hasMedia) return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE")
+
+        val staging = storageGuard?.let { SkillStagingStore(it) }
+        val approved = runCatching { skillDao.getAllSnapshot() }
+            .getOrDefault(emptyList())
+            .filter { it.isNative || it.isDynamic }
+            .filter { isSkillApprovedForExecution(it, staging) }
+            .take(26)
+        val allowedIds = approved.map { it.id }.toSet()
+
+        val basePrompt = storageGuard?.readRouterLocalPrompt()
+            ?: "Analyse le sens de la demande et renvoie UNIQUEMENT un JSON strict : {\"intent\":\"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL\",\"skillId\":\"\",\"cleanArg\":\"\",\"needsMemory\":false}."
+        val skillsBlock = if (approved.isEmpty()) "(aucune compétence disponible)"
+        else approved.joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(160)}" }
+        val prompt = "$basePrompt\n\n## Compétences disponibles\n$skillsBlock\n\nDemande : ${query.take(2000)}\nJSON :"
+
+        val raw = localGemma.generate("", prompt, keepConversation = false)
+            .getOrNull()?.text.orEmpty()
+        return parseDecision(raw, allowedIds)
+    }
+
+    private fun parseDecision(raw: String, allowedSkillIds: Set<String>): SemanticDecision {
+        val s = raw.indexOf('{')
+        val e = raw.lastIndexOf('}')
+        if (s < 0 || e <= s) return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE")
+        val obj = runCatching { JSONObject(raw.substring(s, e + 1)) }.getOrNull()
+            ?: return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE")
+        val intent = obj.optString("intent", "TEXT_CHAT").uppercase().trim()
+        val needsMemory = obj.optBoolean("needsMemory", false)
+        val skillId = obj.optString("skillId", "").trim()
+        val cleanArg = obj.optString("cleanArg", "").trim().ifBlank { null }
+        val imageCount = obj.optInt("imageCount", 1).coerceIn(1, 20)
+        return when (intent) {
+            "IMAGE_GEN" -> SemanticDecision(ModelNature.IMAGE_GEN, "SIMPLE", imageCount = imageCount, needsMemory = needsMemory)
+            "VIDEO_GEN" -> SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory)
+            "TTS_AUDIO" -> SemanticDecision(ModelNature.TTS_AUDIO, "SIMPLE", needsMemory = needsMemory)
+            "CREATE_TOOL" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__", needsMemory = needsMemory)
+            "MODIFY_TOOL" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__", needsMemory = needsMemory)
+            "CLARIFY_NEEDED" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsClarification = true, needsMemory = needsMemory)
+            "SKILL" -> {
+                if (skillId.isNotBlank() && skillId in allowedSkillIds) {
+                    SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = skillId, cleanArg = cleanArg, needsMemory = needsMemory)
+                } else {
+                    SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsMemory = needsMemory)
+                }
+            }
+            else -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsMemory = needsMemory)
+        }
+    }
+}

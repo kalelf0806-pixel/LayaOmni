@@ -46,7 +46,8 @@ private data class SynthesizedSkillPayload(
     val name: String,
     val domain: String,
     val description: String,
-    val keywords: List<String>,
+    // ZÉRO mot-clé (2026-12-09) : le champ `keywords` est supprimé —
+    // la décision sémantique ne lit que le nom et la description.
     val skillMarkdown: String = "",
     val mcpToolsJson: String = "",
     val steps: List<DynamicWorkflowStep> = emptyList()
@@ -130,7 +131,6 @@ class DynamicSkillFactory(
             name = "${staged.manifest.name.ifBlank { id }} [$mode]",
             domain = staged.manifest.domain.ifBlank { "Personnalisé" },
             description = staged.manifest.description,
-            keywords = existing?.keywords ?: id,
             defaultArg = existing?.defaultArg.orEmpty(),
             isNative = false,
             isDynamic = true,
@@ -337,7 +337,6 @@ Réponds STRICTEMENT en JSON valide :
   "name": "Nom court",
   "domain": "Catégorie",
   "description": "1 phrase claire",
-  "keywords": ["mot1", "mot2"],
   "skillMarkdown": "MODE DÉTECTÉ : [MODE]\\n\\n# Nom\\n...",
   "mcpToolsJson": "{\"mode\":\"MCP_ONLY\",\"steps\":[...]}",
   "steps": [{"type": "GITHUB_API|HTTP_GET|HTTP_POST_JSON|RSS_FEED|SQLITE_READ|CALL_NATIVE|LLM_TRANSFORM", "target": "", "promptTemplate": "", "bodyTemplate": ""}]
@@ -360,7 +359,7 @@ DEMANDE UTILISATEUR : "$userDescription"
 
         val mdHeader = "MODE DÉTECTÉ : $cleanMode"
         val mdBody = parsed.skillMarkdown.ifBlank {
-            "$mdHeader\n\n# ${parsed.name}\nDomaine: ${parsed.domain}\nMots-clés: ${parsed.keywords.joinToString(", ")}\n\n${parsed.description}\n\n## Étapes\n" +
+            "$mdHeader\n\n# ${parsed.name}\nDomaine: ${parsed.domain}\n\n${parsed.description}\n\n## Étapes\n" +
                 parsed.steps.joinToString("\n") { "- **${it.type}** : ${it.target} ${it.promptTemplate}".trim() }
         }.let { if (it.startsWith("MODE DÉTECTÉ")) it else "$mdHeader\n\n$it" }
 
@@ -400,7 +399,6 @@ DEMANDE UTILISATEUR : "$userDescription"
                 name = "${parsed.name.ifBlank { cleanId }} [$cleanMode]",
                 domain = parsed.domain.ifBlank { if (cleanMode == "MCP_ONLY") "Connecteurs & MCP" else "Personnalisé" },
                 description = "$mdHeader — ${parsed.description}",
-                keywords = parsed.keywords.joinToString("|") { it.trim().lowercase() },
                 isNative = false,
                 isDynamic = true,
                 workflowJson = mcpJson ?: json.encodeToString(wfSpec)
@@ -477,27 +475,13 @@ class SkillRegistry(
     private val stagingStore: SkillStagingStore? = storageGuard?.let { SkillStagingStore(it) }
 
     /**
-     * Étape 3 — Verrou d'approbation. Une compétence dynamique n'est
-     * exécutable que si :
-     * - elle est native (code livré, pas un workflow dynamique), ou
-     * - elle n'a pas de workflow (prompt-only, exécution LLM sans effet
-     *   externe direct), ou
-     * - son manifeste de production est APPROVED, ou
-     * - c'est un connecteur livré avec l'application (catalogue).
-     * Sinon : refus explicite, avec renvoi vers l'écran d'approbation.
+     * Étape 3 — Verrou d'approbation (règle unique, voir
+     * [isSkillApprovedForExecution] dans SkillStaging.kt, partagée avec
+     * la décision sémantique). Sinon : refus explicite, avec renvoi
+     * vers l'écran d'approbation.
      */
-    private fun isApprovedForExecution(entity: SkillEntity): Boolean {
-        if (entity.isNative) return true
-        if (!entity.isDynamic) return true
-        if (entity.workflowJson.isNullOrBlank()) return true
-        if (entity.id in SkillCatalogSeeder.BUILTIN_DYNAMIC_IDS) return true
-        val manifest = stagingStore?.readProductionManifest(entity.id)
-        // Aucun manifeste = compétence héritée pré-Étape 3 (la factory ne
-        // crée plus d'entité Room sans manifeste) : elle reçoit son
-        // manifeste APPROVED au prochain syncSkillsFromDisk().
-        if (manifest == null) return true
-        return manifest.status == SkillStatus.APPROVED
-    }
+    private fun isApprovedForExecution(entity: SkillEntity): Boolean =
+        isSkillApprovedForExecution(entity, stagingStore)
 
     suspend fun executeSkillById(skillId: String, input: String, ctx: SkillContext): SkillResult {
         val entity = skillDao.getById(skillId) ?: return SkillResult.Error("Skill '$skillId' introuvable.")
@@ -523,7 +507,7 @@ class SkillRegistry(
         val res = aiRouter.generate(query, mode = AiMode.FAST_ECONOMY, routableTools = routable, enableOrchestrator = true)
         return res.fold(
             onSuccess = { r ->
-                if (!r.skillDispatchId.isNullOrBlank()) executeSkillById(r.skillDispatchId, query, ctx)
+                if (!r.skillDispatchId.isNullOrBlank()) executeSkillById(r.skillDispatchId, r.cleanArg ?: query, ctx)
                 else SkillResult.Markdown("Assistant Laya", r.text, r.modelUsed)
             },
             onFailure = { SkillResult.Error(it.message ?: "Erreur IA") }

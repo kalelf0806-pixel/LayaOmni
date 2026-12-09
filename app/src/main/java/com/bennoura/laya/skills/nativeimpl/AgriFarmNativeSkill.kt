@@ -13,6 +13,10 @@ class AgriFarmNativeSkill(
 ) : NativeSkill {
     override val id = "agri_farm"
 
+    // Grammaire documentée du skill (formats structurés, pas une
+    // détection d'intention) : `parcelle <nom> <lat>, <lon>` enregistre
+    // une parcelle ; `ajouter <Nom> | ...` enregistre une fiche ; sinon
+    // la demande telle quelle est le sujet du rapport mensuel.
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult = withContext(Dispatchers.IO) {
         val raw = input.trim()
         val low = raw.lowercase()
@@ -58,8 +62,11 @@ class AgriFarmNativeSkill(
         val lat = gpsMatch?.groupValues?.get(1)?.toDoubleOrNull()
         val lon = gpsMatch?.groupValues?.get(2)?.toDoubleOrNull()
 
+        // ZÉRO mot-clé (2026-12-09) : la liste de mots à effacer est
+        // supprimée. Le sujet est la demande telle quelle (cleanArg de la
+        // décision sémantique), dont on retire seulement les coordonnées
+        // GPS — structurelles — déjà extraites ci-dessus.
         val cleanQuery = raw
-            .replace(Regex("""\b(calendrier|agricole|agriculture|saison|éphéméride|ephemeride|aujourd'hui|quoi|planter|semer|recolter|récolter|arroser|tailler|culture|je veux|de la|du|des|le|la|les|un|une)\b""", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("""(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)"""), " ")
             .replace(Regex("\\s+"), " ")
             .trim()

@@ -28,20 +28,21 @@ class HereNavigationSkill(private val context: Context) : NativeSkill {
         if (raw.isBlank()) {
             return@withContext SkillResult.Markdown(
                 "Navigation Hybride HERE WeGo",
-                "Fonctionne **99 % hors-ligne** via l'application HERE WeGo (mode marche/robot `m=w` par défaut, ou voiture `m=d`).\n\n**Exemples :**\n- `navigue vers 48.8566, 2.3522`\n- `itinéraire marche vers parcelle nord` *(lit les coordonnées dans la Mémoire Cognitive)*\n- `gps voiture vers Gare de Lyon, Paris`"
+                "Fonctionne **99 % hors-ligne** via l'application HERE WeGo (mode marche/robot par défaut, ou voiture si la décision sémantique préfixe la destination par `voiture:`).\n\n**Exemples :**\n- `48.8566, 2.3522`\n- `parcelle nord` *(lit les coordonnées dans la Mémoire Cognitive)*\n- `voiture:Gare de Lyon, Paris`"
             )
         }
 
-        val low = raw.lowercase()
-        val mode = if (Regex("""\b(voiture|auto|drive|car)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) "d" else "w"
+        // ZÉRO mot-clé (2026-12-09) : le mode et la destination viennent
+        // de cleanArg (décision sémantique). Protocole structuré :
+        // cleanArg commence par `voiture:` (mode voiture) ou `marche:`
+        // (mode marche/robot) ; sinon la destination est l'entrée telle
+        // quelle, en mode marche par défaut.
+        val (mode, cleanedDest) = when {
+            raw.startsWith("voiture:", ignoreCase = true) -> "d" to raw.substringAfter(":").trim().ifBlank { raw }
+            raw.startsWith("marche:", ignoreCase = true) -> "w" to raw.substringAfter(":").trim().ifBlank { raw }
+            else -> "w" to raw
+        }
         val modeLabel = if (mode == "w") "Marche / Robot (m=w)" else "Voiture (m=d)"
-        val wantOnlineRoute = Regex("""\b(distance|dur[eé]e|temps|itin[eé]raire\s+api|online)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
-
-        val cleanedDest = raw
-            .replace(Regex("""^(navigue|navigation|itin[eé]raire|gps|here|va|aller|route)\s+(marche|voiture|auto|vers|a|à)?\s*""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\b(en\s+marche|en\s+voiture|mode\s+marche|mode\s+robot)\b""", RegexOption.IGNORE_CASE), "")
-            .trim()
-            .ifBlank { raw }
 
         // 1. Coordonnées GPS explicites dans la requête
         val gpsRx = Regex("""(-?\d{1,2}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)""")
@@ -66,10 +67,12 @@ class HereNavigationSkill(private val context: Context) : NativeSkill {
             }
         }
 
-        // 3. Fallback optionnel en ligne via HERE Geocoding/Routing API (si clé here.txt + réseau)
+        // 3. En ligne via HERE Geocoding/Routing API (si clé here.txt + réseau) :
+        // géocodage si les coordonnées manquent, estimation d'itinéraire
+        // dès qu'elles sont connues — sans détection par mot-clé.
         val hereKey = ctx.vault?.getHereKey().orEmpty()
         var onlineSummary = ""
-        if ((lat == null || lon == null || wantOnlineRoute) && hereKey.isNotBlank() && isNetworkAvailable()) {
+        if (hereKey.isNotBlank() && isNetworkAvailable()) {
             if (lat == null || lon == null) {
                 runCatching {
                     val url = "https://geocode.search.hereapi.com/v1/geocode?q=${URLEncoder.encode(cleanedDest, "UTF-8")}&limit=1&apiKey=$hereKey"
@@ -84,7 +87,7 @@ class HereNavigationSkill(private val context: Context) : NativeSkill {
                     }
                 }
             }
-            if (wantOnlineRoute && lat != null && lon != null) {
+            if (lat != null && lon != null) {
                 runCatching {
                     val transport = if (mode == "w") "pedestrian" else "car"
                     val rUrl = "https://router.hereapi.com/v8/routes?transportMode=$transport&origin=48.8566,2.3522&destination=$lat,$lon&return=summary&apiKey=$hereKey"

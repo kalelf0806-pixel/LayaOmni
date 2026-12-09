@@ -7,6 +7,7 @@ import com.bennoura.laya.core.db.AiQuotaDao
 import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.LayaLogger
+import com.bennoura.laya.core.storage.StorageGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -47,9 +48,31 @@ data class RouterResponse(
     val generatedImagePath: String? = null,
     val generatedAudioPath: String? = null,
     val skillDispatchId: String? = null,
+    /** Argument propre extrait par la Passe 1 (décision sémantique) pour le skill dispatché. */
+    val cleanArg: String? = null,
     val preSkillId: String? = null,
     val webContextUsed: String? = null,
     val generatedVideoPath: String? = null,
+    val needsClarification: Boolean = false
+)
+
+/**
+ * Décision sémantique de la Passe 1 — identique en Cloud (Gemini Decision)
+ * et en Local (Gemma Decision). Aucun mot-clé, aucune regex d'intention :
+ * l'intention, le skill et son argument sont compris par le sens de la
+ * phrase, via le modèle décisionnel configuré.
+ */
+data class SemanticDecision(
+    val nature: ModelNature,
+    val complexity: String,
+    val skillId: String? = null,
+    /** Argument propre extrait de la phrase pour le skill (ex. « 42 * 18 »). */
+    val cleanArg: String? = null,
+    /** Nombre d'images demandées (IMAGE_GEN uniquement, 1 par défaut). */
+    val imageCount: Int = 1,
+    val needsMemory: Boolean = false,
+    val needsWeb: Boolean = false,
+    val preSkillId: String? = null,
     val needsClarification: Boolean = false
 )
 
@@ -60,8 +83,10 @@ class UnifiedAiRouter(
     private val discovery: DynamicModelDiscovery,
     private val localGemma: LocalGemmaEngine,
     private val logger: LayaLogger? = null,
-    /** ÉTAPE 6 — moteur algorithmique local (0 token), vérifié AVANT le cloud. */
-    private val algorithmicMatcher: AlgorithmicSkillMatcher? = null
+    /** Passe 1 sémantique locale (Gemma Decision) — null si indisponible. */
+    private val localDecision: LocalGemmaDecision? = null,
+    /** Lecture des prompts de routage externalisés (System/prompts/). */
+    private val storageGuard: StorageGuard? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val pacificZone = ZoneId.of("America/Los_Angeles")
@@ -100,11 +125,40 @@ class UnifiedAiRouter(
         routableTools: List<RoutableToolSpec> = emptyList(),
         enableOrchestrator: Boolean = false,
         routingHintQuery: String = prompt,
-        hasAttachments: Boolean = media.isNotEmpty()
+        hasAttachments: Boolean = media.isNotEmpty(),
+        /** Passe 1 déjà calculée par l'appelant (évite une double décision). */
+        decision: SemanticDecision? = null
     ): Result<RouterResponse> = withContext(Dispatchers.IO) {
         val globalMode = vault.getExecutionMode()
+        val hintQ = routingHintQuery.ifBlank { prompt }
+
+        // Pipeline sémantique en 2 passes (identique Cloud et Local) :
+        // la Passe 1 (décision) est déjà faite par l'appelant si `decision`
+        // est fourni, sinon elle est calculée ici. Aucune détection par
+        // mot-clé/regex : l'intention vient du modèle décisionnel.
+        val dec = if (decision != null) decision else if (enableOrchestrator && !jsonOutput && hintQ.isNotBlank() && mode == AiMode.FAST_ECONOMY) {
+            runCatching { decide(hintQ, routableTools, hasAttachments) }.getOrNull()
+        } else null
+
         if (mode == AiMode.OFFLINE_LOCAL || globalMode == ExecutionMode.LOCAL_ONLY) {
             onProgress?.invoke("Pipeline Local Gemma 4...")
+            if (dec?.needsClarification == true) {
+                return@withContext Result.success(RouterResponse("", "Gemma Decision", needsClarification = true))
+            }
+            if (dec?.skillId == "__CREATE_TOOL__" || dec?.skillId == "__MODIFY_TOOL__") {
+                return@withContext Result.success(RouterResponse("", "Gemma Decision", skillDispatchId = dec.skillId, cleanArg = dec.cleanArg))
+            }
+            if (dec?.skillId == "__VIDEO_GEN__") {
+                return@withContext Result.success(RouterResponse("", "Gemma Decision", skillDispatchId = "__VIDEO_GEN__", cleanArg = dec.cleanArg))
+            }
+            if (dec?.skillId != null) {
+                return@withContext Result.success(RouterResponse("", "Gemma Decision", skillDispatchId = dec.skillId, cleanArg = dec.cleanArg))
+            }
+            if (dec?.preSkillId != null) {
+                return@withContext Result.success(RouterResponse("", "Gemma Decision", preSkillId = dec.preSkillId, cleanArg = dec.cleanArg))
+            }
+            // Passe 2 locale : génération complète avec Gemma 4, sur le
+            // moteur déjà chargé par la Passe 1 (pas de rechargement).
             return@withContext runLocal(systemInstruction, prompt, keepLocalConversation, media)
         }
 
@@ -117,49 +171,25 @@ class UnifiedAiRouter(
             discovery.discoverAllKeysParallel(apiKeys, forceRefresh = false)
         }
 
-        // 1. Routage dynamique (Vidéo strictement séparée de Photo)
-        val hintQ = routingHintQuery.ifBlank { prompt }
-        var routedNature = when {
-            enableOrchestrator && !jsonOutput && !hasAttachments && isVideoGenerationIntent(hintQ) -> ModelNature.VIDEO_GEN
-            enableOrchestrator && !jsonOutput && !hasAttachments && isImageGenerationIntent(hintQ) -> ModelNature.IMAGE_GEN
-            enableOrchestrator && !jsonOutput && !hasAttachments && isTtsAudioIntent(hintQ) -> ModelNature.TTS_AUDIO
-            else -> ModelNature.TEXT_CHAT
-        }
+        var routedNature = ModelNature.TEXT_CHAT
         var effectivePreferQuality = (mode == AiMode.HIGH_QUALITY)
 
-        // ÉTAPE 6 — PIPELINE ALGORITHMIQUE D'ABORD : avant tout appel au
-        // modèle décisionnel Cloud (Gemini Decision), le moteur local
-        // vérifie si une compétence VALIDÉE (APPROVED) répond à la
-        // demande. S'il trouve une correspondance nette, on dispatche
-        // directement, sans dépenser un seul token cloud. Le cloud
-        // n'arbitre que si la capacité locale manque réellement.
-        if (enableOrchestrator && routableTools.isNotEmpty() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && mode == AiMode.FAST_ECONOMY && hintQ.isNotBlank()) {
-            val algoMatch = runCatching {
-                algorithmicMatcher?.match(hintQ, vault.getPinnedSkillIds())
-            }.getOrNull()
-            if (algoMatch != null) {
-                onProgress?.invoke("Décision algorithmique locale → ${algoMatch.skillId} (0 token)...")
-                return@withContext Result.success(
-                    RouterResponse("", "Algorithmic Local (0-Token)", skillDispatchId = algoMatch.skillId)
-                )
-            }
-        }
-
+        // Passe 1 (Cloud) : la décision sémantique est la SEULE source de
+        // l'intention (nature, skill, cleanArg, mémoire, web, clarification).
         val chosenOrchestrator = vault.getOrchestratorModelId()
         var preferHighRpd = false
         var decisionAllowsWeb: Boolean? = null
-        if (apiKeys.isNotEmpty() && enableOrchestrator && chosenOrchestrator.isNotBlank() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && mode == AiMode.FAST_ECONOMY && hintQ.isNotBlank()) {
-            onProgress?.invoke("Orchestrateur ($chosenOrchestrator)...")
-            val dec = classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, hintQ, hasMedia = hasAttachments, routableTools = routableTools)
+        if (dec != null && !jsonOutput && mode == AiMode.FAST_ECONOMY) {
+            onProgress?.invoke("Décision sémantique (${dec.nature})...")
             if (dec.needsClarification) {
-                return@withContext Result.success(RouterResponse("", chosenOrchestrator, needsClarification = true))
+                return@withContext Result.success(RouterResponse("", chosenOrchestrator.ifBlank { "Gemini Decision" }, needsClarification = true))
             }
             if (dec.skillId == "__VIDEO_GEN__") {
                 routedNature = ModelNature.VIDEO_GEN
             } else if (dec.skillId != null) {
-                return@withContext Result.success(RouterResponse("", chosenOrchestrator, skillDispatchId = dec.skillId))
+                return@withContext Result.success(RouterResponse("", chosenOrchestrator.ifBlank { "Gemini Decision" }, skillDispatchId = dec.skillId, cleanArg = dec.cleanArg))
             } else if (dec.preSkillId != null) {
-                return@withContext Result.success(RouterResponse("", chosenOrchestrator, preSkillId = dec.preSkillId))
+                return@withContext Result.success(RouterResponse("", chosenOrchestrator.ifBlank { "Gemini Decision" }, preSkillId = dec.preSkillId, cleanArg = dec.cleanArg))
             } else {
                 routedNature = dec.nature
             }
@@ -531,19 +561,33 @@ class UnifiedAiRouter(
         }
     }
 
-    private fun isVideoGenerationIntent(prompt: String): Boolean {
-        val rx = Regex("""\b(g[eé]n[eè]re|cr[eé]e|fais|produis|r[eé]alise|anime|generate|create|make)\b.{0,35}\b(vid[eé]o|clip|animation|s[eé]quence\s+vid[eé]o|mp4|video)\b""", RegexOption.IGNORE_CASE)
-        return rx.containsMatchIn(prompt) || prompt.trim().lowercase().startsWith("vidéo :")
-    }
-
-    private fun isImageGenerationIntent(prompt: String): Boolean {
-        val rx = Regex("""\b(g[eé]n[eè]re|cr[eé]e|dessine|fais|produis|illustre|generate|draw|create)\b.{0,35}\b(image|images|photo|photos|illustration|dessin|logo|tableau|portrait|affiche|picture|visuel)\b""", RegexOption.IGNORE_CASE)
-        return rx.containsMatchIn(prompt) || prompt.trim().lowercase().startsWith("dessine ")
-    }
-
-    private fun isTtsAudioIntent(prompt: String): Boolean {
-        val rx = Regex("""\b(g[eé]n[eè]re|cr[eé]e|fais|produis)\b.{0,30}\b(audio|voix|vocal|wav|tts|podcast)\b""", RegexOption.IGNORE_CASE)
-        return rx.containsMatchIn(prompt)
+    /**
+     * Passe 1 — Décision sémantique (identique Cloud et Local).
+     * Cloud : orchestrateur / modèle décisionnel configuré (Gemini
+     * Decision ou modèle choisi). Local (LOCAL_ONLY ou sans clé Gemini) :
+     * Gemma Decision (Gemma 4 local, prompt externalisé). Aucun mot-clé,
+     * aucune regex d'intention : tout est compris par le sens.
+     */
+    suspend fun decide(
+        query: String,
+        routableTools: List<RoutableToolSpec> = emptyList(),
+        hasMedia: Boolean = false,
+        allowClarification: Boolean = true
+    ): SemanticDecision {
+        val globalMode = vault.getExecutionMode()
+        val apiKeys = vault.getGeminiApiKeys()
+        val useLocal = globalMode == ExecutionMode.LOCAL_ONLY || apiKeys.isEmpty()
+        val dec = if (useLocal) {
+            localDecision?.decide(query, hasMedia)
+                ?: SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE")
+        } else {
+            val chosenOrchestrator = vault.getOrchestratorModelId()
+            if (chosenOrchestrator.isBlank()) SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE")
+            else runCatching {
+                classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, query, hasMedia = hasMedia, routableTools = routableTools)
+            }.getOrDefault(SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE"))
+        }
+        return if (!allowClarification && dec.needsClarification) dec.copy(needsClarification = false) else dec
     }
 
     /**
@@ -873,8 +917,6 @@ class UnifiedAiRouter(
         return null
     }
 
-    private data class OrchestratorDecision(val nature: ModelNature, val complexity: String, val skillId: String? = null, val needsWeb: Boolean = false, val preSkillId: String? = null, val needsClarification: Boolean = false)
-
     private suspend fun generateViaAiHorde(promptText: String, photoStyle: Boolean = false): Result<File> = runCatching {
         val reqBody = buildJsonObject {
             put("prompt", if (photoStyle) "${promptText.take(360)}, photorealistic, 8k uhd, sharp focus" else promptText.take(400))
@@ -896,7 +938,16 @@ class UnifiedAiRouter(
         File(vault.imagesDir(), "img_${System.currentTimeMillis() / 1000}.webp").apply { writeBytes(bytes) }
     }
 
-    private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String, hasMedia: Boolean, routableTools: List<RoutableToolSpec> = emptyList()): OrchestratorDecision {
+    /**
+     * Passe 1 Cloud — modèle décisionnel configuré (Gemini Decision ou
+     * modèle choisi). L'API de décision structurée pose les questions
+     * (les critères sont des descriptions en langage naturel lues par le
+     * modèle, pas des mots-clés du code) ; sinon un appel JSON unique
+     * avec le prompt externalisé (`router_cloud_decision.md`).
+     * Renvoie aussi `needsMemory` et `cleanArg` (extrait par un second
+     * appel léger quand l'API structurée a choisi un skill).
+     */
+    private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String, hasMedia: Boolean, routableTools: List<RoutableToolSpec> = emptyList()): SemanticDecision {
         val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(7, TimeUnit.SECONDS).build()
         for (key in apiKeys) {
             val kh = sha8(key)
@@ -950,6 +1001,14 @@ class UnifiedAiRouter(
                                 put("FILE_YES", "Explicit request to read, list, find, rename, edit or delete a saved file/folder inside LayaOmni.")
                             })
                         })
+                        put("needs_memory", buildJsonObject {
+                            put("type", "choice")
+                            put("instructions", "Does this message refer to a past conversation, a memory, or a fact about the user (recall, 'as last time', 'we said', 'do you remember')?")
+                            put("criteria", buildJsonObject {
+                                put("MEM_NO", "Self-contained request, no reference to the past or to the user's history.")
+                                put("MEM_YES", "Explicit or implicit reference to something said, seen or done before, a souvenir, or a fact about the user.")
+                            })
+                        })
                     })
                 }.toString()
 
@@ -966,30 +1025,47 @@ class UnifiedAiRouter(
                     val natStr = parsed["nature"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
                     val compStr = parsed["complexity"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
                     val webStr = parsed["needs_web"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    if (natStr == "CLARIFY_NEEDED") return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsClarification = true)
+                    val memStr = parsed["needs_memory"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val needsMemory = memStr == "MEM_YES"
+                    if (natStr == "CLARIFY_NEEDED") return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsClarification = true, needsMemory = needsMemory)
                     val skillId = if (!hasMedia && natStr.startsWith("SKILL_")) natStr.removePrefix("SKILL_") else null
                     val nat = when (natStr) {
                         "IMAGE_GEN" -> ModelNature.IMAGE_GEN
-                        "VIDEO_GEN" -> return OrchestratorDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__")
+                        "VIDEO_GEN" -> return SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory)
                         "TTS_AUDIO" -> ModelNature.TTS_AUDIO
-                        "CREATE_TOOL" -> return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__")
-                        "MODIFY_TOOL" -> return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__")
+                        "CREATE_TOOL" -> return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__", needsMemory = needsMemory)
+                        "MODIFY_TOOL" -> return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__", needsMemory = needsMemory)
                         else -> ModelNature.TEXT_CHAT
                     }
                     val comp = when (compStr) { "TRIVIAL", "COMPLEX" -> compStr; else -> "SIMPLE" }
                     val fileStr = parsed["needs_files"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
                     val preSkill = if (!hasMedia && skillId == null && fileStr == "FILE_YES") "laya_files" else null
                     val needsWeb = (webStr == "WEB_YES") && !hasMedia && comp != "TRIVIAL" && preSkill == null && skillId == null
-                    return OrchestratorDecision(nat, comp, skillId, needsWeb, preSkill)
+                    // L'API structurée ne renvoie pas l'argument : second
+                    // appel léger pour extraire cleanArg (+ imageCount)
+                    // quand un skill est choisi (prompt externalisé).
+                    val extracted = if (skillId != null) {
+                        runCatching { extractCleanArgCloud(key, routerSpec, prompt, skillId, routableTools) }.getOrNull()
+                    } else null
+                    val cleanArg = extracted?.first ?: if (preSkill != null) prompt else null
+                    val imageCount = extracted?.second ?: 1
+                    return SemanticDecision(nat, comp, skillId, cleanArg, imageCount, needsMemory, needsWeb, preSkill)
                 }
                 continue
             }
 
+            // Modèle sans API de décision structurée : un seul appel JSON
+            // avec le prompt externalisé (router_cloud_decision.md).
             val allByNature = all.groupBy { it.nature }
             val table = buildString { allByNature.forEach { (nat, list) -> append("- ${nat.name} : ${list.map { it.id }.take(3).joinToString(", ")}\n") } }
+            val skillsBlock = if (!hasMedia && routableTools.isNotEmpty()) {
+                "\nCompétences disponibles :\n" + routableTools.take(26).joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(120)}" } + "\n"
+            } else ""
+            val decisionPrompt = storageGuard?.readRouterCloudDecisionPrompt()
+                ?: "Ne réponds PAS à la question. Analyse son sens et choisis l'intention. JSON strict sur une seule ligne : {\"intent\":\"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL\",\"skillId\":\"\",\"cleanArg\":\"\",\"needsMemory\":false,\"complexity\":\"TRIVIAL|SIMPLE|COMPLEX\",\"needsWeb\":false,\"needsFiles\":false}"
             val pl = buildJsonObject {
-                put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "Ne réponds PAS à la question. Choisis depuis ce tableau dynamique :\n$table\nJSON strict 1 ligne : {\"nature\":\"TEXT_CHAT|CLARIFY_NEEDED|VIDEO_GEN|IMAGE_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL\",\"complexity\":\"TRIVIAL|SIMPLE|COMPLEX\"}\nQuestion : ${prompt.take(450)}") }) }) }) })
-                put("generationConfig", buildJsonObject { put("maxOutputTokens", 36) })
+                put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$decisionPrompt\n$table$skillsBlock\nDemande : ${prompt.take(1500)}\nJSON :") }) }) }) })
+                put("generationConfig", buildJsonObject { put("maxOutputTokens", 128) })
             }.toString()
             val rq = Request.Builder().url("https://generativelanguage.googleapis.com/${routerSpec.apiVersion}/models/${routerSpec.id}:generateContent")
                 .addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
@@ -1000,21 +1076,73 @@ class UnifiedAiRouter(
             }.getOrNull().orEmpty()
 
             if (raw.isNotBlank()) {
-                val up = raw.uppercase()
-                if ("CLARIFY_NEEDED" in up) return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsClarification = true)
-                val nat = when {
-                    "VIDEO_GEN" in up -> return OrchestratorDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__")
-                    "IMAGE_GEN" in up -> ModelNature.IMAGE_GEN
-                    "CREATE_TOOL" in up -> return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__")
-                    "MODIFY_TOOL" in up -> return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__")
-                    "TTS_AUDIO" in up -> ModelNature.TTS_AUDIO
-                    else -> ModelNature.TEXT_CHAT
+                val s = raw.indexOf('{')
+                val e = raw.lastIndexOf('}')
+                val obj = if (s >= 0 && e > s) runCatching { json.parseToJsonElement(raw.substring(s, e + 1)).jsonObject }.getOrNull() else null
+                if (obj != null) {
+                    val intent = obj["intent"]?.jsonPrimitive?.contentOrNull?.uppercase().orEmpty()
+                    val skillId = obj["skillId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && !hasMedia }
+                    val cleanArg = obj["cleanArg"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    val imageCount = obj["imageCount"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 1
+                    val needsMemory = obj["needsMemory"]?.jsonPrimitive?.booleanOrNull == true
+                    val needsWeb = obj["needsWeb"]?.jsonPrimitive?.booleanOrNull == true
+                    val needsFiles = obj["needsFiles"]?.jsonPrimitive?.booleanOrNull == true
+                    val comp = obj["complexity"]?.jsonPrimitive?.contentOrNull?.let { if (it in setOf("TRIVIAL", "COMPLEX")) it else "SIMPLE" } ?: "SIMPLE"
+                    if (intent == "CLARIFY_NEEDED") return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsClarification = true, needsMemory = needsMemory)
+                    if (intent == "VIDEO_GEN") return SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory)
+                    if (intent == "CREATE_TOOL") return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__", needsMemory = needsMemory)
+                    if (intent == "MODIFY_TOOL") return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__", needsMemory = needsMemory)
+                    val nat = when (intent) {
+                        "IMAGE_GEN" -> ModelNature.IMAGE_GEN
+                        "TTS_AUDIO" -> ModelNature.TTS_AUDIO
+                        else -> ModelNature.TEXT_CHAT
+                    }
+                    val preSkill = if (!hasMedia && skillId == null && needsFiles) "laya_files" else null
+                    val web = needsWeb && !hasMedia && comp != "TRIVIAL" && preSkill == null && skillId == null
+                    return SemanticDecision(nat, comp, skillId, cleanArg, imageCount, needsMemory, web, preSkill)
                 }
-                val comp = when { "TRIVIAL" in up -> "TRIVIAL"; "COMPLEX" in up -> "COMPLEX"; else -> "SIMPLE" }
-                return OrchestratorDecision(nat, comp, null, needsWeb = (comp == "COMPLEX" && !hasMedia))
             }
         }
-        return OrchestratorDecision(ModelNature.TEXT_CHAT, "SIMPLE", null, needsWeb = false)
+        return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", null, needsWeb = false)
+    }
+
+    /**
+     * Extraction de `cleanArg` (+ `imageCount` pour IMAGE_GEN) — second
+     * appel léger, uniquement quand l'API de décision structurée a choisi
+     * un skill. Prompt externalisé (`router_cloud_extract.md`). Renvoie
+     * null si l'extraction échoue — le skill recevra alors la demande
+     * complète.
+     */
+    private suspend fun extractCleanArgCloud(
+        apiKey: String,
+        routerSpec: DiscoveredModel,
+        prompt: String,
+        skillId: String,
+        routableTools: List<RoutableToolSpec>
+    ): Pair<String?, Int>? {
+        val skillDesc = routableTools.firstOrNull { it.id == skillId }?.let { "${it.name} — ${it.description}" } ?: skillId
+        val extractPrompt = storageGuard?.readRouterCloudExtractPrompt()
+            ?: "Extrait l'argument propre pour exécuter le skill indiqué, à partir de la demande en langage naturel. JSON strict sur une seule ligne : {\"cleanArg\": \"...\", \"imageCount\": 1}"
+        val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(7, TimeUnit.SECONDS).build()
+        val pl = buildJsonObject {
+            put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$extractPrompt\n\nSkill choisi : $skillId ($skillDesc)\nDemande : ${prompt.take(1500)}\nJSON :") }) }) }) })
+            put("generationConfig", buildJsonObject { put("maxOutputTokens", 96) })
+        }.toString()
+        val rq = Request.Builder().url("https://generativelanguage.googleapis.com/${routerSpec.apiVersion}/models/${routerSpec.id}:generateContent")
+            .addHeader("x-goog-api-key", apiKey).post(pl.toRequestBody("application/json".toMediaType())).build()
+        val raw = runCatching {
+            fastClient.newCall(rq).execute().use { resp ->
+                if (!resp.isSuccessful) null else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["candidates"]?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray?.lastOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+            }
+        }.getOrNull().orEmpty()
+        if (raw.isBlank()) return null
+        val s = raw.indexOf('{')
+        val e = raw.lastIndexOf('}')
+        if (s < 0 || e <= s) return null
+        val obj = runCatching { json.parseToJsonElement(raw.substring(s, e + 1)).jsonObject }.getOrNull() ?: return null
+        val cleanArg = obj["cleanArg"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val imageCount = obj["imageCount"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 1
+        return cleanArg to imageCount
     }
 
     internal fun fetchFreeWebContext(query: String): String = runCatching {

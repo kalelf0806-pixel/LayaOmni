@@ -284,11 +284,10 @@ class CognitiveMemoryVault(private val storageGuard: StorageGuard) {
         }.getOrDefault(0)
     }
 
-    fun isExplicitRecallQuery(query: String): Boolean {
-        val low = query.lowercase()
-        val rx = Regex("""(tu te souviens|souviens-tu|rappelle|on avait vu|on en avait parl|dans notre m[ée]moire|comme la derni[èe]re fois|pr[ée]c[ée]demment)""")
-        return rx.containsMatchIn(low)
-    }
+    // ZÉRO mot-clé (2026-12-09) : `isExplicitRecallQuery` est supprimé.
+    // Le besoin de mémoire (NEEDS_MEMORY) est décidé par le sens de la
+    // phrase, en Passe 1 sémantique (Gemma Decision / Gemini Decision).
+    // Le rappel lui-même reste une recherche FTS5/BM25 sur le contenu.
 
     fun formatForPrompt(traces: List<MemoryTrace>, maxChars: Int): String {
         if (traces.isEmpty()) return ""

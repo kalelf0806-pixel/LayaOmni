@@ -174,6 +174,88 @@ class StorageGuard(context: Context) {
     }
     val tempDir: File get() = dir("Temp")
 
+    /**
+     * Prompts de routage sémantique (espace Système, modifiables à chaud).
+     * Même mécanisme que la persona : le texte par défaut est externalisé
+     * dans les assets `laya/prompts/router_local.md` (Gemma Decision) et
+     * `laya/prompts/router_cloud.md` (Gemini Decision / extraction
+     * d'argument), copié ici au premier lancement quand le stockage est
+     * prêt, puis modifiable librement. Zéro prompt de routage en dur
+     * dans le Kotlin. Sans stockage prêt, le fichier est retourné tel
+     * quel, sans aucune écriture.
+     */
+    val routerLocalPromptFile: File get() = File(File(systemDir, "prompts"), "router_local.md").apply {
+        if (isStorageReady && !exists()) {
+            parentFile?.mkdirs()
+            runCatching {
+                appContext.assets.open("laya/prompts/router_local.md").use { input ->
+                    outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        }
+    }
+    val routerCloudDecisionFile: File get() = File(File(systemDir, "prompts"), "router_cloud_decision.md").apply {
+        if (isStorageReady && !exists()) {
+            parentFile?.mkdirs()
+            runCatching {
+                appContext.assets.open("laya/prompts/router_cloud_decision.md").use { input ->
+                    outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        }
+    }
+    val routerCloudExtractFile: File get() = File(File(systemDir, "prompts"), "router_cloud_extract.md").apply {
+        if (isStorageReady && !exists()) {
+            parentFile?.mkdirs()
+            runCatching {
+                appContext.assets.open("laya/prompts/router_cloud_extract.md").use { input ->
+                    outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Lecture du prompt de routage : d'abord le fichier modifiable à
+     * chaud (`System/prompts/router_local.md`), sinon l'asset livré,
+     * sinon un repli minimal (dernier recours si ni le fichier ni
+     * l'asset ne sont lisibles).
+     */
+    fun readRouterLocalPrompt(): String {
+        val fromFile = runCatching { routerLocalPromptFile }.getOrNull()
+            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
+            ?.takeIf { it.isNotBlank() }
+        if (fromFile != null) return fromFile
+        return runCatching {
+            appContext.assets.open("laya/prompts/router_local.md").use { it.readBytes().toString(Charsets.UTF_8) }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: """Tu es le routeur de décision de LayaOmni. Ne réponds PAS à la question : analyse son sens et renvoie UNIQUEMENT un JSON strict sur une seule ligne : {"intent":"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL","skillId":"<id exact ou vide>","cleanArg":"<argument propre ou vide>","needsMemory":false}. `SKILL` uniquement si la demande correspond exactement à une compétence de la liste ; `cleanArg` est l'argument propre extrait (calcul : l'expression seule ; météo : le lieu seul ; navigation : la destination seule, préfixée par `voiture:` si la voiture est demandée, sinon `marche:` ; fichiers : la demande complète). `needsMemory` vaut true si la demande fait référence au passé ou à un souvenir."""
+    }
+
+    /** Même mécanisme que [readRouterLocalPrompt], pour la décision cloud. */
+    fun readRouterCloudDecisionPrompt(): String {
+        val fromFile = runCatching { routerCloudDecisionFile }.getOrNull()
+            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
+            ?.takeIf { it.isNotBlank() }
+        if (fromFile != null) return fromFile
+        return runCatching {
+            appContext.assets.open("laya/prompts/router_cloud_decision.md").use { it.readBytes().toString(Charsets.UTF_8) }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: """Ne réponds PAS à la question. Analyse son sens et choisis l'intention. JSON strict sur une seule ligne : {"intent":"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL","skillId":"<id exact ou vide>","cleanArg":"<argument propre ou vide>","needsMemory":false,"complexity":"TRIVIAL|SIMPLE|COMPLEX","needsWeb":false,"needsFiles":false}"""
+    }
+
+    /** Même mécanisme, pour l'extraction d'argument cloud. */
+    fun readRouterCloudExtractPrompt(): String {
+        val fromFile = runCatching { routerCloudExtractFile }.getOrNull()
+            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
+            ?.takeIf { it.isNotBlank() }
+        if (fromFile != null) return fromFile
+        return runCatching {
+            appContext.assets.open("laya/prompts/router_cloud_extract.md").use { it.readBytes().toString(Charsets.UTF_8) }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: """Extrait l'argument propre pour exécuter le skill indiqué, à partir de la demande en langage naturel. JSON strict sur une seule ligne : {"cleanArg": "..."}"""
+    }
+
     // ------------------------------------------------------------------
     // Effacement sécurisé (Étape 1, correctif démarrage)
     // ------------------------------------------------------------------

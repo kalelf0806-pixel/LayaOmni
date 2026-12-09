@@ -17,8 +17,9 @@ import java.io.File
 import java.net.URLEncoder
 
 data class LanguageRepoProfile(
+    // ZÉRO mot-clé (2026-12-09) : le champ `keywords` est supprimé —
+    // le profil est choisi par le sens de la demande (voir detectProfile).
     val language: String,
-    val keywords: List<String>,
     val repos: List<String>,
     val compilerHints: String
 )
@@ -39,16 +40,16 @@ class PolyglotCoderEngine(
     private val json = Json { ignoreUnknownKeys = true }
 
     val catalog: List<LanguageRepoProfile> = listOf(
-        LanguageRepoProfile("C / POSIX", listOf("posix", "c ", " c,", "gcc", "clang", "makefile", "unix", "systeme", "pthread"), listOf("Ploos-AS/EduPOSIX", "TheLearningHubOrg/learn-c", "nixii/learn-c"), "gcc -std=c11 -Wall -Wextra -Werror -pedantic | clang | arm-none-eabi-gcc | aarch64-linux-android-clang"),
-        LanguageRepoProfile("C++ / Embarqué", listOf("c++", "cpp", "cmake", "stm32", "arduino", "esp32", "rtos", "firmware"), listOf("isocpp/CppCoreGuidelines", "AnthonyCalandra/modern-cpp-features", "espressif/esp-idf"), "g++ -std=c++20 -Wall -Wextra | cmake -B build | idf.py build | pio run"),
-        LanguageRepoProfile("Python", listOf("python", "py", "fastapi", "pandas", "pytest", "asyncio", "script"), listOf("TheAlgorithms/Python", "astral-sh/ruff", "satwikkansal/wtfpython"), "python3 -m py_compile | pytest -q | ruff check | pyinstaller"),
-        LanguageRepoProfile("Rust", listOf("rust", "cargo", "crate", "tokio", "wasm"), listOf("rust-lang/rustlings", "TheAlgorithms/Rust"), "cargo check | cargo clippy -- -D warnings | cargo build --release"),
-        LanguageRepoProfile("Go", listOf("golang", "go ", "goroutine"), listOf("quii/learn-go-with-tests", "golang/example"), "go vet ./... | go test ./... | CGO_ENABLED=0 go build"),
-        LanguageRepoProfile("Kotlin / Android", listOf("kotlin", "android", "gradle", "compose", "coroutine"), listOf("android/architecture-samples", "Kotlin/kotlinx.coroutines"), "./gradlew assembleDebug | kotlinc -include-runtime -d app.jar"),
-        LanguageRepoProfile("Shell / Bash / POSIX sh", listOf("bash", "shell", "sh", "termux", "alpine", "busybox"), listOf("dylanaraps/pure-sh-bible", "koalaman/shellcheck"), "sh -n script.sh | shellcheck script.sh | chmod +x"),
-        LanguageRepoProfile("TypeScript / JS / Node", listOf("typescript", "javascript", "node", "react", "next", "npm"), listOf("airbnb/javascript", "type-challenges/type-challenges"), "npx tsc --noEmit | node --check | npm run build"),
-        LanguageRepoProfile("SQL / SQLite", listOf("sql", "sqlite", "postgres", "fts5"), listOf("sqlite/sqlite"), "sqlite3 db.sqlite '.read schema.sql'"),
-        LanguageRepoProfile("Zig / Bas niveau", listOf("zig", "baremetal", "bootloader"), listOf("ziglang/zig"), "zig build-exe -O ReleaseSafe")
+        LanguageRepoProfile("C / POSIX",  listOf("Ploos-AS/EduPOSIX", "TheLearningHubOrg/learn-c", "nixii/learn-c"), "gcc -std=c11 -Wall -Wextra -Werror -pedantic | clang | arm-none-eabi-gcc | aarch64-linux-android-clang"),
+        LanguageRepoProfile("C++ / Embarqué",  listOf("isocpp/CppCoreGuidelines", "AnthonyCalandra/modern-cpp-features", "espressif/esp-idf"), "g++ -std=c++20 -Wall -Wextra | cmake -B build | idf.py build | pio run"),
+        LanguageRepoProfile("Python",  listOf("TheAlgorithms/Python", "astral-sh/ruff", "satwikkansal/wtfpython"), "python3 -m py_compile | pytest -q | ruff check | pyinstaller"),
+        LanguageRepoProfile("Rust",  listOf("rust-lang/rustlings", "TheAlgorithms/Rust"), "cargo check | cargo clippy -- -D warnings | cargo build --release"),
+        LanguageRepoProfile("Go",  listOf("quii/learn-go-with-tests", "golang/example"), "go vet ./... | go test ./... | CGO_ENABLED=0 go build"),
+        LanguageRepoProfile("Kotlin / Android",  listOf("android/architecture-samples", "Kotlin/kotlinx.coroutines"), "./gradlew assembleDebug | kotlinc -include-runtime -d app.jar"),
+        LanguageRepoProfile("Shell / Bash / POSIX sh",  listOf("dylanaraps/pure-sh-bible", "koalaman/shellcheck"), "sh -n script.sh | shellcheck script.sh | chmod +x"),
+        LanguageRepoProfile("TypeScript / JS / Node",  listOf("airbnb/javascript", "type-challenges/type-challenges"), "npx tsc --noEmit | node --check | npm run build"),
+        LanguageRepoProfile("SQL / SQLite",  listOf("sqlite/sqlite"), "sqlite3 db.sqlite '.read schema.sql'"),
+        LanguageRepoProfile("Zig / Bas niveau",  listOf("ziglang/zig"), "zig build-exe -O ReleaseSafe")
     )
 
     suspend fun run(userRequest: String): Result<PolyglotCoderResult> = withContext(Dispatchers.IO) {
@@ -66,7 +67,7 @@ class PolyglotCoderEngine(
 
         // Détecte si l'utilisateur a fourni cible + objectif (ou un n° de série/modèle), sinon pose les questions ciblées
         val hasSerial = Regex("""(?:serial|s/n|sn|réf|ref|mod[èe]le|carte|mcu|cpu|chip|board)\s*[:=#]?\s*([A-Za-z0-9._-]{4,})""", RegexOption.IGNORE_CASE).find(req)
-        val looksUnderspecified = req.split(Regex("\\s+")).size < 6 && hasSerial == null && !req.contains("cible", true) && !req.contains("target", true)
+        val looksUnderspecified = req.split(Regex("\\s+")).size < 6 && hasSerial == null
         if (looksUnderspecified) {
             val matchedProfile = detectProfile(req)
             return@withContext Result.success(
@@ -161,11 +162,24 @@ ${draft.text.take(18_000)}
         Result.success(PolyglotCoderResult("Codeur Polyglotte (${profile.language})", finalMd, createdFiles, draft.modelUsed))
     }
 
-    private fun detectProfile(q: String): LanguageRepoProfile {
-        val low = " ${q.lowercase()} "
-        return catalog.maxByOrNull { prof -> prof.keywords.count { it in low } }
-            ?.takeIf { prof -> prof.keywords.any { it in low } }
-            ?: catalog.first()
+    /**
+     * ZÉRO mot-clé (2026-12-09) : le profil n'est plus choisi par
+     * comptage de mots-clés mais par le SENS de la demande — un appel
+     * JSON léger au modèle (local ou cloud selon le mode). Repli :
+     * le premier profil du catalogue.
+     */
+    private suspend fun detectProfile(q: String): LanguageRepoProfile {
+        val names = catalog.map { it.language }
+        val prompt = "Choisis le profil de langage le plus adapté à cette demande parmi : ${names.joinToString(", ")}. JSON strict sur une seule ligne : {\"profile\": \"<nom exact du profil>\"}\nDemande : ${q.take(600)}"
+        val raw = runCatching {
+            aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0).getOrNull()?.text.orEmpty()
+        }.getOrNull().orEmpty()
+        val s = raw.indexOf('{')
+        val e = raw.lastIndexOf('}')
+        val picked = if (s >= 0 && e > s) {
+            runCatching { json.parseToJsonElement(raw.substring(s, e + 1)).jsonObject["profile"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+        } else null
+        return catalog.firstOrNull { it.language == picked } ?: catalog.first()
     }
 
     private fun buildQuestionnaireMarkdown(profile: LanguageRepoProfile?, partial: String = ""): String = buildString {

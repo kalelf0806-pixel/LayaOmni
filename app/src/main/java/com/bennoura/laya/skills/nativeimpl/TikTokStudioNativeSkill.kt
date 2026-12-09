@@ -17,10 +17,10 @@ class TikTokStudioNativeSkill : NativeSkill {
     private data class SceneBeat(val timecode: String, val title: String, val visualPrompt: String)
 
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult = withContext(Dispatchers.IO) {
-        val topic = input
-            .replace(Regex("""^.*?(?:vid[eé]o\s+tiktok|script\s+tiktok|mode\s+tiktok|tiktok|documentaire)\s*(?:sur|de|du|des|concernant|:)?\s*""", RegexOption.IGNORE_CASE), "")
-            .trim()
-            .ifBlank { input.trim() }
+        // ZÉRO mot-clé (2026-12-09) : le préfixe à effacer est supprimé.
+        // Le sujet est l'entrée telle quelle (cleanArg de la décision
+        // sémantique : le sujet en langage naturel, sans verbe d'action).
+        val topic = input.trim()
 
         val slug = topic.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(28).ifBlank { "sujet" }
         val studioDir = File(ctx.storageGuard.rootDir(), "Studio/${slug}_${System.currentTimeMillis() / 1000}").apply { mkdirs() }

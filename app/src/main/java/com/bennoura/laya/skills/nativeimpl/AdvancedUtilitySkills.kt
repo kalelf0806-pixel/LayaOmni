@@ -25,34 +25,72 @@ class MathCalcNativeSkill : NativeSkill {
                 "Exemples :\n- `sqrt(144) + 2^10 * sin(pi/6)`\n- `0xFF` ou `255 en hex bin`\n- `convertis 20 dBm en mW`\n- `convertis 100 Mbps en Mo/s`\n- `stats 12 15 18 22 30`"
             )
         }
-        val low = raw.lowercase()
+        // CORRECTIF 2026-12-09 : aucune suppression de préfixe par mot-clé
+        // (l'ancien `^(calc|calcule|calculer)` coupait « calc » dans
+        // « calcule » et laissait « ule 42 * 18 »). L'expression est
+        // EXTRAITE par sa forme : seuls les jetons mathématiques
+        // (nombres, opérateurs, parenthèses, fonctions de la grammaire
+        // de l'évaluateur) sont retenus, dans l'ordre où ils apparaissent.
         return runCatching {
-            when {
-                low.startsWith("stats ") || low.startsWith("stat ") -> handleStats(raw.substringAfter(" "))
-                "convert" in low || " en " in low || " to " in low -> handleConversion(raw)
-                Regex("^0x[0-9a-f]+$", RegexOption.IGNORE_CASE).matches(raw) -> {
-                    val v = raw.drop(2).toLong(16)
-                    SkillResult.Markdown("Conversion Base", "- **Hex** : `$raw`\n- **Décimal** : `$v`\n- **Binaire** : `0b${v.toString(2)}`")
-                }
-                Regex("^0b[01]+$", RegexOption.IGNORE_CASE).matches(raw) -> {
-                    val v = raw.drop(2).toLong(2)
-                    SkillResult.Markdown("Conversion Base", "- **Binaire** : `$raw`\n- **Décimal** : `$v`\n- **Hex** : `0x${v.toString(16).uppercase()}`")
-                }
-                else -> {
-                    val cleanExpr = raw.replace(Regex("^(calc|calcule|calculer|=)\\s*", RegexOption.IGNORE_CASE), "")
-                        .replace("×", "*").replace("÷", "/").replace(",", ".")
-                    val res = evalExpr(cleanExpr)
-                    val formatted = if (abs(res - res.roundToLong()) < 1e-9 && abs(res) < 1e15) {
-                        val lv = res.roundToLong()
-                        val baseNote = if (lv in 0..1_000_000L) "\n- **Hex** : `0x${lv.toString(16).uppercase()}` | **Bin** : `0b${lv.toString(2)}`" else ""
-                        "- **Expression** : `$cleanExpr`\n- **Résultat exact** : **$lv**$baseNote"
-                    } else {
-                        "- **Expression** : `$cleanExpr`\n- **Résultat** : **${String.format(Locale.US, "%.8g", res)}**"
-                    }
-                    SkillResult.Markdown("Calculateur Ingénieur (0-Token)", formatted, "Moteur Kotlin déterministe")
-                }
+            if (CONVERSION_PATTERN.containsMatchIn(raw)) return@runCatching handleConversion(raw)
+            if (Regex("^0x[0-9a-f]+$", RegexOption.IGNORE_CASE).matches(raw)) {
+                val v = raw.drop(2).toLong(16)
+                return@runCatching SkillResult.Markdown("Conversion Base", "- **Hex** : `$raw`\n- **Décimal** : `$v`\n- **Binaire** : `0b${v.toString(2)}`")
             }
+            if (Regex("^0b[01]+$", RegexOption.IGNORE_CASE).matches(raw)) {
+                val v = raw.drop(2).toLong(2)
+                return@runCatching SkillResult.Markdown("Conversion Base", "- **Binaire** : `$raw`\n- **Décimal** : `$v`\n- **Hex** : `0x${v.toString(16).uppercase()}`")
+            }
+            val cleanExpr = extractMathExpression(raw)
+            val evalRes = runCatching { evalExpr(cleanExpr) }
+            if (evalRes.isSuccess) {
+                val res = evalRes.getOrThrow()
+                val formatted = if (abs(res - res.roundToLong()) < 1e-9 && abs(res) < 1e15) {
+                    val lv = res.roundToLong()
+                    val baseNote = if (lv in 0..1_000_000L) "\n- **Hex** : `0x${lv.toString(16).uppercase()}` | **Bin** : `0b${lv.toString(2)}`" else ""
+                    "- **Expression** : `$cleanExpr`\n- **Résultat exact** : **$lv**$baseNote"
+                } else {
+                    "- **Expression** : `$cleanExpr`\n- **Résultat** : **${String.format(Locale.US, "%.8g", res)}**"
+                }
+                return@runCatching SkillResult.Markdown("Calculateur Ingénieur (0-Token)", formatted, "Moteur Kotlin déterministe")
+            }
+            // Aucune expression évaluable : une simple liste de nombres
+            // (>= 2) devient des statistiques — sans aucun mot-clé.
+            val nums = Regex("""-?\d+(?:[.,]\d+)?""").findAll(raw)
+                .mapNotNull { it.value.replace(",", ".").toDoubleOrNull() }.toList()
+            if (nums.size >= 2) return@runCatching handleStats(raw)
+            SkillResult.Error("Aucune expression mathématique trouvée dans « ${raw.take(80)} ».")
         }.getOrElse { SkillResult.Error("Calcul impossible : ${it.message}") }
+    }
+
+    companion object {
+        /**
+         * Forme structurelle d'une conversion d'unités : `<nombre> <unité>
+         * <connecteur> <unité>`. Ce n'est pas une détection d'intention
+         * par mot-clé : c'est la grammaire du convertisseur (les unités
+         * supportées sont celles de [convertUnits]).
+         */
+        val CONVERSION_PATTERN: Regex =
+            Regex("""(-?\d+(?:[.,]\d+)?)\s*([a-zA-Z°/%]+)\s+(?:en|to|->|vers)\s+([a-zA-Z°/%]+)""", RegexOption.IGNORE_CASE)
+    }
+
+    /**
+     * Extrait l'expression mathématique contenue dans une phrase en
+     * langage naturel, en ne gardant que les jetons de la grammaire de
+     * l'évaluateur : nombres, opérateurs, parenthèses, fonctions
+     * (`sqrt`, `sin`, ...) et constantes (`pi`). Aucun mot n'est coupé :
+     * « calcule 42 * 18 » donne « 42 * 18 », « sqrt(144) + 2^10 »
+     * reste intact.
+     */
+    private fun extractMathExpression(raw: String): String {
+        // Noms longs d'abord (log10 avant log, asin avant sin).
+        val tokenRx = Regex(
+            """(sqrt|cbrt|asin|acos|atan|log10|log2|floor|ceil|round|sin|cos|tan|log|ln|exp|abs)\s*\(|pi\b|\be\b|-?\d+(?:[.,]\d+)?|[+\-*/^%()]|×|÷"""
+        )
+        val tokens = tokenRx.findAll(raw).map { m ->
+            m.value.replace("×", "*").replace("÷", "/").replace(",", ".").trim()
+        }.filter { it.isNotBlank() }.toList()
+        return tokens.joinToString(" ")
     }
 
     private fun handleStats(numsRaw: String): SkillResult {
@@ -73,8 +111,7 @@ class MathCalcNativeSkill : NativeSkill {
     }
 
     private fun handleConversion(raw: String): SkillResult {
-        val m = Regex("""(-?\d+(?:[.,]\d+)?)\s*([a-zA-Z°/%]+)\s+(?:en|to|->|vers)\s+([a-zA-Z°/%]+)""", RegexOption.IGNORE_CASE)
-            .find(raw) ?: error("Format attendu : '<valeur> <unité1> en <unité2>'")
+        val m = CONVERSION_PATTERN.find(raw) ?: error("Format attendu : '<valeur> <unité1> en <unité2>'")
         val v = m.groupValues[1].replace(",", ".").toDouble()
         val u1 = m.groupValues[2].lowercase()
         val u2 = m.groupValues[3].lowercase()
@@ -260,54 +297,18 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
         val root = ctx.storageGuard.rootDir().canonicalFile
         val cleanedInput = if ("Demande :" in input) input.substringAfterLast("Demande :").trim() else input.trim()
         val trimmed = cleanedInput
-        val low = trimmed.lowercase()
-        val includeChat = "chat" in low || "discussion" in low || "archive" in low
 
-        val extractedPath = extractFilePathFromSentence(trimmed)
-        val extractedExt = extractExtension(trimmed)
-        val wantsDir = Regex("""\b(dossiers?|r[eé]pertoires?|folders?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
-        val wantsFile = Regex("""\b(fichiers?|files?|scripts?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
-        val wantsRead = Regex("""\b(lis|lit|lire|ouvre|ouvrir|affiche|contenu|analyse|corrige|r[eé]sume|explique|inspecte)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
-        val wantsList = Regex("""\b(lister?|ls|arborescence|quels sont les)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
-        val wantsSearch = Regex("""\b(cherche|trouve|localise|o[ùu] est|o[ùu] se trouve)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)
-
-        val opIntent = when {
-            trimmed.isBlank() || low in setOf("lister", "ls", "lister fichiers", "lister les fichiers", "lister dossiers", "lister les dossiers") ->
-                FileOpIntent(op = if (wantsDir && !wantsFile) "find_dir" else "list", path = "", includeChat = includeChat)
-            low.startsWith("lister ") || low.startsWith("ls ") -> {
-                val arg = trimmed.substringAfter(" ").trim()
-                if (arg.lowercase() in setOf("fichiers", "les fichiers", "dossiers", "les dossiers")) {
-                    FileOpIntent(op = if ("dossier" in arg.lowercase()) "find_dir" else "find_file", query = "", includeChat = includeChat)
-                } else {
-                    FileOpIntent(op = "list", path = arg, includeChat = includeChat)
-                }
-            }
-            low.startsWith("exporte pdf ") -> FileOpIntent(op = "export_pdf", path = trimmed.removePrefix("exporte pdf ").trim())
-            low.startsWith("renomme ") && (" -> " in trimmed || " en " in trimmed) -> {
-                val sep = if (" -> " in trimmed) " -> " else " en "
-                val rest = trimmed.substringAfter(" ")
-                FileOpIntent(op = "rename", path = rest.substringBefore(sep).trim(), newPath = rest.substringAfter(sep).trim())
-            }
-            (low.startsWith("écris ") || low.startsWith("ecris ") || low.startsWith("ajoute ")) && "|" in trimmed -> {
-                val isApp = low.startsWith("ajoute ")
-                val rest = trimmed.substringAfter(" ")
-                FileOpIntent(op = if (isApp) "append" else "write", path = rest.substringBefore("|").trim(), content = rest.substringAfter("|").trim())
-            }
-            extractedPath != null && (wantsRead || !wantsSearch) ->
-                FileOpIntent(op = "read", path = extractedPath, includeChat = includeChat)
-            extractedExt != null && (wantsSearch || wantsList || wantsFile) ->
-                FileOpIntent(op = "find_ext", query = extractedExt, includeChat = includeChat)
-            wantsDir && !wantsFile -> {
-                val cleanQ = trimmed.replace(Regex("""\b(cherche|trouve|localise|liste|lister|les?|des?|un|dossiers?|r[eé]pertoires?|folders?|dans|layaomni)\b""", RegexOption.IGNORE_CASE), " ").replace(Regex("\\s+"), " ").trim()
-                FileOpIntent(op = "find_dir", query = cleanQ, includeChat = includeChat)
-            }
-            wantsSearch || wantsFile -> {
-                val cleanQ = (extractedPath ?: trimmed)
-                    .replace(Regex("""\b(cherche|trouve|localise|o[ùu] est|o[ùu] se trouve|le|la|les|un|une|des|fichiers?|files?|dans|layaomni|et|corrige|analyse|r[eé]sume|erreurs?|bugs?)\b""", RegexOption.IGNORE_CASE), " ")
-                    .replace(Regex("\\s+"), " ").trim()
-                FileOpIntent(op = "find_file", query = cleanQ, includeChat = includeChat)
-            }
-            else -> parseNaturalFileCommand(trimmed, ctx) ?: FileOpIntent(op = "find_file", query = trimmed, includeChat = includeChat)
+        // ZÉRO mot-clé (2026-12-09) : tout le dispatch par listes de mots
+        // (lire/renommer/lister/chercher...) est supprimé. L'opération est
+        // comprise par le SENS de la demande, via le modèle
+        // (`parseNaturalFileCommand`, déjà sémantique). Repli structurel
+        // uniquement si le modèle ne répond pas : chemin explicite dans
+        // la phrase → lecture, extension explicite → recherche par
+        // extension, sinon recherche par nom de fichier.
+        val opIntent = if (trimmed.isBlank()) {
+            FileOpIntent(op = "list", path = "")
+        } else {
+            parseNaturalFileCommand(trimmed, ctx) ?: structuralFallback(trimmed)
         }
 
         runCatching {
@@ -409,11 +410,20 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
 
     private suspend fun parseNaturalFileCommand(query: String, ctx: SkillContext): FileOpIntent? {
         val prompt = """Traduis cette demande sur les fichiers locaux (uniquement dans LayaOmni/) en JSON strict :
-{"op":"list|find_file|find_dir|find_ext|read|write|append|rename|export_pdf","path":"chemin relatif","newPath":"","query":"mots-cles","content":"texte si write/append"}
+{"op":"list|find_file|find_dir|find_ext|read|write|append|rename|export_pdf","path":"chemin relatif","newPath":"","query":"termes de recherche","content":"texte si write/append","includeChat":false}
 Demande : "$query" """
         val resp = ctx.aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0).getOrNull() ?: return null
         val raw = resp.text.let { t -> val s = t.indexOf('{'); val e = t.lastIndexOf('}'); if (s >= 0 && e > s) t.substring(s, e + 1) else t }
         return runCatching { json.decodeFromString<FileOpIntent>(raw) }.getOrNull()
+    }
+
+    /** Repli structurel (sans modèle) : chemin → lecture, extension → recherche, sinon recherche par nom. */
+    private fun structuralFallback(trimmed: String): FileOpIntent {
+        val extractedPath = extractFilePathFromSentence(trimmed)
+        if (extractedPath != null) return FileOpIntent(op = "read", path = extractedPath)
+        val extractedExt = extractExtension(trimmed)
+        if (extractedExt != null) return FileOpIntent(op = "find_ext", query = extractedExt)
+        return FileOpIntent(op = "find_file", query = trimmed)
     }
 }
 

@@ -30,6 +30,28 @@ fun skillKindForMode(mode: String): SkillKind = when (mode.uppercase().trim()) {
     else -> SkillKind.PROMPT_ONLY
 }
 
+/**
+ * Verrou d'approbation — RÈGLE UNIQUE, partagée par le registre
+ * d'exécution (`SkillRegistry`) et par la décision sémantique
+ * (Gemma Decision / Gemini Decision) : une compétence est exécutable
+ * (et donc routable) si elle est native, non dynamique, prompt-only
+ * (sans workflow), un connecteur livré, ou si son manifeste de
+ * production est APPROVED. Sans manifeste, c'est une compétence
+ * héritée pré-Étape 3, routable en attendant son manifeste.
+ */
+fun isSkillApprovedForExecution(
+    entity: com.bennoura.laya.core.db.SkillEntity,
+    stagingStore: SkillStagingStore?
+): Boolean {
+    if (entity.isNative) return true
+    if (!entity.isDynamic) return true
+    if (entity.workflowJson.isNullOrBlank()) return true
+    if (entity.id in SkillCatalogSeeder.BUILTIN_DYNAMIC_IDS) return true
+    val manifest = stagingStore?.readProductionManifest(entity.id)
+    if (manifest == null) return true
+    return manifest.status == SkillStatus.APPROVED
+}
+
 data class SkillManifest(
     val id: String,
     val name: String,

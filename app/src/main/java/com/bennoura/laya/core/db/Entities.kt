@@ -46,7 +46,9 @@ data class SkillEntity(
     val name: String,
     val domain: String,
     val description: String,
-    val keywords: String,
+    // ZÉRO mot-clé (2026-12-09) : la colonne `keywords` a été supprimée
+    // par MIGRATION_5_6. La décision sémantique (Cloud ou Gemma Decision)
+    // ne lit que `name` + `description` en langage naturel.
     val defaultArg: String = "",
     val isNative: Boolean = false,
     val isDynamic: Boolean = false,
