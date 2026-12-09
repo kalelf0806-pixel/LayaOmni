@@ -116,10 +116,10 @@ RÈGLES STRICTES POUR [NARRATION] :
 
         val chunks = mutableListOf<String>()
         var rem = narration
-        while (rem.length > 5200) {
-            val cut = rem.lastIndexOf('.', 5200).takeIf { it > 2500 }
-                ?: rem.lastIndexOf(' ', 5200).takeIf { it > 2500 }
-                ?: 5200
+        while (rem.length > 8000) {
+            val cut = rem.lastIndexOf('.', 8000).takeIf { it > 4000 }
+                ?: rem.lastIndexOf(' ', 8000).takeIf { it > 4000 }
+                ?: 8000
             chunks += rem.substring(0, cut + 1).trim()
             rem = rem.substring(cut + 1).trim()
         }
@@ -127,19 +127,23 @@ RÈGLES STRICTES POUR [NARRATION] :
 
         val generatedAudios = mutableListOf<String>()
         chunks.forEachIndexed { idx, chunk ->
-            val ttsRes = ctx.aiRouter.generate(
-                prompt = "Génère un audio : $chunk",
-                mode = AiMode.FAST_ECONOMY,
-                enableOrchestrator = true
-            ).getOrNull()
-            val wavPath = ttsRes?.generatedAudioPath
-            if (!wavPath.isNullOrBlank() && File(wavPath).exists()) {
-                val destWav = File(studioDir, "audio_part_${idx + 1}.wav")
-                if (!File(wavPath).renameTo(destWav)) {
-                    File(wavPath).copyTo(destWav, overwrite = true)
-                    File(wavPath).delete()
+            val destWav = File(studioDir, "audio_part_${idx + 1}.wav")
+            for (attempt in 1..2) {
+                val ttsRes = ctx.aiRouter.generate(
+                    prompt = "Génère un audio : $chunk",
+                    mode = AiMode.FAST_ECONOMY,
+                    enableOrchestrator = true
+                ).getOrNull()
+                val wavPath = ttsRes?.generatedAudioPath
+                if (!wavPath.isNullOrBlank() && File(wavPath).exists()) {
+                    if (!File(wavPath).renameTo(destWav)) {
+                        File(wavPath).copyTo(destWav, overwrite = true)
+                        File(wavPath).delete()
+                    }
+                    generatedAudios += "Studio/${studioDir.name}/${destWav.name}"
+                    break
                 }
-                generatedAudios += "Studio/${studioDir.name}/${destWav.name}"
+                if (attempt == 1) kotlinx.coroutines.delay(5000L)
             }
         }
 
