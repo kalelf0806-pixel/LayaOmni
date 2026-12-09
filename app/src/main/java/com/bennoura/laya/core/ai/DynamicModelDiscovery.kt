@@ -79,7 +79,7 @@ class DynamicModelDiscovery(
     private val openAiCache = ConcurrentHashMap<String, Pair<Long, List<DiscoveredModel>>>()
     @Volatile var liveAudioModels: List<String> = emptyList()
         private set
-    @Volatile var activeApiVersions: List<String> = listOf("v1alpha", "v1beta", "v1")
+    @Volatile var activeApiVersions: List<String> = emptyList()
         private set
     @Volatile var decisionEndpointPathByVer: Map<String, String> = emptyMap()
         private set
@@ -179,11 +179,11 @@ class DynamicModelDiscovery(
         fun parseDiscoveryDoc(body: String): Pair<String?, String?> = runCatching { val r = json.parseToJsonElement(body).jsonObject; val v = r["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }; val dp = r["resources"]?.jsonObject?.get("decisions")?.jsonObject?.get("methods")?.jsonObject?.get("create")?.jsonObject?.let { m -> m["flatPath"]?.jsonPrimitive?.content ?: m["path"]?.jsonPrimitive?.content }; v to dp }.getOrDefault(null to null)
         runCatching { probeClient.newCall(Request.Builder().url("https://$apiHost/\$discovery/rest").build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } }.getOrNull()?.let { parseDiscoveryDoc(it).first?.let { v -> discoveredVersions += v } }
         runCatching { probeClient.newCall(Request.Builder().url("https://$discHost/discovery/v1/apis").build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } }.getOrNull()?.let { dir -> runCatching { json.parseToJsonElement(dir).jsonObject["items"]?.jsonArray.orEmpty().forEach { el -> val o = el.jsonObject; if (o["name"]?.jsonPrimitive?.content == "generativelanguage") o["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let { discoveredVersions += it } } } }
-        val seedVers = (discoveredVersions + listOf("v1alpha", "v1beta", "v1")).toList()
+        val seedVers = (discoveredVersions + emptyList()).toList()
         val foundMap = linkedMapOf<String, String?>()
         suspend fun probeVersion(ver: String): Boolean { val body = runCatching { probeClient.newCall(Request.Builder().url("https://$apiHost/\$discovery/rest?version=$ver").build()).execute().use { if (it.isSuccessful) it.body?.string() else null } }.getOrNull() ?: return false; var (_, dp) = parseDiscoveryDoc(body); if (dp.isNullOrBlank()) { val code = runCatching { probeClient.newCall(Request.Builder().url("https://$apiHost/$ver/decisions").post("{}".toRequestBody("application/json".toMediaType())).build()).execute().use { it.code } }.getOrDefault(404); if (code != 404) dp = "$ver/decisions" }; foundMap[ver] = dp?.trimStart('/'); return true }
         coroutineScope { seedVers.map { ver -> async { ver to probeVersion(ver) } }.awaitAll() }
-        var major = 2; while (major <= 40) { val cands = listOf("v$major", "v${major}beta", "v${major}alpha"); val hits = coroutineScope { cands.map { c -> async { probeVersion(c) } }.awaitAll() }; if (hits.none { it }) break; major++ }
+        var major = 1; while (major <= 40) { val cands = listOf("v$major", "v${major}beta", "v${major}alpha"); val hits = coroutineScope { cands.map { c -> async { probeVersion(c) } }.awaitAll() }; if (hits.none { it }) break; major++ }
         if (foundMap.isNotEmpty()) { activeApiVersions = foundMap.keys.toList(); decisionEndpointPathByVer = foundMap.mapNotNull { (v, p) -> p?.let { v to it } }.toMap(); lastVersionScanMs = now }
         activeApiVersions
     }

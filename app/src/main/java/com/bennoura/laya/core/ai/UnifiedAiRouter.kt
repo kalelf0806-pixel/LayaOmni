@@ -977,7 +977,7 @@ class UnifiedAiRouter(
         val apiHost = "generativelanguage" + ".googleapis.com"
         for (key in apiKeys) {
             val textModel = discovery.discoverGeminiModels(key, preferQuality = false, keyHash = sha8(key)).firstOrNull() ?: continue
-            val pl = buildJsonObject { put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "Translate literally into English, keeping exact subject, colors and setting (no quotes): $userPrompt") }) }) }) }); put("generationConfig", buildJsonObject { put("maxOutputTokens", textModel.outputLimit) }) }.toString()
+            val pl = buildJsonObject { put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "${storageGuard?.readVisualTranslatePrompt()?.trim().orEmpty()} $userPrompt") }) }) }) }); put("generationConfig", buildJsonObject { put("maxOutputTokens", textModel.outputLimit) }) }.toString()
             val rq = Request.Builder().url("https://$apiHost/${textModel.apiVersion}/models/${textModel.id}:generateContent").addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
             val txt = runCatching { webClient.newCall(rq).execute().use { r -> if (!r.isSuccessful) null else extractGeminiText(r.body?.string().orEmpty(), false) } }.getOrNull()?.takeIf { it.isNotBlank() }
             if (txt != null) return txt
@@ -1071,6 +1071,7 @@ class UnifiedAiRouter(
             classifyViaJsonDecision(key, routerSpec, all, prompt, hasMedia, routableTools)?.let { return it }
         }
         return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", null, needsWeb = false)
+    }
     }
 
     /** Meilleur modèle TEXT_CHAT sur une clé : sain d'abord, sinon le premier. */
