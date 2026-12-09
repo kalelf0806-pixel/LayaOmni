@@ -170,6 +170,23 @@ class StorageGuard(context: Context) {
                     )
                 }
             }
+        } else if (isStorageReady && exists()) {
+            // Migration §9.7 : la section multimodale ajoutée à l'asset
+            // doit atteindre aussi les installs existantes dont la persona
+            // a déjà été copiée — on l'ajoute une seule fois, sans toucher
+            // aux personnalisations de l'utilisateur.
+            runCatching {
+                val current = readText(Charsets.UTF_8)
+                if (!current.contains("Capacités multimodales")) {
+                    appContext.assets.open("laya/prompts/persona.md").use { input ->
+                        val assetText = input.readBytes().toString(Charsets.UTF_8)
+                        val section = assetText.substringAfter("# Capacités multimodales", "")
+                        if (section.isNotBlank()) {
+                            appendText("\n# Capacités multimodales$section", Charsets.UTF_8)
+                        }
+                    }
+                }
+            }
         }
     }
     val tempDir: File get() = dir("Temp")

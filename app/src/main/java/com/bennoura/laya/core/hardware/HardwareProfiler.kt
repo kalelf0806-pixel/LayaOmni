@@ -228,9 +228,11 @@ class HardwareProfiler(
             autoUnloadSec = capacity.autoUnloadSec
         )
 
+        // Le résumé ne répète pas SoC / cœurs / RAM : ces faits sont
+        // déjà affichés sur les lignes dédiées de l'écran Système —
+        // il ne reste que la note NPU (si pertinente) + le diagnostic
+        // dynamique (capacity.reason).
         val advice = buildString {
-            append("SoC détecté : ${soc.ifBlank { platform }} (${Runtime.getRuntime().availableProcessors()} cœurs). ")
-            append("RAM libre : $availMb Mo / $totalMb Mo. ")
             if (!hasDispatch) {
                 append("NPU désactivé par sécurité (libLiteRtDispatch_Qualcomm.so manquante ; GPU OpenCL recommandé). ")
             }

@@ -637,6 +637,7 @@ $transcript"""
             // décision / actions / observations au fil du tour.
             val turnActions = mutableListOf<String>()
             c.eventStream.record(CognitivePhase.PERCEPTION, "user_message", "Demande reçue", query.take(200))
+            val perceptionStep = c.eventStream.beginStep(CognitivePhase.PERCEPTION, "Perception", query.take(100))
             refreshCognitiveFlows()
             val labelText = buildString {
                 if (atts.isNotEmpty()) append("[${atts.size} pièce(s) jointe(s) : ${atts.take(2).joinToString { it.displayName.take(26) }}]\n")
@@ -644,6 +645,8 @@ $transcript"""
             }.trim()
             val history = _chat.value.map { ChatMessageTurn(if (it.isUser) "user" else "model", it.body) }
             _chat.update { (it + ChatEntry(true, if (curSkill != null) "Toi → ${curSkill.name}" else "Toi", labelText)).takeLast(40) }
+            c.eventStream.finishStep(perceptionStep, StepState.DONE)
+            refreshCognitiveFlows()
 
             val isLocalRun = _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
             val effectivePrompt = buildString {
@@ -681,6 +684,9 @@ $transcript"""
                 if (pureMath != null) {
                     val (sid, sArg, _) = pureMath
                     _progressText.value = "Mathématique pure → $sid (0 token)..."
+                    c.eventStream.record(CognitivePhase.DECISION, "pure_math", "Mathématique pure → $sid (0 token)", sArg.take(100))
+                    turnActions += "Mathématique pure ($sid)"
+                    refreshCognitiveFlows()
                     val sRes = c.skillRegistry.executeSkillById(sid, sArg, c.skillContext)
                     _progressText.value = null
                     val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Mathématique pure (0-Token)"); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", "Mathématique pure (0-Token)", filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur ($sid)", sRes.message) }
@@ -688,15 +694,21 @@ $transcript"""
                 } else {
                     _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Décision sémantique..."
                     val routable = if (atts.isEmpty()) allSkills.value.filter { it.isNative || it.isDynamic }.map { RoutableToolSpec(it.id, it.name, it.description) } else emptyList()
+                    val decisionStep = c.eventStream.beginStep(CognitivePhase.DECISION, "Passe 1 : Décision sémantique", query.take(100))
+                    refreshCognitiveFlows()
                     val decision = if (atts.isEmpty()) {
                         runCatching { c.aiRouter.decide(query, routable, hasMedia = false, allowClarification = !bypassClarification) }.getOrNull()
                     } else null
-                    decision?.let { d ->
+                    if (decision != null) {
                         c.eventStream.record(
                             CognitivePhase.DECISION, "pass1_decision",
-                            "Passe 1 : ${d.nature}${d.skillId?.let { " → $it" }.orEmpty()}",
-                            (d.cleanArg ?: "").take(200)
+                            "Passe 1 : ${decision.nature}${decision.skillId?.let { " → $it" }.orEmpty()}",
+                            (decision.cleanArg ?: "").take(200)
                         )
+                        c.eventStream.finishStep(decisionStep, StepState.DONE, "Passe 1 : ${decision.nature}${decision.skillId?.let { " → $it" }.orEmpty()}")
+                        refreshCognitiveFlows()
+                    } else {
+                        c.eventStream.finishStep(decisionStep, StepState.SKIPPED, "Aucune décision (pièces jointes ou échec)")
                         refreshCognitiveFlows()
                     }
                     if (decision?.needsClarification == true) {
@@ -741,6 +753,8 @@ $transcript"""
                         // produisait que du texte.)
                         val imgCount = decision.imageCount.coerceIn(2, 20)
                         val imgSubject = decision.cleanArg?.ifBlank { null } ?: query
+                        val imageStep = c.eventStream.beginStep(CognitivePhase.ACTION, "Passe 2 : Génération d'images", imgSubject.take(100))
+                        refreshCognitiveFlows()
                         for (i in 1..imgCount) {
                             if (!isActive) break
                             _progressText.value = "Génération image $i/$imgCount..."
@@ -755,6 +769,8 @@ $transcript"""
                                 _chat.update { (it + ChatEntry(false, "Erreur image $i/$imgCount", e.message ?: "Échec")).takeLast(40) }
                             }
                         }
+                        c.eventStream.finishStep(imageStep, StepState.DONE, "$imgCount image(s)")
+                        refreshCognitiveFlows()
                         _progressText.value = null
                     } else {
                         // Mémoire : toujours si activée, sinon seulement si
@@ -770,9 +786,13 @@ $transcript"""
                             if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
                         }
                         _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
+                        val actionStep = c.eventStream.beginStep(CognitivePhase.ACTION, "Passe 2 : Génération", query.take(100))
+                        refreshCognitiveFlows()
                         val res = c.aiRouter.generate(effectivePrompt, sysBase, if (isLocalRun) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = if (isLocalRun) false else _webSearchEnabled.value, onProgress = { _progressText.value = it }, routableTools = routable, enableOrchestrator = false, routingHintQuery = query.ifBlank { "Analyse les pièces jointes." }, hasAttachments = atts.isNotEmpty(), decision = decision)
                         atts.forEach { it.file?.let { f -> f.delete(); if (f.parentFile?.name?.startsWith("slot_") == true) f.parentFile?.deleteRecursively() } }; _pendingAttachments.value = emptyList()
                         res.onSuccess { r ->
+                            c.eventStream.finishStep(actionStep, StepState.DONE, r.modelUsed)
+                            refreshCognitiveFlows()
                             turnActions += "Génération (${r.modelUsed})"
                             if (r.needsClarification) {
                                 _progressText.value = null; _busy.value = false
@@ -807,7 +827,7 @@ $transcript"""
                                 _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath)).takeLast(40) }
                                 if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900))
                             }
-                        }.onFailure { e -> _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) } }
+                        }.onFailure { e -> c.eventStream.failStep(actionStep, e.message ?: "Échec IA"); refreshCognitiveFlows(); _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) } }
                     }
                 }
             }

@@ -580,3 +580,92 @@ existants directement en langage naturel.
 **Fichiers modifiés (§9.6) :** `core/ai/UnifiedAiRouter.kt`,
 `ui/theme/LayaTheme.kt`, `ui/screens/SettingsScreen.kt`,
 `ui/screens/AssistantScreen.kt`, ce README.
+
+## §9.7 — Correctif routage DECISION + Noir Pur OLED + capsule Gemini (2026-12-09, tests téléphone)
+
+Build OK après le correctif `offlineDetected` (§9.6), mais 4 tests
+(Image, Vidéo, Création d'outil, Mémoire) tombaient en `TEXT_CHAT`
+(« En tant qu'intelligence artificielle textuelle, je ne peux
+pas... ») avec `gemini-decision-1` sélectionné.
+
+### 1. Passe 1 Cloud : le fallback JSON ne touche plus jamais un modèle DECISION
+
+Cause : `gemini-decision-1` (`ModelNature.DECISION`) n'utilise que
+`:createDecision` et ne supporte pas `:generateContent`. Quand
+`createDecision` échouait (timeout 5 s), le fallback JSON appelait
+`:generateContent` sur ce même modèle (HTTP 400/404) puis retombait
+sur `TEXT_CHAT`.
+
+- `UnifiedAiRouter.classifyViaJsonDecision()` : garde définitive —
+  si `spec.nature == DECISION`, le helper substitue le meilleur
+  modèle `TEXT_CHAT` sain découvert sur la clé
+  (`bestTextChatSpec`, ex. `gemini-2.5-flash` /
+  `gemini-3.5-flash-lite`) et abandonne (`return null`, clé
+  suivante) si aucun `TEXT_CHAT` n'existe. Aucun appel
+  `:generateContent` ne peut plus viser un modèle DECISION, quel
+  que soit le site d'appel (échec structuré, modèle manquant,
+  modèle sans API de décision structurée).
+- `fastClient` (décision structurée, fallback JSON, extraction
+  d'argument) : `readTimeout` 5 s → **12 s**, `callTimeout` 7 s →
+  **15 s** (connexion 3 s inchangée).
+- `assets/laya/prompts/persona.md` : nouvelle section
+  « Capacités multimodales » — LayaOmni est un système multimodal
+  complet (images, vidéos, audio, fichiers, création d'outils,
+  édition de sa propre mémoire) et ne doit JAMAIS dire « En tant
+  qu'IA textuelle, je ne peux pas... ».
+- Migration `StorageGuard.personaFile` : la section multimodale est
+  ajoutée une seule fois aux personas déjà copiées sur les
+  installs existantes (test sur le marqueur « Capacités
+  multimodales »), sans toucher aux personnalisations.
+
+### 2. Vrai Noir Pur OLED + capsule de saisie Gemini
+
+- `LayaTheme.kt` (sombre, clair inchangé) : `background` `#000000`,
+  `surface` `#141414`, `surfaceVariant` `#1E1F20`,
+  `primary` `#A8C7FA` / `onPrimary` `#041E49`,
+  `primaryContainer` `#0842A0` / `onPrimaryContainer` `#D3E3FD`,
+  `secondaryContainer` `#2C2D30` / `onSecondaryContainer` `#F1F3F4`,
+  `onBackground` / `onSurface` `#F1F3F4`,
+  `onSurfaceVariant` `#9AA0A6`, `outline` `#2C2D30`,
+  `outlineVariant` `#1E1F20`.
+- `AssistantScreen.kt` : la rangée d'icônes dispersées devient une
+  capsule flottante `RoundedCornerShape(28.dp)` sur fond `#171717`
+  contenant, dans l'ordre : bouton `+` (menu compact « Joindre
+  fichiers » / « Caméra directe », badge du nombre de pièces
+  jointes), champ sans bordure (`BasicTextField`,
+  `Modifier.weight(1f)`, placeholder « Demande en langage
+  naturel... »), micro (dictée), bouton rond bleu pastel `#A8C7FA`
+  Envoyer (Stop pendant la génération).
+
+### 3. Diagnostic matériel sans répétition
+
+- `HardwareProfiler.kt` : `adviceSummary` ne répète plus
+  « SoC détecté... / RAM libre... / 8 cœurs » (déjà affichés sur
+  les lignes dédiées de l'écran Système et dans
+  `capacity.reason`) — il ne reste que la note NPU (si pertinente)
+  + le diagnostic dynamique.
+
+### 4. Agent autonome visible dans « Réflexion du cerveau » — vérifié et renforcé
+
+Vérification : `SelfCorrectionLoop` est bien câblé dans
+`LayaViewModel.sendChatMessage` (branche skill routé, budget
+dynamique), `MemoryAgent` via `memory_update` /
+`memory_consolidate` (natifs enregistrés, routables en Passe 1
+Cloud et Local, + fonctions VM édition/archive/consolidation) et
+`SuccessCapitalizer` (candidat proposé en fin de tour dès 2 étapes
+réussies, jamais activé sans approbation). La carte
+« Réflexion du cerveau » (`ThinkingCard`) affiche déjà les étapes
+et les 5 derniers événements du flux cognitif.
+Renfort §9.7 : chaque tour enregistre désormais des étapes
+visibles — PERCEPTION (demande reçue), Passe 1 Décision
+sémantique (nature → skill, ou SKIPPED si pièces jointes/échec),
+Passe 2 Génération / Génération d'images (modèle utilisé), et
+Mathématique pure (événement Décision, 0 token). Les échecs de
+génération marquent l'étape FAILED.
+
+**Fichiers modifiés (§9.7) :** `core/ai/UnifiedAiRouter.kt`,
+`assets/laya/prompts/persona.md`,
+`core/storage/StorageGuard.kt`, `ui/theme/LayaTheme.kt`,
+`ui/screens/AssistantScreen.kt`,
+`core/hardware/HardwareProfiler.kt`,
+`ui/LayaViewModel.kt`, ce README.

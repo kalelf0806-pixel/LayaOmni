@@ -1017,7 +1017,7 @@ class UnifiedAiRouter(
      * appel léger quand l'API structurée a choisi un skill).
      */
     private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String, hasMedia: Boolean, routableTools: List<RoutableToolSpec> = emptyList()): SemanticDecision {
-        val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(7, TimeUnit.SECONDS).build()
+        val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
         for (key in apiKeys) {
             val kh = sha8(key)
             val all = discovery.discoverAllModels(key)
@@ -1173,7 +1173,14 @@ class UnifiedAiRouter(
         key: String, spec: DiscoveredModel, all: List<DiscoveredModel>,
         prompt: String, hasMedia: Boolean, routableTools: List<RoutableToolSpec>
     ): SemanticDecision? {
-        val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(7, TimeUnit.SECONDS).build()
+        val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
+        // Un modèle DECISION ne supporte pas :generateContent : le
+        // fallback JSON n'utilise JAMAIS un tel modèle — meilleur
+        // TEXT_CHAT sain découvert sur la clé, sinon abandon (la clé
+        // suivante sera essayée par l'appelant).
+        val safeSpec = if (spec.nature == ModelNature.DECISION) {
+            bestTextChatSpec(all, sha8(key)) ?: return null
+        } else spec
             val allByNature = all.groupBy { it.nature }
             val table = buildString { allByNature.forEach { (nat, list) -> append("- ${nat.name} : ${list.map { it.id }.take(3).joinToString(", ")}\n") } }
             val skillsBlock = if (!hasMedia && routableTools.isNotEmpty()) {
@@ -1185,7 +1192,7 @@ class UnifiedAiRouter(
                 put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$decisionPrompt\n$table$skillsBlock\nDemande : ${prompt.take(1500)}\nJSON :") }) }) }) })
                 put("generationConfig", buildJsonObject { put("maxOutputTokens", 128) })
             }.toString()
-            val rq = Request.Builder().url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
+            val rq = Request.Builder().url("https://generativelanguage.googleapis.com/${safeSpec.apiVersion}/models/${safeSpec.id}:generateContent")
                 .addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
             val raw = runCatching {
                 fastClient.newCall(rq).execute().use { resp ->
@@ -1242,7 +1249,7 @@ class UnifiedAiRouter(
         val skillDesc = routableTools.firstOrNull { it.id == skillId }?.let { "${it.name} — ${it.description}" } ?: skillId
         val extractPrompt = storageGuard?.readRouterCloudExtractPrompt()
             ?: "Extrait l'argument propre pour exécuter le skill indiqué, à partir de la demande en langage naturel. JSON strict sur une seule ligne : {\"cleanArg\": \"...\", \"imageCount\": 1}"
-        val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(7, TimeUnit.SECONDS).build()
+        val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
         val pl = buildJsonObject {
             put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$extractPrompt\n\nSkill choisi : $skillId ($skillDesc)\nDemande : ${prompt.take(1500)}\nJSON :") }) }) }) })
             put("generationConfig", buildJsonObject { put("maxOutputTokens", 96) })

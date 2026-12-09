@@ -7,6 +7,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,9 +32,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -55,18 +57,22 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,6 +86,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -473,54 +481,99 @@ fun AssistantScreen(vm: LayaViewModel) {
             }
         }
 
-        Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }, modifier = Modifier.size(36.dp)) {
-                BadgedBox(badge = { if (atts.isNotEmpty()) Badge { Text("${atts.size}") } }) { Icon(Icons.Default.AttachFile, stringResource(R.string.assistant_attach)) }
-            }
-            IconButton(
-                onClick = {
-                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                        vm.createCameraTempUri(ctx)?.let { cameraLauncher.launch(it) }
-                    } else {
-                        cameraPerm.launch(Manifest.permission.CAMERA)
-                    }
-                },
-                modifier = Modifier.size(36.dp)
-            ) { Icon(Icons.Default.CameraAlt, stringResource(R.string.assistant_camera)) }
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier.weight(1f),
-                placeholder = {
-                    Text(
-                        if (activeSkill != null) stringResource(R.string.assistant_input_skill_hint, activeSkill!!.name)
-                        else stringResource(R.string.assistant_input_hint)
-                    )
-                },
-                maxLines = 3
-            )
-            IconButton(
-                onClick = {
-                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                        vm.toggleVoiceDictation { recognized -> input = if (input.isBlank()) recognized else "$input $recognized" }
-                    } else micPerm.launch(Manifest.permission.RECORD_AUDIO)
-                },
-                modifier = Modifier.size(36.dp)
+        // Barre de saisie façon Gemini : capsule flottante arrondie —
+        // « + » (menu Joindre / Photo), champ sans bordure, micro,
+        // bouton rond bleu pastel Envoyer (Stop pendant la génération).
+        var showAttachMenu by remember { mutableStateOf(false) }
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = Color(0xFF171717),
+            shadowElevation = 4.dp
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Icon(
-                    Icons.Default.Mic,
-                    stringResource(R.string.assistant_dictation),
-                    tint = if (isDictating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                Box {
+                    IconButton(onClick = { showAttachMenu = true }, modifier = Modifier.size(40.dp)) {
+                        BadgedBox(badge = { if (atts.isNotEmpty()) Badge { Text("${atts.size}") } }) {
+                            Icon(Icons.Default.Add, stringResource(R.string.assistant_attach))
+                        }
+                    }
+                    DropdownMenu(expanded = showAttachMenu, onDismissRequest = { showAttachMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.assistant_attach)) },
+                            onClick = { showAttachMenu = false; attachPicker.launch(arrayOf("*/*")) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.assistant_camera)) },
+                            onClick = {
+                                showAttachMenu = false
+                                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                    vm.createCameraTempUri(ctx)?.let { cameraLauncher.launch(it) }
+                                } else {
+                                    cameraPerm.launch(Manifest.permission.CAMERA)
+                                }
+                            }
+                        )
+                    }
+                }
+                BasicTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    modifier = Modifier.weight(1f),
+                    maxLines = 3,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color(0xFFF1F3F4)),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    decorationBox = { innerTextField ->
+                        Box(Modifier.padding(vertical = 10.dp)) {
+                            if (input.isEmpty()) {
+                                Text(
+                                    if (activeSkill != null) stringResource(R.string.assistant_input_skill_hint, activeSkill!!.name)
+                                    else stringResource(R.string.assistant_input_hint),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            innerTextField()
+                        }
+                    }
                 )
-            }
-            if (busy) {
-                IconButton(onClick = { vm.emergencyStopAll() }) { Icon(Icons.Default.Stop, stringResource(R.string.assistant_stop)) }
-            } else {
+                IconButton(
+                    onClick = {
+                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            vm.toggleVoiceDictation { recognized -> input = if (input.isBlank()) recognized else "$input $recognized" }
+                        } else micPerm.launch(Manifest.permission.RECORD_AUDIO)
+                    },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Mic,
+                        stringResource(R.string.assistant_dictation),
+                        tint = if (isDictating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 FilledIconButton(
-                    onClick = { val q = input; input = ""; vm.sendChatMessage(q) },
-                    enabled = input.isNotBlank() || atts.isNotEmpty(),
-                    modifier = Modifier.size(44.dp)
-                ) { Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.assistant_send)) }
+                    onClick = {
+                        if (busy) vm.emergencyStopAll()
+                        else { val q = input; input = ""; vm.sendChatMessage(q) }
+                    },
+                    enabled = busy || input.isNotBlank() || atts.isNotEmpty(),
+                    modifier = Modifier.size(44.dp),
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = Color(0xFFA8C7FA),
+                        contentColor = Color(0xFF041E49),
+                        disabledContainerColor = Color(0xFFA8C7FA).copy(alpha = 0.4f),
+                        disabledContentColor = Color(0xFF041E49).copy(alpha = 0.5f)
+                    )
+                ) {
+                    Icon(
+                        if (busy) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send,
+                        stringResource(if (busy) R.string.assistant_stop else R.string.assistant_send)
+                    )
+                }
             }
         }
     }
