@@ -24,11 +24,11 @@ class LiveDuplexClient(
     private var ws: WebSocket? = null
     private var audioJob: Job? = null
     private var track: AudioTrack? = null
-    val isActive = AtomicBoolean(false)
+    val sessionOpen = AtomicBoolean(false)
 
     @SuppressLint("MissingPermission")
     suspend fun start(onStatus: (String) -> Unit, onTranscript: (String) -> Unit): Boolean = withContext(Dispatchers.IO) {
-        if (isActive.get()) return@withContext true
+        if (sessionOpen.get()) return@withContext true
         val key = vault.getGeminiApiKeys().firstOrNull() ?: run { onStatus("Aucune clé Gemini"); return@withContext false }
         val spec = discovery.discoverAllModels(key).firstOrNull { "bidiGenerateContent" in it.supportedMethods }
             ?: run { onStatus("Aucun modèle Live découvert"); return@withContext false }
@@ -42,8 +42,8 @@ class LiveDuplexClient(
 
         ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                isActive.set(true)
-                val persona = storageGuard.readPersonaPrompt().take((spec.inputLimit * 2).coerceAtLeast(512))
+                sessionOpen.set(true)
+                val persona = runCatching { storageGuard.personaFile.readText(Charsets.UTF_8) }.getOrDefault("").take((spec.inputLimit * 2).coerceAtLeast(512))
                 val setup = buildJsonObject {
                     put("setup", buildJsonObject {
                         put("model", "models/${spec.id}")
@@ -88,7 +88,7 @@ class LiveDuplexClient(
             val buf = ByteArray(inBuf)
             runCatching { rec.startRecording() }
             try {
-                while (isActive.get()) {
+                while (sessionOpen.get()) {
                     val n = rec.read(buf, 0, buf.size)
                     if (n > 0) {
                         val b64 = Base64.encodeToString(buf.copyOf(n), Base64.NO_WRAP)
@@ -105,7 +105,7 @@ class LiveDuplexClient(
     }
 
     fun stop() {
-        isActive.set(false)
+        sessionOpen.set(false)
         audioJob?.cancel(); audioJob = null
         runCatching { ws?.close(1000, "bye") }; ws = null
         runCatching { track?.stop(); track?.release() }; track = null

@@ -1328,7 +1328,7 @@ class UnifiedAiRouter(
         val keys = vault.getGeminiApiKeys(); if (keys.isEmpty()) return@withContext null
         val apiHost = "generativelanguage." + "googleapis.com"
         for (key in keys) {
-            val embSpec = discovery.discoverAllModels(key, keyHash = sha8(key)).firstOrNull { it.nature == ModelNature.EMBEDDING || "embedContent" in it.supportedMethods } ?: continue
+            val embSpec = discovery.discoverAllModels(key).firstOrNull { it.nature == ModelNature.EMBEDDING || "embedContent" in it.supportedMethods } ?: continue
             val pl = buildJsonObject { put("model", "models/${embSpec.id}"); put("content", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", clean.take((embSpec.inputLimit * 2).coerceAtLeast(512))) }) }) }) }.toString()
             val rq = Request.Builder().url("https://$apiHost/${embSpec.apiVersion}/models/${embSpec.id}:embedContent").addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
             val vec = runCatching { http.newCall(rq).execute().use { r -> if (!r.isSuccessful) null else json.parseToJsonElement(r.body?.string().orEmpty()).jsonObject["embedding"]?.jsonObject?.get("values")?.jsonArray?.mapNotNull { it.jsonPrimitive.floatOrNull }?.toFloatArray() } }.getOrNull()

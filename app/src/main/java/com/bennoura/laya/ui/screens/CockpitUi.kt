@@ -516,7 +516,8 @@ fun CompactThinkingChip(steps: List<CognitiveStep>) {
 }
 
 fun extractArtifactBlock(text: String): Pair<String, String>? {
-    val rx = Regex("```(html|svg)\\s*\\n([\\s\(\S\)]*?)\\n```", RegexOption.IGNORE_CASE)
+    val anyChar = "[" + "\\s" + "\\S" + "]"
+    val rx = Regex("```(html|svg)\\s*\\n(" + anyChar + "*?)\\n```", RegexOption.IGNORE_CASE)
     val m = rx.find(text) ?: return null
     val lang = m.groupValues[1].lowercase()
     val body = m.groupValues[2].trim()

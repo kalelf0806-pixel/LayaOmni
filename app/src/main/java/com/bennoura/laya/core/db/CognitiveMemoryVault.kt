@@ -26,11 +26,16 @@ data class MemoryTrace(
 )
 
 class CognitiveMemoryVault(
-    private val db: LayaDatabase,
     private val storageGuard: StorageGuard,
+    private val db: LayaDatabase? = null,
     private val logger: LayaLogger? = null,
     var embedder: (suspend (String) -> FloatArray?)? = null
 ) {
+    private val driver = BundledSQLiteDriver()
+    private fun dbFile(): File = File(storageGuard.memoireDir, "cognitive_memory.db")
+    private fun journalFile(): File = File(storageGuard.memoireDir, "memoire_journal.md")
+    private val stopWords = setOf("les", "des", "une", "dans", "pour", "avec", "sans", "sur", "par", "est", "sont", "que", "qui", "quoi", "quel", "quelle", "comment", "pourquoi", "mais", "donc", "car", "this", "that", "with", "from", "have", "what")
+    private fun ensureSchema(conn: SQLiteConnection) {
         conn.prepare(
             """
             CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
