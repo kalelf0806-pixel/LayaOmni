@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.bennoura.laya.core.storage.StorageGuard
+import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -65,6 +66,20 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         }.getOrNull()
     }
 
+    private fun readRawKeyLinesFromKeysDir(fileName: String): List<String> = runCatching {
+        val dir = storageGuard.keysDir
+        val exact = File(dir, fileName)
+        val target = if (exact.exists() && exact.canRead()) exact
+        else dir.listFiles()?.firstOrNull { it.isFile && it.name.equals(fileName, ignoreCase = true) }
+        if (target == null || !target.exists() || !target.canRead()) return emptyList()
+        target.readLines(Charsets.UTF_8)
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+    }.getOrDefault(emptyList())
+
+    private fun readRawKeyFromKeysDir(fileName: String): String =
+        readRawKeyLinesFromKeysDir(fileName).firstOrNull().orEmpty()
+
     fun getGeminiApiKeys(): List<String> = getGeminiKeysRaw()
         .split(Regex("[,;\\r\\n\\s]+"))
         .map { it.trim() }
@@ -78,26 +93,80 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun setFtClientId(v: String) { putSecret("ft_client_id", v); syncToConfigTxt() }
     fun getFtClientSecret(): String = getSecret("ft_client_secret").orEmpty()
     fun setFtClientSecret(v: String) { putSecret("ft_client_secret", v); syncToConfigTxt() }
-    fun getOutlookEmail(): String = getSecret("outlook_email") ?: ""
+    fun getOutlookEmail(): String = getSecret("outlook_email").orEmpty()
     fun setOutlookEmail(v: String) { putSecret("outlook_email", v); syncToConfigTxt() }
     fun getOutlookRefreshToken(): String? = getSecret("outlook_refresh_token")
     fun setOutlookRefreshToken(v: String) { putSecret("outlook_refresh_token", v); syncToConfigTxt() }
     fun getGithubPat(): String = getSecret("github_pat").orEmpty()
     fun setGithubPat(v: String) { putSecret("github_pat", v); syncToConfigTxt() }
 
-    fun getHfTokens(): List<String> = getSecret("hf_tokens").orEmpty().split(Regex("[,;\\r\\n\\s]+")).map { it.trim() }.filter { it.isNotBlank() }.distinct()
-    fun getHordeKey(): String = getSecret("horde_key").orEmpty().ifBlank { "0000000000" }
-    fun getPollinationsKey(): String = getSecret("pollinations_key").orEmpty()
+    // Clés brutes lues depuis Download/LayaOmni/Keys/ (avec repli sur coffre chiffré / config_laya.txt)
+    fun getAgnesKey(): String = readRawKeyFromKeysDir("Agnes.txt").ifBlank { getSecret("agnes_key").orEmpty() }
+    fun setAgnesKey(v: String) { putSecret("agnes_key", v); syncToConfigTxt() }
+
+    fun getGroqKey(): String = readRawKeyFromKeysDir("groq.txt").ifBlank { getSecret("groq_key").orEmpty() }
+    fun setGroqKey(v: String) { putSecret("groq_key", v); syncToConfigTxt() }
+
+    fun getOpenRouterKey(): String = readRawKeyFromKeysDir("openrouter.txt").ifBlank { getSecret("openrouter_key").orEmpty() }
+    fun setOpenRouterKey(v: String) { putSecret("openrouter_key", v); syncToConfigTxt() }
+
+    fun getHereKey(): String = readRawKeyFromKeysDir("here.txt").ifBlank { getSecret("here_api_key").orEmpty() }
+    fun setHereKey(v: String) { putSecret("here_api_key", v); syncToConfigTxt() }
+
+    fun getHfTokens(): List<String> {
+        val fromFile = readRawKeyLinesFromKeysDir("hf.txt")
+            .flatMap { it.split(Regex("[,;\\s]+")) }
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        val fromSecret = getSecret("hf_tokens").orEmpty()
+            .split(Regex("[,;\\r\\n\\s]+"))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        return (fromFile + fromSecret).distinct()
+    }
+
+    fun getHordeKey(): String = readRawKeyFromKeysDir("horde.txt")
+        .ifBlank { getSecret("horde_key").orEmpty() }
+        .ifBlank { "0000000000" }
+
+    fun getPollinationsKey(): String = readRawKeyFromKeysDir("pollinations.txt")
+        .ifBlank { getSecret("pollinations_key").orEmpty() }
+
     fun getTogetherKey(): String = getSecret("together_key").orEmpty()
     fun getCfAccountId(): String = getSecret("cf_account_id").orEmpty()
-    fun getCfApiToken(): String = getSecret("cf_api_token").orEmpty()
-    fun getFalKey(): String = getSecret("fal_key").orEmpty()
-    fun getSegmindKey(): String = getSecret("segmind_key").orEmpty()
-    fun getHereKey(): String = getSecret("here_api_key").orEmpty()
-    fun getGroqKey(): String = getSecret("groq_key").orEmpty()
-    fun getOpenRouterKey(): String = getSecret("openrouter_key").orEmpty()
-    fun getAgnesKey(): String = getSecret("agnes_key").orEmpty()
-    fun getAgnesBaseUrl(): String = getSecret("agnes_base_url").orEmpty()
+    fun getCfApiToken(): String = readRawKeyFromKeysDir("cf.txt")
+        .ifBlank { getSecret("cf_api_token").orEmpty() }
+
+    fun getFalKey(): String = readRawKeyFromKeysDir("fal.txt")
+        .ifBlank { getSecret("fal_key").orEmpty() }
+
+    fun getSegmindKey(): String = readRawKeyFromKeysDir("segmind.txt")
+        .ifBlank { getSecret("segmind_key").orEmpty() }
+
+    // Paramètres dynamiques Providers & Modèles (aucun hardcode figé)
+    fun getGroqBaseUrl(): String = prefs.getString("groq_base_url", DEFAULT_GROQ_URL).orEmpty().ifBlank { DEFAULT_GROQ_URL }
+    fun setGroqBaseUrl(v: String) { prefs.edit().putString("groq_base_url", v.trim().ifBlank { DEFAULT_GROQ_URL }).apply(); syncToConfigTxt() }
+
+    fun getOpenRouterBaseUrl(): String = prefs.getString("openrouter_base_url", DEFAULT_OPENROUTER_URL).orEmpty().ifBlank { DEFAULT_OPENROUTER_URL }
+    fun setOpenRouterBaseUrl(v: String) { prefs.edit().putString("openrouter_base_url", v.trim().ifBlank { DEFAULT_OPENROUTER_URL }).apply(); syncToConfigTxt() }
+
+    fun getAgnesBaseUrl(): String = (getSecret("agnes_base_url") ?: prefs.getString("agnes_base_url", DEFAULT_AGNES_URL)).orEmpty().ifBlank { DEFAULT_AGNES_URL }
+    fun setAgnesBaseUrl(v: String) { val clean = v.trim().ifBlank { DEFAULT_AGNES_URL }; putSecret("agnes_base_url", clean); prefs.edit().putString("agnes_base_url", clean).apply(); syncToConfigTxt() }
+
+    fun getAgnesVideoModel(): String = prefs.getString("agnes_video_model", DEFAULT_AGNES_VIDEO_MODEL).orEmpty().ifBlank { DEFAULT_AGNES_VIDEO_MODEL }
+    fun setAgnesVideoModel(v: String) { prefs.edit().putString("agnes_video_model", v.trim().ifBlank { DEFAULT_AGNES_VIDEO_MODEL }).apply(); syncToConfigTxt() }
+
+    fun getImageEnginesOrder(): List<String> = prefs.getString("image_engines_order", DEFAULT_IMAGE_ENGINES)
+        .orEmpty()
+        .split(",")
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .ifEmpty { DEFAULT_IMAGE_ENGINES.split(",") }
+
+    fun setImageEnginesOrder(csv: String) {
+        prefs.edit().putString("image_engines_order", csv.trim().ifBlank { DEFAULT_IMAGE_ENGINES }).apply()
+        syncToConfigTxt()
+    }
 
     fun getExecutionMode(): ExecutionMode = runCatching { ExecutionMode.valueOf(prefs.getString("exec_mode", ExecutionMode.CLOUD_AUTO.name)!!) }.getOrDefault(ExecutionMode.CLOUD_AUTO)
     fun setExecutionMode(m: ExecutionMode) { prefs.edit().putString("exec_mode", m.name).apply(); syncToConfigTxt() }
@@ -110,9 +179,14 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getMedicalDbPath(): String = prefs.getString("medical_db_path", DEFAULT_MEDICAL_DB) ?: DEFAULT_MEDICAL_DB
     fun setMedicalDbPath(path: String) { prefs.edit().putString("medical_db_path", path.trim()).apply(); syncToConfigTxt() }
 
-    fun chatDir() = storageGuard.chatDir
-    fun imagesDir() = storageGuard.imagesDir
-    fun audioDir() = storageGuard.audioDir
+    fun chatDir(): File = storageGuard.chatDir
+    fun imagesDir(): File = storageGuard.imagesDir
+    fun videosDir(): File = storageGuard.videosDir
+    fun studioDir(): File = storageGuard.studioDir
+    fun audioDir(): File = storageGuard.audioDir
+    fun keysDir(): File = storageGuard.keysDir
+    fun unzippedDir(): File = storageGuard.unzippedDir
+
     fun getLastProbeDay(): String = prefs.getString("last_probe_pt_day", "").orEmpty()
     fun setLastProbeDay(day: String) { prefs.edit().putString("last_probe_pt_day", day).apply() }
 
@@ -179,14 +253,18 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
                 "POLLINATIONS_KEY=${getPollinationsKey()}",
                 "TOGETHER_KEY=${getTogetherKey()}",
                 "CF_ACCOUNT_ID=${getCfAccountId()}",
-                "CF_API_TOKEN=${getCfApiToken()}",
-                "FAL_KEY=${getFalKey()}",
-                "SEGMIND_KEY=${getSegmindKey()}",
-                "HERE_API_KEY=${getHereKey()}",
-                "GROQ_KEY=${getGroqKey()}",
-                "OPENROUTER_KEY=${getOpenRouterKey()}",
-                "AGNES_KEY=${getAgnesKey()}",
+                "CF_API_TOKEN=${getSecret("cf_api_token").orEmpty()}",
+                "FAL_KEY=${getSecret("fal_key").orEmpty()}",
+                "SEGMIND_KEY=${getSecret("segmind_key").orEmpty()}",
+                "HERE_API_KEY=${getSecret("here_api_key").orEmpty()}",
+                "GROQ_KEY=${getSecret("groq_key").orEmpty()}",
+                "OPENROUTER_KEY=${getSecret("openrouter_key").orEmpty()}",
+                "AGNES_KEY=${getSecret("agnes_key").orEmpty()}",
+                "GROQ_BASE_URL=${getGroqBaseUrl()}",
+                "OPENROUTER_BASE_URL=${getOpenRouterBaseUrl()}",
                 "AGNES_BASE_URL=${getAgnesBaseUrl()}",
+                "AGNES_VIDEO_MODEL=${getAgnesVideoModel()}",
+                "IMAGE_ENGINES_ORDER=${getImageEnginesOrder().joinToString(",")}",
                 "GEMMA_MODEL_PATH=${getLocalModelPath()}",
                 "MEDICAL_DB_PATH=${getMedicalDbPath()}",
                 "PINNED_SKILLS=${getPinnedSkillIds().joinToString(",")}",
@@ -234,6 +312,10 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
             map["AGNES_BASE_URL"]?.takeIf { it.isNotBlank() }?.let { putSecret("agnes_base_url", it) }
 
             val ed = prefs.edit()
+            map["GROQ_BASE_URL"]?.takeIf { it.isNotBlank() }?.let { ed.putString("groq_base_url", it) }
+            map["OPENROUTER_BASE_URL"]?.takeIf { it.isNotBlank() }?.let { ed.putString("openrouter_base_url", it) }
+            map["AGNES_VIDEO_MODEL"]?.takeIf { it.isNotBlank() }?.let { ed.putString("agnes_video_model", it) }
+            map["IMAGE_ENGINES_ORDER"]?.takeIf { it.isNotBlank() }?.let { ed.putString("image_engines_order", it) }
             map["EXEC_MODE"]?.let { ed.putString("exec_mode", it) }
             map["THEME_MODE"]?.let { ed.putString("theme_mode", it) }
             map["GEMMA_MODEL_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("gemma_model_path", it) }
@@ -256,6 +338,11 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     companion object {
         const val DEFAULT_GEMMA_PATH = "/storage/emulated/0/Download/IA_Pirate/models/Google/Gemma-4/litertlm/gemma-4-E4B-it-gpu.litertlm"
         const val DEFAULT_MEDICAL_DB = "/storage/emulated/0/Download/BDDs/medical_fts.db"
+        const val DEFAULT_GROQ_URL = "https://api.groq.com/openai/v1"
+        const val DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1"
+        const val DEFAULT_AGNES_URL = "https://apihub.agnes-ai.com"
+        const val DEFAULT_AGNES_VIDEO_MODEL = "agnes-video-2.5-flash"
+        const val DEFAULT_IMAGE_ENGINES = "CF_FLUX,FAL_FLUX,SEGMIND_FLUX,HF_API_FLUX,POLLI_SANA,HF_FLUX_SCHNELL,AI_HORDE,HF_SD35,HF_FLUX_MERGED,HF_FLUX_DEV"
         val DEFAULT_PINNED_SKILLS = setOf(
             "gemini_quota_diag",
             "device_health",

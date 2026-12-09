@@ -1,8 +1,9 @@
 package com.bennoura.laya.ui.screens
 
 import android.Manifest
-import android.graphics.BitmapFactory
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -10,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -90,6 +92,8 @@ fun AssistantScreen(vm: LayaViewModel) {
     val savedChats by vm.savedChats.collectAsState()
     val memEnabled by vm.memoryEnabled.collectAsState()
     val memTraces by vm.memoryTraces.collectAsState()
+    val allSkills by vm.allSkills.collectAsState()
+    val folderStats by vm.folderStats.collectAsState()
     val busy by vm.busy.collectAsState()
     val prog by vm.progressText.collectAsState()
     val execMode by vm.execMode.collectAsState()
@@ -103,15 +107,23 @@ fun AssistantScreen(vm: LayaViewModel) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val funnelListState = rememberLazyListState()
 
     var input by remember { mutableStateOf("") }
     var showSaved by remember { mutableStateOf(false) }
     var showMemory by remember { mutableStateOf(false) }
+    var showToolsModal by remember { mutableStateOf(false) }
     var editingIdx by remember { mutableStateOf<Int?>(null) }
     var editingText by remember { mutableStateOf("") }
 
     val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.attachUris(uris)
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        vm.onCameraPhotoCaptured(ok)
+    }
+    val cameraPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.createCameraTempUri(ctx)?.let { cameraLauncher.launch(it) }
     }
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.toggleVoicePushToTalk()
@@ -119,6 +131,9 @@ fun AssistantScreen(vm: LayaViewModel) {
 
     LaunchedEffect(chat.size) {
         if (chat.isNotEmpty()) listState.animateScrollToItem(chat.lastIndex)
+    }
+    LaunchedEffect(skillFunnel) {
+        if (skillFunnel != null) funnelListState.scrollToItem(0)
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
@@ -133,10 +148,11 @@ fun AssistantScreen(vm: LayaViewModel) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item { FilterChip(selected = webSearch, onClick = { vm.toggleWebSearch() }, label = { Text("🌐 Web") }) }
             item { AssistChip(onClick = { editingIdx = null; vm.newConversation() }, label = { Text("+ Nouvelle") }) }
-            item { AssistChip(onClick = { vm.saveConversationToDb() }, label = { Text("Sauver BDD") }) }
+            item { AssistChip(onClick = { showToolsModal = true }, label = { Text("🧰 Outils (${allSkills.count { it.isNative || it.isDynamic }})") }) }
             item { FilterChip(selected = memEnabled, onClick = { vm.toggleMemoryEnabled() }, label = { Text("🧠 Mémoire") }) }
             item { AssistChip(onClick = { vm.memorizeCurrentChat() }, enabled = !busy && chat.isNotEmpty(), label = { Text("🧠 Mémoriser") }) }
             item { AssistChip(onClick = { vm.refreshMemoryTraces(); showMemory = true }, label = { Text("Traces (${memTraces.size})") }) }
+            item { AssistChip(onClick = { vm.saveConversationToDb() }, label = { Text("Sauver BDD") }) }
             item { AssistChip(onClick = { showSaved = true }, label = { Text("Archives (${savedChats.size})") }) }
             item { AssistChip(onClick = { vm.speakLastAnswer() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(16.dp)) }, label = { Text("Lire") }) }
             item {
@@ -227,6 +243,12 @@ fun AssistantScreen(vm: LayaViewModel) {
                             if (editingIdx == index) {
                                 OutlinedTextField(editingText, { editingText = it }, Modifier.fillMaxWidth(), maxLines = 4)
                             } else {
+                                item.videoPath?.let { vidPath ->
+                                    OutlinedButton(
+                                        onClick = { vm.openFile(ctx, vidPath, "video/mp4") },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                    ) { Text("🎬 Ouvrir Vidéo (.mp4)") }
+                                }
                                 item.imagePath?.let { imgPath ->
                                     val bmp = remember(imgPath) {
                                         runCatching {
@@ -251,17 +273,12 @@ fun AssistantScreen(vm: LayaViewModel) {
                                 }
                                 item.webContext?.let { webCtx ->
                                     var showWeb by remember { mutableStateOf(false) }
-                                    TextButton(
-                                        onClick = { showWeb = !showWeb },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                                    ) {
+                                    TextButton(onClick = { showWeb = !showWeb }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
                                         Text(if (showWeb) "🌐 Masquer sources Web ▲" else "🌐 Voir sources Web envoyées ▼", style = MaterialTheme.typography.labelSmall)
                                     }
                                     if (showWeb) {
                                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                                            SelectionContainer {
-                                                Text(webCtx, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(8.dp))
-                                            }
+                                            SelectionContainer { Text(webCtx, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(8.dp)) }
                                         }
                                     }
                                 }
@@ -297,9 +314,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                                                     }
                                                     if (!collapsed) {
                                                         HorizontalDivider()
-                                                        SelectionContainer {
-                                                            Text(part.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
-                                                        }
+                                                        SelectionContainer { Text(part.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp)) }
                                                     }
                                                 }
                                             }
@@ -316,9 +331,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                 SmallFloatingActionButton(
                     onClick = { scope.launch { listState.animateScrollToItem(chat.lastIndex) } },
                     modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                ) {
-                    Icon(Icons.Default.KeyboardArrowDown, "Aller en bas")
-                }
+                ) { Icon(Icons.Default.KeyboardArrowDown, "Aller en bas") }
             }
         }
 
@@ -334,10 +347,15 @@ fun AssistantScreen(vm: LayaViewModel) {
             ) {
                 Column(Modifier.padding(10.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("🎯 Entonnoir (${funnel.questions.size} questions • obligatoires)", style = MaterialTheme.typography.labelLarge)
-                        IconButton(onClick = { vm.cancelSkillFunnel() }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.Close, "Annuler", Modifier.size(16.dp)) }
+                        Text("🎯 Précision (${funnel.questions.size} questions)", style = MaterialTheme.typography.labelLarge)
+                        Row {
+                            TextButton(onClick = { vm.forceResolveFunnelNow() }, enabled = !busy, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                                Text("⚡ Lancer", style = MaterialTheme.typography.labelSmall)
+                            }
+                            IconButton(onClick = { vm.cancelSkillFunnel() }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.Close, "Annuler", Modifier.size(16.dp)) }
+                        }
                     }
-                    LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(state = funnelListState, modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         itemsIndexed(funnel.questions, key = { _, q -> q.id }) { idx, q ->
                             val isMissing = selectedMap[q.id].isNullOrEmpty() && customNotes[q.id]?.trim().isNullOrEmpty()
                             Column {
@@ -361,11 +379,8 @@ fun AssistantScreen(vm: LayaViewModel) {
                                         Modifier.fillMaxWidth().clickable { toggleOpt() }.padding(vertical = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (q.allowMultiple) {
-                                            Checkbox(checked = chosen, onCheckedChange = { toggleOpt() }, modifier = Modifier.size(28.dp))
-                                        } else {
-                                            RadioButton(selected = chosen, onClick = { toggleOpt() }, modifier = Modifier.size(28.dp))
-                                        }
+                                        if (q.allowMultiple) Checkbox(checked = chosen, onCheckedChange = { toggleOpt() }, modifier = Modifier.size(28.dp))
+                                        else RadioButton(selected = chosen, onClick = { toggleOpt() }, modifier = Modifier.size(28.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text(opt, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                                     }
@@ -374,7 +389,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                                     value = customNotes[q.id].orEmpty(),
                                     onValueChange = { customNotes[q.id] = it },
                                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                                    placeholder = { Text("Précision libre (ou réponse personnalisée)...", style = MaterialTheme.typography.labelSmall) },
+                                    placeholder = { Text("Précision libre (ex: nombre, style)...", style = MaterialTheme.typography.labelSmall) },
                                     singleLine = true
                                 )
                             }
@@ -409,19 +424,10 @@ fun AssistantScreen(vm: LayaViewModel) {
                         Text("Tout retirer", style = MaterialTheme.typography.labelSmall)
                     }
                 }
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
-                ) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
                     itemsIndexed(atts, key = { _, a -> a.id }) { idx, p ->
-                        Card(
-                            modifier = Modifier.width(156.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                        ) {
-                            Row(
-                                Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp, end = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                        Card(modifier = Modifier.width(156.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                            Row(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 val icon = when {
                                     p.mimeType.startsWith("image/") -> Icons.Default.Image
                                     p.mimeType.startsWith("audio/") -> Icons.Default.Audiotrack
@@ -432,22 +438,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                                 Icon(icon, null, Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(p.displayName, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                                IconButton(onClick = { vm.removePendingAttachment(idx) }, modifier = Modifier.size(24.dp)) {
-                                    Icon(Icons.Default.Close, "Retirer", Modifier.size(14.dp))
-                                }
-                            }
-                        }
-                    }
-                    if (atts.size < 40) {
-                        item {
-                            OutlinedCard(
-                                onClick = { attachPicker.launch(arrayOf("*/*")) },
-                                modifier = Modifier.height(34.dp)
-                            ) {
-                                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                                    Text("Ajouter", style = MaterialTheme.typography.labelSmall)
-                                }
+                                IconButton(onClick = { vm.removePendingAttachment(idx) }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.Close, "Retirer", Modifier.size(14.dp)) }
                             }
                         }
                     }
@@ -455,17 +446,25 @@ fun AssistantScreen(vm: LayaViewModel) {
             }
         }
 
-        Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) {
-                BadgedBox(badge = { if (atts.isNotEmpty()) Badge { Text("${atts.size}") } }) {
-                    Icon(Icons.Default.AttachFile, "Joindre fichiers")
-                }
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }, modifier = Modifier.size(36.dp)) {
+                BadgedBox(badge = { if (atts.isNotEmpty()) Badge { Text("${atts.size}") } }) { Icon(Icons.Default.AttachFile, "Joindre fichiers") }
             }
+            IconButton(
+                onClick = {
+                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        vm.createCameraTempUri(ctx)?.let { cameraLauncher.launch(it) }
+                    } else {
+                        cameraPerm.launch(Manifest.permission.CAMERA)
+                    }
+                },
+                modifier = Modifier.size(36.dp)
+            ) { Icon(Icons.Default.CameraAlt, "Caméra directe") }
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text(if (activeSkill != null) "Répondre à ${activeSkill!!.name}..." else "Message multimodal...") },
+                placeholder = { Text(if (activeSkill != null) "Répondre à ${activeSkill!!.name}..." else "Demande en langage naturel...") },
                 maxLines = 3
             )
             if (busy) {
@@ -474,6 +473,40 @@ fun AssistantScreen(vm: LayaViewModel) {
                 Button(onClick = { val q = input; input = ""; vm.sendChatMessage(q) }, enabled = input.isNotBlank() || atts.isNotEmpty()) { Text("Go") }
             }
         }
+    }
+
+    if (showToolsModal) {
+        val activeList = allSkills.filter { it.isNative || it.isDynamic }
+        AlertDialog(
+            onDismissRequest = { showToolsModal = false },
+            title = { Text("Outils & Stockage LayaOmni") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Stockage : ${folderStats.joinToString(" • ") { "${it.name}:${it.fileCount}" }}", style = MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.purgeRamAndTemp() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("Purger RAM/Temp") }
+                        OutlinedButton(onClick = { vm.syncSkillsFromDisk() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("Sync Skills/") }
+                    }
+                    HorizontalDivider()
+                    LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(activeList, key = { it.id }) { sk ->
+                            Card(onClick = { showToolsModal = false; vm.activateSkillInChat(sk) }, modifier = Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${sk.name} [${if (sk.isNative) "NATIF" else "DYNAMIQUE"}]", style = MaterialTheme.typography.labelLarge)
+                                        Text(sk.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (sk.isDynamic) {
+                                        IconButton(onClick = { vm.deleteDynamicSkill(sk.id) }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Delete, "Supprimer", Modifier.size(16.dp)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showToolsModal = false }) { Text("Fermer") } }
+        )
     }
 
     if (showMemory) {
@@ -485,10 +518,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                 Column(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(newCont, { newCont = it }, Modifier.weight(1f), label = { Text("Ajouter un souvenir / fait") }, maxLines = 2)
-                        Button(onClick = {
-                            vm.addManualMemoryTrace("Note", "", "ACTIF", newCont)
-                            newCont = ""
-                        }, enabled = newCont.isNotBlank()) { Text("+") }
+                        Button(onClick = { vm.addManualMemoryTrace("Note", "", "ACTIF", newCont); newCont = "" }, enabled = newCont.isNotBlank()) { Text("+") }
                     }
                     Text("Appuie sur un souvenir pour basculer ACTIF ↔ ABANDONNÉ :", style = MaterialTheme.typography.labelSmall)
                     HorizontalDivider()
@@ -497,10 +527,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                             val isActive = tr.statut.uppercase() == "ACTIF"
                             Card(
                                 onClick = { vm.toggleMemoryTraceStatus(tr.rowId) },
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isActive) MaterialTheme.colorScheme.secondaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant
-                                ),
+                                colors = CardDefaults.cardColors(containerColor = if (isActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -509,9 +536,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                                         if (tr.entites.isNotBlank()) Text("Entités : ${tr.entites}", style = MaterialTheme.typography.labelSmall)
                                         Text(tr.contenu, style = MaterialTheme.typography.bodySmall)
                                     }
-                                    IconButton(onClick = { vm.deleteMemoryTrace(tr.rowId) }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Default.Delete, "Supprimer", Modifier.size(16.dp))
-                                    }
+                                    IconButton(onClick = { vm.deleteMemoryTrace(tr.rowId) }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Delete, "Supprimer", Modifier.size(16.dp)) }
                                 }
                             }
                         }
@@ -531,18 +556,13 @@ fun AssistantScreen(vm: LayaViewModel) {
             text = {
                 LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     itemsIndexed(savedChats, key = { _, sc -> sc.id }) { _, sc ->
-                        Card(
-                            onClick = { previewArchive = sc },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        Card(onClick = { previewArchive = sc }, modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(sc.title, style = MaterialTheme.typography.titleSmall)
                                     Text(sc.markdownBody.take(110), style = MaterialTheme.typography.bodySmall)
                                 }
-                                IconButton(onClick = { vm.deleteSavedChat(sc) }, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Default.Delete, "Supprimer archive", Modifier.size(18.dp))
-                                }
+                                IconButton(onClick = { vm.deleteSavedChat(sc) }, modifier = Modifier.size(30.dp)) { Icon(Icons.Default.Delete, "Supprimer archive", Modifier.size(18.dp)) }
                             }
                         }
                     }
@@ -558,22 +578,13 @@ fun AssistantScreen(vm: LayaViewModel) {
             title = { Text(sc.title) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    item {
-                        SelectionContainer {
-                            Text(chatMdStyled(sc.markdownBody), style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+                    item { SelectionContainer { Text(chatMdStyled(sc.markdownBody), style = MaterialTheme.typography.bodySmall) } }
                 }
             },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextButton(onClick = { vm.copyText(ctx, sc.title, sc.markdownBody) }) { Text("Copier") }
-                    Button(onClick = {
-                        val target = sc
-                        previewArchive = null
-                        showSaved = false
-                        vm.loadSavedChatIntoChat(target)
-                    }) { Text("Charger") }
+                    Button(onClick = { val target = sc; previewArchive = null; showSaved = false; vm.loadSavedChatIntoChat(target) }) { Text("Charger") }
                 }
             },
             dismissButton = { TextButton(onClick = { previewArchive = null }) { Text("Fermer") } }

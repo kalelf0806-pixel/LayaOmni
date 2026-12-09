@@ -27,9 +27,32 @@ import com.bennoura.laya.core.security.AppThemeMode
 import com.bennoura.laya.ui.screens.*
 
 class MainActivity : ComponentActivity() {
+    private val pendingIncomingIntent = mutableStateOf<Intent?>(null)
+
+    private fun extractSharedUri(intent: Intent?): Uri? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            Intent.ACTION_VIEW -> intent.data
+            else -> null
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingIncomingIntent.value = intent
+    }
+
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingIncomingIntent.value = intent
         val container = (application as LayaApplication).container
         setContent {
             val vm: LayaViewModel = viewModel(factory = LayaViewModel.factory(container, applicationContext))
@@ -37,6 +60,7 @@ class MainActivity : ComponentActivity() {
             val hasFiles by vm.hasAllFilesAccess.collectAsState()
             val ctx = LocalContext.current
             val lifecycleOwner = LocalLifecycleOwner.current
+            val incoming by pendingIncomingIntent
 
             DisposableEffect(lifecycleOwner) {
                 val obs = LifecycleEventObserver { _, event ->
@@ -61,6 +85,15 @@ class MainActivity : ComponentActivity() {
                 val msg by vm.statusMessage.collectAsState()
                 val busy by vm.busy.collectAsState()
                 val snackbarHostState = remember { SnackbarHostState() }
+
+                LaunchedEffect(incoming) {
+                    val uri = extractSharedUri(incoming)
+                    if (uri != null) {
+                        tab = 0
+                        vm.handleIncomingZipUri(uri)
+                        pendingIncomingIntent.value = null
+                    }
+                }
 
                 LaunchedEffect(msg) { msg?.let { snackbarHostState.showSnackbar(it); vm.clearStatus() } }
 
@@ -88,7 +121,7 @@ class MainActivity : ComponentActivity() {
                             NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.AutoMirrored.Filled.Chat, null) }, label = { Text("Laya") })
                             NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.Work, null) }, label = { Text("Emploi") })
                             NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.Science, null) }, label = { Text("Science") })
-                            NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Default.Build, null) }, label = { Text("Outils") })
+                            NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Default.MedicalServices, null) }, label = { Text("Médical") })
                             NavigationBarItem(tab == 4, { tab = 4 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Système") })
                         }
                     }
@@ -119,7 +152,7 @@ class MainActivity : ComponentActivity() {
                                 0 -> AssistantScreen(vm)
                                 1 -> CareerScreen(vm)
                                 2 -> ScienceScreen(vm)
-                                3 -> DirectoryScreen(vm, onOpenAssistant = { tab = 0 })
+                                3 -> MedicalScreen(vm)
                                 4 -> SettingsScreen(vm)
                             }
                         }

@@ -54,14 +54,13 @@ data class MarkovPairStats(
     val lastHttpCode: Int = 0
 ) {
     fun reliabilityProb(nowMs: Long = System.currentTimeMillis()): Double {
-        // Decroissance temporelle des echecs apres 3 min (aucune quarantaine permanente)
         val effFail = if (lastFailureMs > 0L && (nowMs - lastFailureMs) > 180_000L) (failures / 3) else failures
         return (successes + 1.0) / (successes + effFail + 2.0)
     }
 
     fun markovScore(nowMs: Long = System.currentTimeMillis()): Double {
         val p = reliabilityProb(nowMs)
-        val speedBonus = (6_000.0 - lastLatencyMs.coerceIn(150L, 6_000L)) / 40.0 // 0..150 pts
+        val speedBonus = (6_000.0 - lastLatencyMs.coerceIn(150L, 6_000L)) / 40.0
         val recentFailPenalty = if (lastFailureMs > lastSuccessMs && (nowMs - lastFailureMs) < 90_000L) -500.0 else 0.0
         val verifiedBonus = if (successes > 0 && lastHttpCode == 200) 400.0 else 0.0
         return (p * 1200.0) + speedBonus + verifiedBonus + recentFailPenalty
@@ -77,6 +76,7 @@ class DynamicModelDiscovery(
     private val probeClient = http.newBuilder().readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
 
     private val cacheByKey = ConcurrentHashMap<String, Pair<Long, List<DiscoveredModel>>>()
+    private val openAiCache = ConcurrentHashMap<String, Pair<Long, List<DiscoveredModel>>>()
     @Volatile var liveAudioModels: List<String> = emptyList()
         private set
     @Volatile var activeApiVersions: List<String> = listOf("v1alpha", "v1beta", "v1")
@@ -101,7 +101,6 @@ class DynamicModelDiscovery(
                     val map = json.decodeFromString<Map<String, MarkovPairStats>>(raw)
                     markovStats.putAll(map)
                 }.onFailure {
-                    // Compatibilite avec ancien format booleen
                     val obj = json.parseToJsonElement(raw).jsonObject
                     obj.forEach { (k, v) ->
                         v.jsonPrimitive.booleanOrNull?.let { ok ->
@@ -118,6 +117,7 @@ class DynamicModelDiscovery(
 
     fun invalidateAllCaches() {
         cacheByKey.clear()
+        openAiCache.clear()
         lastVersionScanMs = 0L
         lastMarkovRefreshMs = 0L
     }
@@ -266,9 +266,6 @@ class DynamicModelDiscovery(
         return "flash" in low || "pro" in low || "gemma" in low
     }
 
-    /**
-     * Decouverte 0-token en PARALLELE sur toutes les cles API.
-     */
     suspend fun discoverAllKeysParallel(apiKeys: List<String>, forceRefresh: Boolean = false): List<List<DiscoveredModel>> =
         withContext(Dispatchers.IO) {
             if (apiKeys.isEmpty()) return@withContext emptyList()
@@ -406,10 +403,6 @@ class DynamicModelDiscovery(
         }
     }
 
-    /**
-     * Vraie Sonde Multi-Cles Parallele : interroge TOUTES les cles et TOUS les modeles en parallele,
-     * mesure la latence reelle et met a jour la Chaine de Markov.
-     */
     suspend fun probeAllKeysMatrix(
         apiKeys: List<String>,
         keyHasher: (String) -> String,
@@ -522,11 +515,93 @@ class DynamicModelDiscovery(
 
     suspend fun discoverOpenAiCompatModels(baseUrl: String, apiKey: String?): List<String> = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank()) return@withContext emptyList()
-        val reqB = Request.Builder().url("${baseUrl.trimEnd('/')}/models")
+        val cleanBase = normalizeOpenAiBaseUrl(baseUrl)
+        val reqB = Request.Builder().url("$cleanBase/models")
         if (!apiKey.isNullOrBlank()) reqB.addHeader("Authorization", "Bearer ${apiKey.trim()}")
-        val raw = runCatching { http.newCall(reqB.build()).execute().use { if (it.isSuccessful) it.body?.string() else null } }.getOrNull() ?: return@withContext emptyList()
+        val raw = runCatching { probeClient.newCall(reqB.build()).execute().use { if (it.isSuccessful) it.body?.string() else null } }.getOrNull() ?: return@withContext emptyList()
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@withContext emptyList()
         root["data"]?.jsonArray.orEmpty().mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.content }.sorted()
+    }
+
+    suspend fun discoverOpenAiCompatDiscovered(
+        providerTag: String,
+        baseUrl: String,
+        apiKey: String?,
+        filterFreeOnly: Boolean = false,
+        forceRefresh: Boolean = false
+    ): List<DiscoveredModel> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank() || apiKey.isNullOrBlank()) return@withContext emptyList()
+        val cleanBase = normalizeOpenAiBaseUrl(baseUrl)
+        val cacheKey = "$providerTag|$cleanBase|$filterFreeOnly"
+        val now = System.currentTimeMillis()
+        val cached = openAiCache[cacheKey]
+        if (!forceRefresh && cached != null && (now - cached.first) < 900_000L && cached.second.isNotEmpty()) {
+            return@withContext sortOpenAiModels(providerTag, cached.second, now)
+        }
+
+        val req = Request.Builder()
+            .url("$cleanBase/models")
+            .addHeader("Authorization", "Bearer ${apiKey.trim()}")
+            .build()
+        val raw = runCatching {
+            probeClient.newCall(req).execute().use { if (it.isSuccessful) it.body?.string() else null }
+        }.getOrNull() ?: return@withContext emptyList()
+
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@withContext emptyList()
+        val items = root["data"]?.jsonArray.orEmpty().mapNotNull { el ->
+            val obj = el.jsonObject
+            val id = obj["id"]?.jsonPrimitive?.content?.trim().orEmpty()
+            if (id.isBlank()) return@mapNotNull null
+            val low = id.lowercase()
+            if (filterFreeOnly && !low.endsWith(":free")) return@mapNotNull null
+            if (Regex("(whisper|tts|guard|embed|moderation|audio|image|vision-preview)", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+                return@mapNotNull null
+            }
+            val ctxLen = obj["context_window"]?.jsonPrimitive?.intOrNull
+                ?: obj["context_length"]?.jsonPrimitive?.intOrNull
+                ?: 32_768
+            val outLen = obj["max_completion_tokens"]?.jsonPrimitive?.intOrNull
+                ?: obj["top_provider"]?.jsonObject?.get("max_completion_tokens")?.jsonPrimitive?.intOrNull
+                ?: 4_096
+            DiscoveredModel(
+                id = id,
+                displayName = obj["name"]?.jsonPrimitive?.content.orEmpty().ifBlank { id },
+                provider = ProviderKind.OPENAI_COMPAT,
+                apiVersion = providerTag,
+                inputLimit = ctxLen,
+                outputLimit = outLen.coerceIn(1024, 16_384),
+                rpmLimit = 30,
+                tpmLimit = 100_000,
+                rpdLimit = 1_000,
+                minGapMs = 500L,
+                dynamicScore = 0.0,
+                nature = ModelNature.TEXT_CHAT
+            )
+        }
+        if (items.isNotEmpty()) openAiCache[cacheKey] = now to items
+        sortOpenAiModels(providerTag, items, now)
+    }
+
+    private fun sortOpenAiModels(providerTag: String, models: List<DiscoveredModel>, nowMs: Long): List<DiscoveredModel> {
+        return models.map { m ->
+            val mk = getMarkovStats(providerTag, m.id)?.markovScore(nowMs) ?: 600.0
+            val sizeBonus = when {
+                "70b" in m.id.lowercase() || "72b" in m.id.lowercase() -> 40.0
+                "32b" in m.id.lowercase() || "27b" in m.id.lowercase() -> 30.0
+                "8b" in m.id.lowercase() || "9b" in m.id.lowercase() -> 20.0
+                else -> 10.0
+            }
+            m.copy(dynamicScore = mk + sizeBonus)
+        }.sortedByDescending { it.dynamicScore }
+    }
+
+    fun normalizeOpenAiBaseUrl(raw: String): String {
+        val clean = raw.trim().trimEnd('/')
+        return when {
+            clean == "https://groq.com" -> "https://api.groq.com/openai/v1"
+            clean == "https://openrouter.ai" -> "https://openrouter.ai/api/v1"
+            else -> clean
+        }
     }
 
     fun discoverLocalModels(searchRoot: File): List<File> {

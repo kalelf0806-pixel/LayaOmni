@@ -17,6 +17,7 @@ import com.bennoura.laya.core.di.AppContainer
 import com.bennoura.laya.core.hardware.HardwareReport
 import com.bennoura.laya.core.security.*
 import com.bennoura.laya.core.storage.FolderStats
+import com.bennoura.laya.skills.core.FunnelQuestion
 import com.bennoura.laya.skills.core.SkillFunnelStepResult
 import com.bennoura.laya.skills.core.SkillResult
 import com.bennoura.laya.skills.outlook.DeviceAuthChallenge
@@ -32,8 +33,25 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-data class ChatEntry(val isUser: Boolean, val title: String, val body: String, val meta: String = "", val imagePath: String? = null, val audioPath: String? = null, val webContext: String? = null, val filePathToOpen: String? = null)
-data class PendingAttachment(val id: String = UUID.randomUUID().toString(), val displayName: String, val file: File?, val mimeType: String, val extractedText: String? = null)
+data class ChatEntry(
+    val isUser: Boolean,
+    val title: String,
+    val body: String,
+    val meta: String = "",
+    val imagePath: String? = null,
+    val audioPath: String? = null,
+    val webContext: String? = null,
+    val filePathToOpen: String? = null,
+    val videoPath: String? = null
+)
+
+data class PendingAttachment(
+    val id: String = UUID.randomUUID().toString(),
+    val displayName: String,
+    val file: File?,
+    val mimeType: String,
+    val extractedText: String? = null
+)
 
 data class QuotaModelRow(
     val id: String, val usedToday: Int, val rpdLimit: Int, val remaining: Int, val blocked: Boolean, val cooldownSec: Int,
@@ -55,6 +73,8 @@ data class QuotaDashboardState(
     val pacificDay: String, val nextResetEpochMs: Long, val nextResetParisLabel: String, val keys: List<QuotaKeySummary>,
     val liveAudioModels: List<String>, val mediaModelsSummary: String = "", val loading: Boolean = false
 )
+
+private enum class FunnelMode { FORGE_TOOL, CLARIFY_REQUEST }
 
 class LayaViewModel(private val c: AppContainer, private val appContext: Context) : ViewModel() {
     val jobs: StateFlow<List<JobEntity>> = c.db.jobDao().observeActiveJobs().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -87,10 +107,12 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _pendingAttachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
     val pendingAttachments: StateFlow<List<PendingAttachment>> = _pendingAttachments.asStateFlow()
     private val _activeSkill = MutableStateFlow<SkillEntity?>(null)
+    val activeSkill: StateFlow<SkillEntity?> = _activeSkill.asStateFlow()
     private val _skillFunnel = MutableStateFlow<SkillFunnelStepResult?>(null)
     val skillFunnel: StateFlow<SkillFunnelStepResult?> = _skillFunnel.asStateFlow()
     private val funnelHistory = mutableListOf<String>()
-    val activeSkill: StateFlow<SkillEntity?> = _activeSkill.asStateFlow()
+    private var funnelMode = FunnelMode.FORGE_TOOL
+    private var funnelOriginalQuery = ""
     private val _pinnedSkillIds = MutableStateFlow(c.vault.getPinnedSkillIds())
     val pinnedSkillIds: StateFlow<Set<String>> = _pinnedSkillIds.asStateFlow()
     private val _quotaDashboard = MutableStateFlow<QuotaDashboardState?>(null)
@@ -107,12 +129,6 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val memoryEnabled: StateFlow<Boolean> = _memoryEnabled.asStateFlow()
     private val _memoryTraces = MutableStateFlow<List<MemoryTrace>>(emptyList())
     val memoryTraces: StateFlow<List<MemoryTrace>> = _memoryTraces.asStateFlow()
-    private val _toolResult = MutableStateFlow<ChatEntry?>(null)
-    val toolResult: StateFlow<ChatEntry?> = _toolResult.asStateFlow()
-    private val _activeDirectorySkill = MutableStateFlow<SkillEntity?>(null)
-    val activeDirectorySkill: StateFlow<SkillEntity?> = _activeDirectorySkill.asStateFlow()
-    private val _toolConversation = MutableStateFlow<List<ChatEntry>>(emptyList())
-    val toolConversation: StateFlow<List<ChatEntry>> = _toolConversation.asStateFlow()
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
     private val _isRecordingVoice = MutableStateFlow(false)
@@ -142,6 +158,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _medicalAiExplanation = MutableStateFlow<String?>(null)
     val medicalAiExplanation: StateFlow<String?> = _medicalAiExplanation.asStateFlow()
     private var activeTaskJob: Job? = null
+    private var pendingCameraFile: File? = null
 
     init {
         viewModelScope.launch(Dispatchers.IO) { _folderStats.value = c.storageGuard.inspectSubfolders() }
@@ -157,6 +174,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         c.voiceEngine.stopAndRelease()
         if (!_busy.value) c.localGemma.unload()
     }
+
     fun getVaultSnapshot() = c.vault
     private fun checkAllFilesAccess() = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 
@@ -203,23 +221,21 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun newConversation() {
         _chat.value = emptyList(); clearAllPendingAttachments(); c.localGemma.resetConversation()
-        _activeSkill.value = null; _statusMessage.value = "Nouvelle discussion démarrée."
+        _activeSkill.value = null; _skillFunnel.value = null; _statusMessage.value = "Nouvelle discussion démarrée."
     }
 
     fun activateSkillInChat(skill: SkillEntity) {
         _activeSkill.value = skill
-        if (_activeDirectorySkill.value?.id == skill.id && _toolConversation.value.isNotEmpty()) _chat.value = _toolConversation.value
         _statusMessage.value = "Skill actif : ${skill.name}."
     }
 
     fun exitActiveSkill() {
         val prev = _activeSkill.value?.name
         if (_busy.value) activeTaskJob?.cancel()
-        _busy.value = false; _activeSkill.value = null; _activeDirectorySkill.value = null; _toolConversation.value = emptyList(); _toolResult.value = null
+        _busy.value = false; _activeSkill.value = null
         _statusMessage.value = if (prev != null) "Sorti du skill « $prev »." else "Skill fermé."
     }
 
-    fun clearToolResult() { _toolResult.value = null; _activeDirectorySkill.value = null; _toolConversation.value = emptyList() }
     fun probeLiveModels(silent: Boolean = false) {
         val keys = c.vault.getGeminiApiKeys()
         if (keys.isEmpty()) { if (!silent) _statusMessage.value = "Aucune clé API Gemini."; return }
@@ -296,14 +312,41 @@ $transcript"""
             _progressText.value = null; _busy.value = false
         }
     }
+
     private data class LocalDecisionResult(val skillId: String, val skillArg: String, val needsLlmFollowUp: Boolean)
 
+    /**
+     * Étape 1 : Orchestrateur algorithmique 0-token en langage naturel (sans préfixes rigides).
+     */
     private fun evaluateLocalDecisionEngine(rawQuery: String): LocalDecisionResult? {
         val q = rawQuery.trim()
+        val low = q.lowercase()
         if (q.isBlank()) return null
-        val unitRx = Regex("""^[-0-9.,]+\s+(dbm|mw|w|bar|pa|psi|deg|rad|c|°c|f|°f|k|mbps|mo/s|go|gb|mo|mb|km/h|m/s)\s+(?:en|to|->|vers)\s+(dbm|mw|w|bar|pa|psi|deg|rad|c|°c|f|°f|k|mbps|mo/s|go|gb|mo|mb|km/h|m/s)$""", RegexOption.IGNORE_CASE)
+
+        val unitRx = Regex("""[-0-9.,]+\s+(dbm|mw|w|bar|pa|psi|deg|rad|c|°c|f|°f|k|mbps|mo/s|go|gb|mo|mb|km/h|m/s)\s+(?:en|to|->|vers)\s+(dbm|mw|w|bar|pa|psi|deg|rad|c|°c|f|°f|k|mbps|mo/s|go|gb|mo|mb|km/h|m/s)""", RegexOption.IGNORE_CASE)
         if ((Regex("""^[-+*/^()0-9.,\s]+$""").matches(q) && q.any { it in "+-*/^" } && q.any { it.isDigit() }) || unitRx.containsMatchIn(q)) {
             return LocalDecisionResult("math_calc", q, false)
+        }
+        if (Regex("""\b(d[eé]zippe|dezippe|unzip|d[eé]compresse|compresse\s+en\s+zip)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low) || (".zip" in low && "lis" !in low)) {
+            return LocalDecisionResult("zip_extractor", q, false)
+        }
+        if (Regex("""\b(calendrier\s+agricole|agriculture|semer|planter|repiquer|r[eé]colter|tailler|parcelle)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+            return LocalDecisionResult("agri_farm", q, false)
+        }
+        if (Regex("""\b(navigue|itin[eé]raire|am[eè]ne-moi|emm[eè]ne-moi|here\s+wego|trajet\s+gps)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+            return LocalDecisionResult("here_navigation", q, false)
+        }
+        if (Regex("""\b(quel\s+temps|m[eé]t[eé]o)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low) && q.split(Regex("\\s+")).size <= 8) {
+            return LocalDecisionResult("weather_now", q, false)
+        }
+        if (Regex("""\b([eé]tat\s+(?:du\s+)?syst[eè]me|sant[eé]\s+syst[eè]me|ram\s+libre)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+            return LocalDecisionResult("device_health", "", false)
+        }
+        if (Regex("""\b(nettoie|purge|vide)\b.{0,20}\b(ram|cache|temp)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+            return LocalDecisionResult("storage_cleaner", "", false)
+        }
+        if (Regex("""\b(lis|lit|lire|ouvre|ouvrir|renomme|supprime|lister|cherche)\b.{0,25}\b(fichier|dossier|layaomni|\.md|\.txt|\.py|\.kt|\.json|\.csv)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+            return LocalDecisionResult("laya_files", q, false)
         }
         return null
     }
@@ -362,6 +405,7 @@ $transcript"""
             _quotaDashboard.value = QuotaDashboardState(ptDay, nextEpoch, parisLabel, summaries, c.discovery.liveAudioModels, summaryTxt, false)
         }
     }
+
     fun saveConversationToDb() {
         val msgs = _chat.value; if (msgs.isEmpty()) { _statusMessage.value = "Rien à sauvegarder."; return }
         viewModelScope.launch(Dispatchers.IO) {
@@ -371,6 +415,50 @@ $transcript"""
             val file = File(c.storageGuard.chatDir, "chat_${id}.md").apply { writeText("# $title\n\n$md\n", Charsets.UTF_8) }
             c.db.savedChatDao().upsert(SavedChatEntity(id, title, md, file.absolutePath))
             _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "Discussion sauvée !"
+        }
+    }
+
+    fun createCameraTempUri(context: Context): Uri? = runCatching {
+        val f = ephemeralFileFor("camera_${System.currentTimeMillis() / 1000}.jpg")
+        pendingCameraFile = f
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+    }.onFailure { _statusMessage.value = "Erreur caméra : ${it.message}" }.getOrNull()
+
+    fun onCameraPhotoCaptured(success: Boolean) {
+        val f = pendingCameraFile
+        pendingCameraFile = null
+        if (!success || f == null || !f.exists() || f.length() < 500) {
+            f?.delete()
+            return
+        }
+        _pendingAttachments.update { (it + PendingAttachment(displayName = f.name, file = f, mimeType = "image/jpeg")).take(40) }
+        _statusMessage.value = "Photo ajoutée : ${f.name}"
+    }
+
+    fun handleIncomingZipUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _progressText.value = "Décompression ZIP entrant..."
+            c.zipArchiveSkill.extractFromUri(uri, c.storageGuard.unzippedDir)
+                .onSuccess { sum ->
+                    val docs = sum.extractedDocsText.map { (rel, content) ->
+                        PendingAttachment(displayName = "${sum.archiveName}/$rel", file = null, mimeType = "text/plain", extractedText = content)
+                    }
+                    if (docs.isNotEmpty()) _pendingAttachments.update { (it + docs).take(40) }
+                    val preview = sum.extractedFiles.take(15).joinToString("\n") { f -> "- `Unzipped/${sum.archiveName}/${f.relativeTo(sum.destDir).path}`" }
+                    _chat.update {
+                        (it + ChatEntry(
+                            isUser = false,
+                            title = "Archive ZIP extraite : ${sum.archiveName}",
+                            body = "✅ **${sum.extractedFiles.size} fichier(s)** extraits dans `Download/LayaOmni/Unzipped/${sum.archiveName}/`.\n" +
+                                (if (docs.isNotEmpty()) "📄 **${docs.size} document(s) injecté(s) dans le contexte** !\n\n" else "\n") + preview,
+                            meta = "Dézippeur Natif (0-Token)"
+                        )).takeLast(40)
+                    }
+                    _folderStats.value = c.storageGuard.inspectSubfolders()
+                    _statusMessage.value = "ZIP décompressé (${sum.extractedFiles.size} fichiers) !"
+                }
+                .onFailure { _statusMessage.value = "Erreur ZIP : ${it.message}" }
+            _progressText.value = null
         }
     }
 
@@ -403,6 +491,10 @@ $transcript"""
             for (uri in uris.take(slotsLeft)) {
                 val mime = cr.getType(uri) ?: "application/octet-stream"
                 val name = cr.query(uri, null, null, null, null)?.use { cur -> val idx = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (cur.moveToFirst() && idx >= 0) cur.getString(idx) else "fichier" } ?: "fichier"
+                if (mime == "application/zip" || mime == "application/x-zip-compressed" || name.endsWith(".zip", true)) {
+                    handleIncomingZipUri(uri)
+                    continue
+                }
                 runCatching {
                     val att = when {
                         mime == "application/pdf" || name.endsWith(".pdf", true) -> PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = cr.openInputStream(uri)?.use { c.pdfRenderer.extractTextFromPdfStream(it) }.orEmpty().take(3_500_000))
@@ -459,21 +551,26 @@ $transcript"""
             sendChatMessage("Écoute cet enregistrement vocal et réponds directement à l'utilisateur en français.", autoSpeakReply = true)
         }
     }
-    fun sendChatMessage(query: String, autoSpeakReply: Boolean = false) {
+
+    private fun extractRequestedImageCount(query: String): Int {
+        val m = Regex("""\b(\d{1,2})\s+(?:images?|photos?|illustrations?|visuels?|tableaux?)\b""", RegexOption.IGNORE_CASE).find(query)
+        return m?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 20) ?: 1
+    }
+
+    fun sendChatMessage(query: String, autoSpeakReply: Boolean = false, bypassClarification: Boolean = false) {
         val atts = _pendingAttachments.value; val curSkill = _activeSkill.value
         if ((query.isBlank() && atts.isEmpty()) || _busy.value) return
         val qLow = query.trim().lowercase()
-        if (atts.isEmpty() && Regex("""^(cr[eé]e|fabrique|fais|construis|forge|invente).{0,25}(outil|skill|connecteur|module)""").containsMatchIn(qLow)) {
+        if (!bypassClarification && atts.isEmpty() && Regex("""^(cr[eé]e|fabrique|fais|construis|forge|invente)\s+.{0,25}\s+(outil|skill|connecteur|module)\b""").containsMatchIn(qLow)) {
             _chat.update { (it + ChatEntry(true, "Toi", query)).takeLast(40) }
             createDynamicSkill(query)
             return
         }
-        if (atts.isEmpty() && Regex("""^(modifie|am[eé]liore|corrige|mets [àa] jour|adapte).{0,25}(outil|skill)""").containsMatchIn(qLow)) {
+        if (!bypassClarification && atts.isEmpty() && Regex("""^(modifie|am[eé]liore|corrige|mets [àa] jour|adapte)\s+.{0,25}\s+(outil|skill)\b""").containsMatchIn(qLow)) {
             _chat.update { (it + ChatEntry(true, "Toi", query)).takeLast(40) }
             activeTaskJob = viewModelScope.launch {
                 _busy.value = true; _progressText.value = "Mise à jour de l'outil..."
-                val targetHint = curSkill?.id ?: query
-                c.dynamicFactory.modifySkillFromIntent(targetHint, query).onSuccess { sk ->
+                c.dynamicFactory.modifySkillFromIntent(curSkill?.id ?: query, query).onSuccess { sk ->
                     _activeSkill.value = sk
                     _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été modifié et rechargé.")).takeLast(40) }
                 }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur modification", e.message ?: "Échec")).takeLast(40) } }
@@ -481,6 +578,30 @@ $transcript"""
             }
             return
         }
+
+        // Génération dynamique de N photos si l'utilisateur demande explicitement N > 1 photos (zéro nombre en dur)
+        val reqImgCount = if (atts.isEmpty()) extractRequestedImageCount(query) else 1
+        if (reqImgCount > 1) {
+            activeTaskJob?.cancel()
+            activeTaskJob = viewModelScope.launch {
+                _busy.value = true
+                _chat.update { (it + ChatEntry(true, "Toi", query)).takeLast(40) }
+                val cleanImgPrompt = query.replace(Regex("""\b\d{1,2}\s+(images?|photos?|illustrations?|visuels?)\b""", RegexOption.IGNORE_CASE), "une image").trim()
+                for (i in 1..reqImgCount) {
+                    if (!isActive) break
+                    _progressText.value = "Génération image $i/$reqImgCount..."
+                    val r = c.aiRouter.generate("Génère une image : $cleanImgPrompt (variation #$i)", mode = AiMode.FAST_ECONOMY, enableOrchestrator = false)
+                    r.onSuccess { res ->
+                        _chat.update { (it + ChatEntry(false, "Image $i/$reqImgCount", res.text, res.modelUsed, imagePath = res.generatedImagePath)).takeLast(40) }
+                    }.onFailure { e ->
+                        _chat.update { (it + ChatEntry(false, "Erreur image $i/$reqImgCount", e.message ?: "Échec")).takeLast(40) }
+                    }
+                }
+                _progressText.value = null; _busy.value = false
+            }
+            return
+        }
+
         activeTaskJob?.cancel()
         activeTaskJob = viewModelScope.launch {
             _busy.value = true
@@ -507,6 +628,7 @@ $transcript"""
             val userIdentity = if (prof != null && prof.fullName.isNotBlank()) "Utilisateur : ${prof.fullName} | ${prof.contactLine} | ${prof.address}" else ""
             val sysBase = buildString {
                 append(personaText); append("\nDate du jour : ${LocalDate.now()}.")
+                append("\nRÈGLE FICHIERS : Tu disposes d'un accès complet (lecture, recherche find *nom*, création, modification, renommage, suppression) dans Download/LayaOmni/ via laya_files.")
                 if (userIdentity.isNotBlank()) append("\n").append(userIdentity)
                 if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
             }
@@ -535,15 +657,19 @@ $transcript"""
                     _progressText.value = "Decision Offline → $sid..."
                     val sRes = c.skillRegistry.executeSkillById(sid, sArg, c.skillContext)
                     _progressText.value = null
-                    val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Decision Offline"); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", "Decision Offline", filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur ($sid)", sRes.message) }
+                    val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Decision Offline (0-Token)"); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", "Decision Offline (0-Token)", filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur ($sid)", sRes.message) }
                     _chat.update { (it + reply).takeLast(40) }
                 } else {
                     _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
                     val routable = if (!isLocalRun && atts.isEmpty()) allSkills.value.filter { it.isNative || it.isDynamic }.map { RoutableToolSpec(it.id, it.name, it.description) } else emptyList()
-                    val res = c.aiRouter.generate(effectivePrompt, sysBase, if (isLocalRun) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = if (isLocalRun) false else _webSearchEnabled.value, onProgress = { _progressText.value = it }, routableTools = routable, enableOrchestrator = !isLocalRun, routingHintQuery = query.ifBlank { "Analyse les pièces jointes." }, hasAttachments = atts.isNotEmpty())
+                    val res = c.aiRouter.generate(effectivePrompt, sysBase, if (isLocalRun) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = if (isLocalRun) false else _webSearchEnabled.value, onProgress = { _progressText.value = it }, routableTools = routable, enableOrchestrator = !isLocalRun && !bypassClarification, routingHintQuery = query.ifBlank { "Analyse les pièces jointes." }, hasAttachments = atts.isNotEmpty())
                     atts.forEach { it.file?.let { f -> f.delete(); if (f.parentFile?.name?.startsWith("slot_") == true) f.parentFile?.deleteRecursively() } }; _pendingAttachments.value = emptyList()
                     res.onSuccess { r ->
-                        if (!r.preSkillId.isNullOrBlank()) {
+                        if (r.needsClarification) {
+                            _progressText.value = null; _busy.value = false
+                            startClarificationFunnel(query)
+                            return@launch
+                        } else if (!r.preSkillId.isNullOrBlank()) {
                             _progressText.value = "Lecture outil (${r.preSkillId})..."
                             val toolOut = when (val sRes = c.skillRegistry.executeSkillById(r.preSkillId, query, c.skillContext)) { is SkillResult.Markdown -> sRes.content; is SkillResult.Files -> "${sRes.message}\n${sRes.paths.joinToString("\n")}"; is SkillResult.Error -> sRes.message }
                             val finalRes = c.aiRouter.generate("=== RÉSULTAT ${r.preSkillId} ===\n$toolOut\n\nDemande : $query", sysBase, AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, keepLocalConversation = true, enableOrchestrator = false)
@@ -569,37 +695,13 @@ $transcript"""
                             _chat.update { (it + reply).takeLast(40) }
                         } else {
                             _progressText.value = null
-                            _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed)).takeLast(40) }
+                            _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath)).takeLast(40) }
                             if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900))
                         }
                     }.onFailure { e -> _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) } }
                 }
             }
             _hwReport.value = c.hardwareProfiler.inspect(); _busy.value = false
-        }
-    }
-    fun runToolInDirectory(skillId: String, arg: String) {
-        if (_busy.value) return; activeTaskJob?.cancel()
-        activeTaskJob = viewModelScope.launch {
-            _busy.value = true; val sk = c.db.skillDao().getById(skillId); _activeDirectorySkill.value = sk
-            val initTurns = if (arg.isNotBlank()) listOf(ChatEntry(true, "Toi", arg)) else emptyList(); _toolConversation.value = initTurns
-            _progressText.value = "Exécution : ${sk?.name ?: skillId}..."
-            val res = c.skillRegistry.executeSkillById(skillId, arg, c.skillContext); _progressText.value = null
-            val reply = when (res) { is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty()); is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}"); is SkillResult.Error -> ChatEntry(false, "Erreur", res.message) }
-            _toolResult.value = reply; _toolConversation.value = (initTurns + reply).takeLast(20)
-            if (skillId == "gemini_quota_diag") refreshQuotaDashboard(false)
-            _folderStats.value = c.storageGuard.inspectSubfolders(); _busy.value = false
-        }
-    }
-
-    fun replyInDirectorySkill(replyText: String) {
-        val sk = _activeDirectorySkill.value ?: return; val clean = replyText.trim(); if (clean.isBlank() || _busy.value) return
-        activeTaskJob?.cancel()
-        activeTaskJob = viewModelScope.launch {
-            _busy.value = true; _toolConversation.update { (it + ChatEntry(true, "Toi", clean)).takeLast(20) }
-            val res = c.skillRegistry.executeSkillById(sk.id, clean, c.skillContext)
-            val reply = when (res) { is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty()); is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}"); is SkillResult.Error -> ChatEntry(false, "Erreur", res.message) }
-            _toolResult.value = reply; _toolConversation.update { (it + reply).takeLast(20) }; _busy.value = false
         }
     }
 
@@ -619,51 +721,88 @@ $transcript"""
 
     fun createDynamicSkill(description: String) {
         if (description.isBlank() || _busy.value) return
+        funnelMode = FunnelMode.FORGE_TOOL
+        funnelOriginalQuery = description
         funnelHistory.clear()
-        funnelHistory += "Demande initiale : $description"
+        funnelHistory += "Demande initiale (création d'outil) : $description"
         advanceSkillFunnel()
+    }
+
+    private fun startClarificationFunnel(query: String) {
+        funnelMode = FunnelMode.CLARIFY_REQUEST
+        funnelOriginalQuery = query
+        funnelHistory.clear()
+        funnelHistory += "Demande utilisateur ambiguë : $query"
+        _skillFunnel.value = SkillFunnelStepResult(
+            stageSummary = "Précisons ensemble ce que tu attends exactement pour : « $query ».",
+            readyToBuild = false,
+            questions = listOf(
+                FunnelQuestion("fmt", "MACRO", "Quel format souhaites-tu ?", listOf("Texte / Réponse structurée", "Vidéo (Agnès AI)", "Photo(s) / Image(s)", "Audio (TTS)", "Vidéo + Audio", "Créer un nouvel outil réutilisable")),
+                FunnelQuestion("qty", "MICRO", "Si tu veux des photos/scènes, combien en veux-tu ?", listOf("1 seule", "3 images", "5 images", "10 images", "15 images", "Non applicable"))
+            )
+        )
     }
 
     fun submitSkillFunnelAnswers(answersSummary: String) {
         if (_busy.value) return
         funnelHistory += "Réponses utilisateur :\n$answersSummary"
-        _chat.update { (it + ChatEntry(true, "Toi (Cadrage Outil)", answersSummary)).takeLast(40) }
+        _chat.update { (it + ChatEntry(true, "Toi (Précision)", answersSummary)).takeLast(40) }
+        if (funnelMode == FunnelMode.CLARIFY_REQUEST) {
+            _skillFunnel.value = null
+            val merged = "$funnelOriginalQuery\n\nPrécisions choisies :\n$answersSummary"
+            funnelHistory.clear()
+            if ("Créer un nouvel outil" in answersSummary) createDynamicSkill(merged)
+            else sendChatMessage(merged, bypassClarification = true)
+            return
+        }
         advanceSkillFunnel()
     }
 
-    fun cancelSkillFunnel() {
+    fun forceResolveFunnelNow() {
+        if (_busy.value) return
+        val cur = _skillFunnel.value ?: return
         _skillFunnel.value = null
-        funnelHistory.clear()
+        if (funnelMode == FunnelMode.CLARIFY_REQUEST) {
+            val merged = funnelHistory.joinToString("\n")
+            funnelHistory.clear()
+            sendChatMessage(merged, bypassClarification = true)
+            return
+        }
+        activeTaskJob = viewModelScope.launch {
+            _busy.value = true; _progressText.value = "Forge de l'outil..."
+            c.dynamicFactory.createSkillFromIntent(funnelHistory.joinToString("\n\n")).onSuccess { sk ->
+                funnelHistory.clear(); _activeSkill.value = sk
+                _chat.update { (it + ChatEntry(false, "Outil forgé : ${sk.name}", "✅ L'outil **${sk.name}** est créé et activé !")).takeLast(40) }
+            }.onFailure { _statusMessage.value = "Erreur forge : ${it.message}" }
+            _progressText.value = null; _busy.value = false
+        }
     }
+
+    fun cancelSkillFunnel() { _skillFunnel.value = null; funnelHistory.clear() }
 
     private fun advanceSkillFunnel() {
         activeTaskJob = viewModelScope.launch {
-            _busy.value = true
-            _progressText.value = "Analyse en entonnoir (Macro -> Micro)..."
+            _busy.value = true; _progressText.value = "Analyse en entonnoir (Macro -> Micro)..."
             val res = c.dynamicFactory.evaluateSkillFunnelStep(funnelHistory.joinToString("\n\n"))
             res.onSuccess { step ->
                 if (step.readyToBuild && step.synthesizedSpecPrompt.isNotBlank()) {
                     _progressText.value = "Forge de l'outil sur mesure..."
                     c.dynamicFactory.createSkillFromIntent(step.synthesizedSpecPrompt).onSuccess { sk ->
-                        _skillFunnel.value = null
-                        funnelHistory.clear()
-                        _activeSkill.value = sk
+                        _skillFunnel.value = null; funnelHistory.clear(); _activeSkill.value = sk
                         _chat.update { (it + ChatEntry(false, "Outil forgé : ${sk.name}", "✅ L'outil **${sk.name}** est créé dans `Download/LayaOmni/Skills/${sk.id}/` et activé !\n\nTu peux l'utiliser dès maintenant ou me demander de le modifier.")).takeLast(40) }
                     }.onFailure { e -> _statusMessage.value = "Erreur forge : ${e.message}" }
                 } else {
                     _skillFunnel.value = step
-                    if (step.stageSummary.isNotBlank()) {
-                        _chat.update { (it + ChatEntry(false, "Cadrage Entonnoir", step.stageSummary)).takeLast(40) }
-                    }
+                    if (step.stageSummary.isNotBlank()) _chat.update { (it + ChatEntry(false, "Cadrage Entonnoir", step.stageSummary)).takeLast(40) }
                 }
             }.onFailure { e -> _statusMessage.value = "Erreur cadrage : ${e.message}" }
-            _progressText.value = null
-            _busy.value = false
+            _progressText.value = null; _busy.value = false
         }
     }
 
     fun syncSkillsFromDisk() { viewModelScope.launch { val cnt = c.dynamicFactory.syncSkillsFromDisk(); _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "$cnt skill(s) rechargé(s)." } }
     fun deleteDynamicSkill(id: String) { viewModelScope.launch { c.db.skillDao().deleteDynamicSkill(id) } }
+
     fun scanJobsAndAutoPdf(extraQuery: String = "", autoPdf: Boolean = true) {
         if (_busy.value) return; activeTaskJob = viewModelScope.launch {
             _busy.value = true; _progressText.value = "Radar en cours..."
@@ -674,7 +813,22 @@ $transcript"""
     }
 
     fun generateAllPendingPdfs() { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; c.db.jobDao().getAllJobsSnapshot().filter { it.status == JobStatus.NEW }.forEach { c.appGenerator.generateForJob(it.uid) }; _busy.value = false } }
-    fun saveCodeBlock(lang: String, code: String) { viewModelScope.launch(Dispatchers.IO) { val f = File(c.storageGuard.chatDir, "script_${System.currentTimeMillis() / 1000}.txt"); f.writeText(code, Charsets.UTF_8); _statusMessage.value = "Sauvé : ${f.name}" } }
+
+    fun saveCodeBlock(lang: String, code: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ext = when (lang.lowercase()) {
+                "python", "py" -> "py"; "sh", "bash", "posix" -> "sh"; "kotlin", "kt" -> "kt"
+                "json" -> "json"; "sql" -> "sql"; "c" -> "c"; "cpp", "c++" -> "cpp"
+                "rust", "rs" -> "rs"; "go" -> "go"; "javascript", "js" -> "js"; "typescript", "ts" -> "ts"
+                "markdown", "md" -> "md"; else -> "txt"
+            }
+            val f = File(c.storageGuard.chatDir, "script_${System.currentTimeMillis() / 1000}.$ext")
+            f.writeText(code, Charsets.UTF_8)
+            _folderStats.value = c.storageGuard.inspectSubfolders()
+            _statusMessage.value = "Sauvé : ${f.name}"
+        }
+    }
+
     fun saveEntryAsFile(entry: ChatEntry) { viewModelScope.launch(Dispatchers.IO) { val f = File(c.storageGuard.chatDir, "laya_${System.currentTimeMillis() / 1000}.md"); f.writeText("# ${entry.title}\n\n${entry.body}\n", Charsets.UTF_8); _statusMessage.value = "Sauvé : ${f.name}" } }
 
     fun searchMedicalByDisease(query: String) { if (query.isBlank()) return; viewModelScope.launch { _busy.value = true; c.medicalAkinator.searchByDiseaseName(query, 12).onSuccess { _medicalSearchResults.value = it; _selectedMedicalRecord.value = it.firstOrNull() }; _busy.value = false } }

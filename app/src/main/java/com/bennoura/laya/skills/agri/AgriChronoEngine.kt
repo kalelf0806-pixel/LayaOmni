@@ -81,6 +81,9 @@ class AgriChronoEngine(
             pruningMonths = ficha.pruningMonths.replace(" ", "")
         )
         val encoded = "crop_json:" + json.encodeToString(clean)
+        memoryVault.recallRelevant("Agriculture ${clean.cropName}", limit = 10, maxChars = 4000)
+            .filter { it.entites.equals(clean.cropName, true) && it.liensAssoc.startsWith("crop_json:") }
+            .forEach { memoryVault.deleteTrace(it.rowId) }
         memoryVault.addTrace(
             domaine = "Agriculture", entites = clean.cropName,
             motsCles = "${clean.cropName}, ${clean.category}, semis, récolte, plante, culture",

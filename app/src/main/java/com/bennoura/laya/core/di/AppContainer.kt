@@ -10,6 +10,7 @@ import com.bennoura.laya.core.storage.*
 import com.bennoura.laya.core.voice.SpeechListenHelper
 import com.bennoura.laya.core.voice.VoiceBriefingEngine
 import com.bennoura.laya.core.voice.WavAudioRecorder
+import com.bennoura.laya.skills.agri.AgriChronoEngine
 import com.bennoura.laya.skills.career.*
 import com.bennoura.laya.skills.coder.PolyglotCoderEngine
 import com.bennoura.laya.skills.core.*
@@ -56,6 +57,8 @@ class AppContainer(context: Context) {
     val polyglotCoder = PolyglotCoderEngine(httpClient, vault, aiRouter, storageGuard)
     val cognitiveMemory = CognitiveMemoryVault(storageGuard)
     val dynamicFactory = DynamicSkillFactory(aiRouter, db.skillDao(), storageGuard)
+    val zipArchiveSkill = ZipArchiveNativeSkill(appContext, pdfRenderer)
+    val agriChrono = AgriChronoEngine(appContext, cognitiveMemory, aiRouter)
 
     private val nativeSkills: List<NativeSkill> = listOf(
         JobRadarNativeSkill(),
@@ -74,7 +77,10 @@ class AppContainer(context: Context) {
         MathCalcNativeSkill(),
         FileVaultNativeSkill(pdfRenderer),
         TikTokStudioNativeSkill(),
-        AgentChainNativeSkill({ skillRegistry }, pdfRenderer)
+        AgentChainNativeSkill({ skillRegistry }, pdfRenderer),
+        zipArchiveSkill,
+        AgriFarmNativeSkill(agriChrono),
+        HereNavigationSkill(appContext)
     )
 
     val skillRegistry: SkillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills)

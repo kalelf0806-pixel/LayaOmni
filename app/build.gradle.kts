@@ -66,7 +66,6 @@ dependencies {
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     implementation(libs.sqlite.bundled)
-    implementation("androidx.sqlite:sqlite-bundled:2.4.0")
     ksp(libs.room.compiler)
 
     implementation(libs.work.runtime.ktx)
