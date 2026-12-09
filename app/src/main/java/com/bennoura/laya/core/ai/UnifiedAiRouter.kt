@@ -308,6 +308,9 @@ class UnifiedAiRouter(
             val deadlineMs = System.currentTimeMillis() + (apiKeys.size.coerceAtLeast(1) * 35_000L).coerceIn(45_000L, 180_000L)
             var networkAttempts = 0
             var timeoutCount = 0
+            // Hors-ligne détecté : on coupe la boucle Cloud et on saute
+            // aussi Groq/OpenRouter pour tomber direct sur Gemma 4 local.
+            var offlineDetected = false
             val skip503ThisCall = mutableSetOf<String>()
 
             for (cand in candidates) {
@@ -339,6 +342,8 @@ class UnifiedAiRouter(
                         if (resPart.isFailure || resPart.getOrThrow().first != 200) {
                             val cCode = resPart.getOrNull()?.first ?: 408
                             discovery.recordOutcome(cand.keyHash, cand.spec.id, false, lat, cCode)
+                            val chunkEx = resPart.exceptionOrNull()
+                            if (chunkEx is java.net.UnknownHostException || chunkEx is java.net.ConnectException) offlineDetected = true
                             chunkFailed = true; break
                         }
                         val txt = extractGeminiText(resPart.getOrThrow().second, false)
@@ -361,6 +366,9 @@ class UnifiedAiRouter(
                             }
                         }
                     }
+                    // Hors-ligne détecté pendant le découpage : on ne
+                    // passe pas au candidat suivant.
+                    if (offlineDetected) break
                     continue
                 }
 
@@ -380,6 +388,13 @@ class UnifiedAiRouter(
                     lastErr = "Réseau/Timeout (${cand.spec.id} [Clé #${cand.keyIdx + 1}]) : ${ex?.message}"
                     logger?.error("CloudRouter", lastErr, ex)
                     discovery.recordOutcome(cand.keyHash, cand.spec.id, false, callLatMs, 408)
+                    if (ex is java.net.UnknownHostException || ex is java.net.ConnectException) {
+                        // Perte totale de réseau/DNS : inutile de tester
+                        // les autres clés — coupure immédiate de la
+                        // boucle, bascule directe sur Gemma 4 local.
+                        offlineDetected = true
+                        break
+                    }
                     if (ex is java.net.SocketTimeoutException || ex is java.io.InterruptedIOException) skip503ThisCall += cand.spec.id
                     quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + 20_000L))
                     continue
@@ -430,7 +445,8 @@ class UnifiedAiRouter(
         }
 
         // 4. FALLBACK 1 : GROQ (0-token /models + MarkovPairStats)
-        if (encodedMedia.isEmpty()) {
+        // Sauté si le téléphone est hors-ligne : Gemma 4 local direct.
+        if (!offlineDetected && encodedMedia.isEmpty()) {
             val groqKey = vault.getGroqKey()
             if (groqKey.isNotBlank()) {
                 val groqBase = discovery.normalizeOpenAiBaseUrl(vault.getGroqBaseUrl())
@@ -608,7 +624,18 @@ class UnifiedAiRouter(
             localDecision?.decide(query, hasMedia)
                 ?: SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE")
         } else {
-            val chosenOrchestrator = vault.getOrchestratorModelId()
+            // Orchestrateur non configuré : ne jamais retomber en
+            // TEXT_CHAT par défaut — premier modèle de décision sain,
+            // sinon premier modèle TEXT_CHAT rapide découvert sur les clés.
+            val chosenOrchestrator = vault.getOrchestratorModelId().ifBlank {
+                apiKeys.firstNotNullOfOrNull { key ->
+                    val kh = sha8(key)
+                    val all = discovery.discoverAllModels(key)
+                    all.firstOrNull { it.nature == ModelNature.DECISION && discovery.getPairHealth(kh, it.id) != false }?.id
+                        ?: all.firstOrNull { it.nature == ModelNature.TEXT_CHAT && discovery.getPairHealth(kh, it.id) != false }?.id
+                        ?: all.firstOrNull { it.nature == ModelNature.TEXT_CHAT }?.id
+                }.orEmpty()
+            }
             if (chosenOrchestrator.isBlank()) SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE")
             else runCatching {
                 classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, query, hasMedia = hasMedia, routableTools = routableTools)
@@ -991,8 +1018,15 @@ class UnifiedAiRouter(
         for (key in apiKeys) {
             val kh = sha8(key)
             val all = discovery.discoverAllModels(key)
-            val routerSpec = all.firstOrNull { it.id.equals(chosenModelId, ignoreCase = true) } ?: continue
-            if (discovery.getPairHealth(kh, routerSpec.id) == false) continue
+            val routerSpec = all.firstOrNull { it.id.equals(chosenModelId, ignoreCase = true) }
+            if (routerSpec == null || discovery.getPairHealth(kh, routerSpec.id) == false) {
+                // Modèle choisi introuvable ou en mauvaise santé sur cette
+                // clé : on ne saute pas la décision — bascule immédiate
+                // sur le JSON de décision avec le meilleur TEXT_CHAT.
+                val jsonSpec = bestTextChatSpec(all, kh) ?: continue
+                classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools)?.let { return it }
+                continue
+            }
 
             if (routerSpec.nature == ModelNature.DECISION || "createDecision" in routerSpec.supportedMethods) {
                 val pl = buildJsonObject {
@@ -1100,15 +1134,43 @@ class UnifiedAiRouter(
                     val extracted = if (skillId != null) {
                         runCatching { extractCleanArgCloud(key, routerSpec, prompt, skillId, routableTools) }.getOrNull()
                     } else null
-                    val cleanArg = extracted?.first ?: if (preSkill != null) prompt else null
+                    val cleanArg = extracted?.first
+                        // Sans skill, l'argument propre d'une génération
+                        // média est la demande elle-même (zéro-regex :
+                        // rien à retirer) — la Passe 1 la renvoie donc
+                        // telle quelle pour IMAGE_GEN / TTS_AUDIO.
+                        ?: if (preSkill != null || nat == ModelNature.IMAGE_GEN || nat == ModelNature.TTS_AUDIO) prompt else null
                     val imageCount = extracted?.second ?: 1
                     return SemanticDecision(nat, comp, skillId, cleanArg, imageCount, needsMemory, needsWeb, preSkill, visualStyle = visualStyle)
                 }
+                // Échec de l'API structurée (HTTP != 200 / timeout) :
+                // bascule immédiate sur le JSON de décision, même clé.
+                val jsonSpec = bestTextChatSpec(all, kh) ?: continue
+                classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools)?.let { return it }
                 continue
             }
 
-            // Modèle sans API de décision structurée : un seul appel JSON
-            // avec le prompt externalisé (router_cloud_decision.md).
+            // Modèle sans API de décision structurée : JSON direct.
+            classifyViaJsonDecision(key, routerSpec, all, prompt, hasMedia, routableTools)?.let { return it }
+        }
+        return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", null, needsWeb = false)
+    }
+
+    /** Meilleur modèle TEXT_CHAT sur une clé : sain d'abord, sinon le premier. */
+    private fun bestTextChatSpec(all: List<DiscoveredModel>, keyHash: String): DiscoveredModel? =
+        all.firstOrNull { it.nature == ModelNature.TEXT_CHAT && discovery.getPairHealth(keyHash, it.id) != false }
+            ?: all.firstOrNull { it.nature == ModelNature.TEXT_CHAT }
+
+    /**
+     * Décision Cloud par un seul appel JSON (prompt externalisé
+     * `router_cloud_decision.md`). Renvoie null si l'appel ou le
+     * parsing échoue — l'appelant essaie alors la clé suivante.
+     */
+    private suspend fun classifyViaJsonDecision(
+        key: String, spec: DiscoveredModel, all: List<DiscoveredModel>,
+        prompt: String, hasMedia: Boolean, routableTools: List<RoutableToolSpec>
+    ): SemanticDecision? {
+        val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(7, TimeUnit.SECONDS).build()
             val allByNature = all.groupBy { it.nature }
             val table = buildString { allByNature.forEach { (nat, list) -> append("- ${nat.name} : ${list.map { it.id }.take(3).joinToString(", ")}\n") } }
             val skillsBlock = if (!hasMedia && routableTools.isNotEmpty()) {
@@ -1120,7 +1182,7 @@ class UnifiedAiRouter(
                 put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$decisionPrompt\n$table$skillsBlock\nDemande : ${prompt.take(1500)}\nJSON :") }) }) }) })
                 put("generationConfig", buildJsonObject { put("maxOutputTokens", 128) })
             }.toString()
-            val rq = Request.Builder().url("https://generativelanguage.googleapis.com/${routerSpec.apiVersion}/models/${routerSpec.id}:generateContent")
+            val rq = Request.Builder().url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
                 .addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
             val raw = runCatching {
                 fastClient.newCall(rq).execute().use { resp ->
@@ -1156,9 +1218,9 @@ class UnifiedAiRouter(
                     return SemanticDecision(nat, comp, skillId, cleanArg, imageCount, needsMemory, web, preSkill, visualStyle = visualStyle)
                 }
             }
-        }
-        return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", null, needsWeb = false)
+        return null
     }
+
 
     /**
      * Extraction de `cleanArg` (+ `imageCount` pour IMAGE_GEN) — second

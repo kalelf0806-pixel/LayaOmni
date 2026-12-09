@@ -17,31 +17,36 @@ import androidx.compose.ui.unit.dp
  * formes arrondies partagées. Aucune couleur en dur dans les écrans :
  * tout passe par [MaterialTheme.colorScheme].
  */
+/**
+ * Palette sombre inspirée de Google Gemini : noir anthracite profond
+ * (#131314, doux pour les yeux et OLED), surfaces #1E1F20 / #282A2C,
+ * accent bleu glacier #A8C7FA. Le thème clair est inchangé.
+ */
 val LayaDarkColors: ColorScheme = darkColorScheme(
-    primary = Color(0xFF7DD3FC),
-    onPrimary = Color(0xFF082F49),
-    primaryContainer = Color(0xFF0C4A6E),
-    onPrimaryContainer = Color(0xFFE0F2FE),
-    secondary = Color(0xFFC4B5FD),
-    onSecondary = Color(0xFF2E1065),
-    secondaryContainer = Color(0xFF4C1D95),
-    onSecondaryContainer = Color(0xFFEDE9FE),
-    tertiary = Color(0xFF6EE7B7),
-    onTertiary = Color(0xFF022C22),
-    tertiaryContainer = Color(0xFF065F46),
-    onTertiaryContainer = Color(0xFFD1FAE5),
-    error = Color(0xFFF87171),
-    onError = Color(0xFF450A0A),
-    errorContainer = Color(0xFF7F1D1D),
-    onErrorContainer = Color(0xFFFECACA),
-    background = Color(0xFF0B1220),
-    onBackground = Color(0xFFE2E8F0),
-    surface = Color(0xFF111827),
-    onSurface = Color(0xFFE2E8F0),
-    surfaceVariant = Color(0xFF1E293B),
-    onSurfaceVariant = Color(0xFFCBD5E1),
-    outline = Color(0xFF475569),
-    outlineVariant = Color(0xFF334155)
+    primary = Color(0xFFA8C7FA),
+    onPrimary = Color(0xFF062E6F),
+    primaryContainer = Color(0xFF004A77),
+    onPrimaryContainer = Color(0xFFD3E3FD),
+    secondary = Color(0xFFA8C7FA),
+    onSecondary = Color(0xFF062E6F),
+    secondaryContainer = Color(0xFF2B2D30),
+    onSecondaryContainer = Color(0xFFE3E3E3),
+    tertiary = Color(0xFFD3E3FD),
+    onTertiary = Color(0xFF062E6F),
+    tertiaryContainer = Color(0xFF004A77),
+    onTertiaryContainer = Color(0xFFD3E3FD),
+    error = Color(0xFFF2B8B5),
+    onError = Color(0xFF601410),
+    errorContainer = Color(0xFF8C1D18),
+    onErrorContainer = Color(0xFFF9DEDC),
+    background = Color(0xFF131314),
+    onBackground = Color(0xFFE3E3E3),
+    surface = Color(0xFF1E1F20),
+    onSurface = Color(0xFFE3E3E3),
+    surfaceVariant = Color(0xFF282A2C),
+    onSurfaceVariant = Color(0xFFC4C7C5),
+    outline = Color(0xFF444746),
+    outlineVariant = Color(0xFF2B2D30)
 )
 
 val LayaLightColors: ColorScheme = lightColorScheme(

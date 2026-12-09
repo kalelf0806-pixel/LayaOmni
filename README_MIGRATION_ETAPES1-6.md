@@ -504,3 +504,79 @@ décision sémantique).
 `ui/theme/LayaTheme.kt`, `ui/screens/CockpitUi.kt`,
 `app/src/main/res/values/strings.xml`,
 `assets/laya/prompts/agent_correction.md`.
+
+---
+
+## §9.6 — Corrections post-tests téléphone (2026-12-09, 5 points)
+
+### 1. Passe 1 Cloud robuste (`UnifiedAiRouter.kt`)
+
+- `decide()` : si aucun modèle orchestrateur n'est configuré
+  (`chosenOrchestrator` vide), ne retombe plus en `TEXT_CHAT` par
+  défaut — sélection automatique du premier modèle de nature
+  `DECISION` sain découvert, sinon du premier `TEXT_CHAT` rapide
+  (sain d'abord) sur les clés.
+- `classifyWithChosenOrchestrator()` : si le modèle choisi est
+  introuvable sur la clé ou en mauvaise santé, ou si l'appel
+  `createDecision` échoue (HTTP != 200 / timeout), bascule
+  immédiatement sur le fallback JSON (`router_cloud_decision.md`,
+  nouveau `classifyViaJsonDecision`, meilleur `TEXT_CHAT` de la clé
+  via `bestTextChatSpec`) au lieu de sauter la décision. Une demande
+  comme « dessine un renard réaliste dans la forêt » renvoie donc
+  toujours `IMAGE_GEN` + `cleanArg` + `visualStyle = PHOTOREALISTIC`.
+  De plus, la branche structurée renvoie désormais `cleanArg` = la
+  demande elle-même pour `IMAGE_GEN` / `TTS_AUDIO` (zéro-regex :
+  rien à retirer).
+
+### 2. Coupure immédiate hors-ligne
+
+Dans la boucle des candidats Gemini de `generate()`, une
+`UnknownHostException` / `ConnectException` coupe la boucle
+immédiatement (`break`, drapeau `offlineDetected`) au lieu de tester
+les 7 clés, et saute aussi les fallbacks Groq / OpenRouter pour
+tomber directement sur Gemma 4 local. Même détection dans le chemin
+de découpage des longs prompts.
+
+### 3. Thème sombre Gemini (`LayaTheme.kt`)
+
+Nouvelle palette sombre inspirée de Google Gemini (thème clair
+inchangé) : `background` `#131314`, `surface` `#1E1F20`,
+`surfaceVariant` `#282A2C`, `primary` `#A8C7FA` /
+`onPrimary` `#062E6F`, `primaryContainer` `#004A77` /
+`onPrimaryContainer` `#D3E3FD`, `secondaryContainer` `#2B2D30` /
+`onSecondaryContainer` `#E3E3E3`, `onBackground` /
+`onSurface` `#E3E3E3`, `onSurfaceVariant` `#C4C7C5`,
+`outline` `#444746`.
+
+### 4. Mise en page UX
+
+- `SettingsScreen.kt` : en-tête *Hyperparamètres & Matériel* —
+  `Modifier.weight(1f)` sur le titre et `maxLines = 1` sur le
+  bouton « Config Recommandée » (plus d'écrasement vertical).
+- `AssistantScreen.kt` : barre d'envoi — le large bouton texte
+  « Envoyer » devient un `FilledIconButton` compact avec
+  `Icons.AutoMirrored.Filled.Send`, plus un bouton micro rapide
+  (dictée vocale, même logique que la puce Dictée) ; le champ de
+  saisie garde toute la largeur sur une ligne.
+- `AssistantScreen.kt` : `contentPadding = PaddingValues(end = 16.dp)`
+  sur la `LazyRow` des puces (défilement net, plus de texte coupé).
+
+### 5. Mémoire auto-éditable — vérifié, rien à changer
+
+`memory_update` et `memory_consolidate` sont bien enregistrés dans
+`AppContainer.nativeSkills` (donc exécutables via `SkillRegistry`)
+et semés par `SkillCatalogSeeder.seedCatalog` avec `insertIgnore`
+(`seedIfEmpty` appelle `seedCatalog` à chaque lancement : les deux
+lignes sont insérées aussi sur les installations existantes, sans
+toucher aux autres skills). Exposition en Passe 1 : Cloud —
+`LayaViewModel` passe les skills natifs/dynamiques en `routableTools`
+à `decide()` (`SKILL_memory_update` / `SKILL_memory_consolidate`
+dans les critères structurés et le bloc JSON) ; Local —
+`LocalGemmaDecision` charge les skills depuis Room, applique la
+règle APPROVED (les natifs sont exécutables) et les propose au
+modèle Gemma Decision. L'IA peut donc mettre à jour un souvenir
+existants directement en langage naturel.
+
+**Fichiers modifiés (§9.6) :** `core/ai/UnifiedAiRouter.kt`,
+`ui/theme/LayaTheme.kt`, `ui/screens/SettingsScreen.kt`,
+`ui/screens/AssistantScreen.kt`, ce README.

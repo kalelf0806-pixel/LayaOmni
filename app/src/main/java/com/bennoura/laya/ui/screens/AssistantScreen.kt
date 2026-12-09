@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Audiotrack
@@ -54,6 +55,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -157,6 +159,7 @@ fun AssistantScreen(vm: LayaViewModel) {
 
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(end = 16.dp),
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
         ) {
             item { FilterChip(selected = webSearch, onClick = { vm.toggleWebSearch() }, label = { Text(stringResource(R.string.assistant_web)) }) }
@@ -496,10 +499,28 @@ fun AssistantScreen(vm: LayaViewModel) {
                 },
                 maxLines = 3
             )
+            IconButton(
+                onClick = {
+                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        vm.toggleVoiceDictation { recognized -> input = if (input.isBlank()) recognized else "$input $recognized" }
+                    } else micPerm.launch(Manifest.permission.RECORD_AUDIO)
+                },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    Icons.Default.Mic,
+                    stringResource(R.string.assistant_dictation),
+                    tint = if (isDictating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             if (busy) {
                 IconButton(onClick = { vm.emergencyStopAll() }) { Icon(Icons.Default.Stop, stringResource(R.string.assistant_stop)) }
             } else {
-                Button(onClick = { val q = input; input = ""; vm.sendChatMessage(q) }, enabled = input.isNotBlank() || atts.isNotEmpty()) { Text(stringResource(R.string.assistant_send)) }
+                FilledIconButton(
+                    onClick = { val q = input; input = ""; vm.sendChatMessage(q) },
+                    enabled = input.isNotBlank() || atts.isNotEmpty(),
+                    modifier = Modifier.size(44.dp)
+                ) { Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.assistant_send)) }
             }
         }
     }

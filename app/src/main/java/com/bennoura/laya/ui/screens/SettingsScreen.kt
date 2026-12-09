@@ -136,8 +136,8 @@ fun SettingsScreen(vm: LayaViewModel) {
 
         CockpitCard {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.settings_hardware_title), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = { vm.scanHardwareAndRecommend(applySuggested = true) }) { Text(stringResource(R.string.settings_recommended)) }
+                Text(stringResource(R.string.settings_hardware_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = { vm.scanHardwareAndRecommend(applySuggested = true) }) { Text(stringResource(R.string.settings_recommended), maxLines = 1) }
             }
             Text("${hw.modelName} | SoC: ${hw.socModel} (${hw.boardPlatform}) | ${hw.cpuCores} cœurs", style = MaterialTheme.typography.labelLarge)
             Text("RAM libre: ${hw.availRamMb}/${hw.totalRamMb} Mo | ${hw.thermalStatusLabel}", style = MaterialTheme.typography.bodySmall)
