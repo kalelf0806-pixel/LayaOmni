@@ -58,7 +58,7 @@ class LocalGemmaDecision(
             ?: return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE")
         val skillsBlock = if (approved.isEmpty()) "(aucune compétence disponible)"
         else approved.joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(160)}" }
-        val prompt = "$basePrompt\n\n## Compétences disponibles\n$skillsBlock\n\nDemande : ${query.take(2000)}\nJSON :"
+        val prompt = "$basePrompt\n\n## Compétences disponibles\n$skillsBlock\n\nDemande : $query\nJSON :"
 
         val raw = localGemma.generate("", prompt, keepConversation = false)
             .getOrNull()?.text.orEmpty()
@@ -73,6 +73,7 @@ class LocalGemmaDecision(
             ?: return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE")
         val intent = obj.optString("intent", "TEXT_CHAT").uppercase().trim()
         val needsMemory = obj.optBoolean("needsMemory", false)
+        val shouldSaveMemory = obj.optBoolean("shouldSaveMemory", false)
         val skillId = obj.optString("skillId", "").trim()
         val cleanArg = obj.optString("cleanArg", "").trim().ifBlank { null }
         val imageCount = obj.optInt("imageCount", 1).coerceIn(1, 20)
@@ -80,20 +81,20 @@ class LocalGemmaDecision(
         // en dur ne lit la demande dans le code.
         val visualStyle = VisualStyle.fromModelValue(obj.optString("visualStyle", "").takeIf { it.isNotBlank() })
         return when (intent) {
-            "IMAGE_GEN" -> SemanticDecision(ModelNature.IMAGE_GEN, "SIMPLE", cleanArg = cleanArg, imageCount = imageCount, needsMemory = needsMemory, visualStyle = visualStyle)
-            "VIDEO_GEN" -> SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory, visualStyle = visualStyle)
-            "TTS_AUDIO" -> SemanticDecision(ModelNature.TTS_AUDIO, "SIMPLE", needsMemory = needsMemory)
-            "CREATE_TOOL" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__", needsMemory = needsMemory)
-            "MODIFY_TOOL" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__", needsMemory = needsMemory)
-            "CLARIFY_NEEDED" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsClarification = true, needsMemory = needsMemory)
+            "IMAGE_GEN" -> SemanticDecision(ModelNature.IMAGE_GEN, "SIMPLE", cleanArg = cleanArg, imageCount = imageCount, needsMemory = needsMemory, shouldSaveMemory = shouldSaveMemory, visualStyle = visualStyle)
+            "VIDEO_GEN" -> SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory, shouldSaveMemory = shouldSaveMemory, visualStyle = visualStyle)
+            "TTS_AUDIO" -> SemanticDecision(ModelNature.TTS_AUDIO, "SIMPLE", needsMemory = needsMemory, shouldSaveMemory = shouldSaveMemory)
+            "CREATE_TOOL" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__", needsMemory = needsMemory, shouldSaveMemory = shouldSaveMemory)
+            "MODIFY_TOOL" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__", needsMemory = needsMemory, shouldSaveMemory = shouldSaveMemory)
+            "CLARIFY_NEEDED" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsClarification = true, needsMemory = needsMemory, shouldSaveMemory = shouldSaveMemory)
             "SKILL" -> {
                 if (skillId.isNotBlank() && skillId in allowedSkillIds) {
-                    SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = skillId, cleanArg = cleanArg, needsMemory = needsMemory)
+                    SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = skillId, cleanArg = cleanArg, needsMemory = needsMemory, shouldSaveMemory = shouldSaveMemory)
                 } else {
-                    SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsMemory = needsMemory)
+                    SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsMemory = needsMemory, shouldSaveMemory = shouldSaveMemory)
                 }
             }
-            else -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsMemory = needsMemory)
+            else -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsMemory = needsMemory, shouldSaveMemory = shouldSaveMemory)
         }
     }
 }

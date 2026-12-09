@@ -1,3 +1,5 @@
+                    val needsMemory = obj["needsMemory"]?.jsonPrimitive?.booleanOrNull == true
+                    val shouldSaveMemory = obj["shouldSaveMemory"]?.jsonPrimitive?.booleanOrNull == true
 package com.bennoura.laya.core.ai
 
 import android.util.Base64
@@ -550,7 +552,7 @@ class UnifiedAiRouter(
                 val payload = buildJsonObject {
                     put("model", model); put("mode", "text"); put("size", "720P")
                     put("aspect_ratio", "9:16"); put("seconds", "5"); put("n", 1)
-                    put("prompt", cleanPrompt.take(500))
+                    put("prompt", cleanPrompt)
                 }.toString()
                 val rq = Request.Builder().url(createUrl).header("Authorization", "Bearer $agKey")
                     .post(payload.toRequestBody("application/json".toMediaType())).build()
@@ -989,7 +991,7 @@ class UnifiedAiRouter(
         // Le suffixe de style vient de la configuration externalisée
         // (`imageStyleSuffixes`) : aucun fragment anglais en dur ici.
         val suffix = vault.getImageStyleSuffix(style.name).takeIf { it.isNotBlank() }
-        val styledPrompt = if (suffix != null) "${promptText.take(360)}, $suffix" else promptText.take(400)
+        val styledPrompt = if (suffix != null) "${promptText}, $suffix" else promptText
         val reqBody = buildJsonObject {
             put("prompt", styledPrompt)
             if (style == VisualStyle.PHOTOREALISTIC) put("models", buildJsonArray { add(JsonPrimitive("AlbedoBase XL (SDXL)")); add(JsonPrimitive("Deliberate")) })
@@ -1108,7 +1110,7 @@ class UnifiedAiRouter(
             } else ""
             val decisionPrompt = storageGuard?.readRouterCloudDecisionPrompt()?.takeIf { it.isNotBlank() } ?: return null
             val pl = buildJsonObject {
-                put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$decisionPrompt\n$table$skillsBlock\nDemande : ${prompt.take((safeSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) })
+                put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$decisionPrompt\n$table$skillsBlock\nDemande : ${prompt.take((textSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) })
                 // §9.8 : JSON garanti par le MIME type + 512 tokens — avec
                 // 128 tokens, le modèle épuisait son budget avant le `{`
                 // et la décision retombait sur TEXT_CHAT.
@@ -1135,7 +1137,7 @@ class UnifiedAiRouter(
                     val cleanArg = obj["cleanArg"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                     val visualStyle = VisualStyle.fromModelValue(obj["visualStyle"]?.jsonPrimitive?.contentOrNull)
                     val imageCount = obj["imageCount"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 1
-                    val needsMemory = obj["needsMemory"]?.jsonPrimitive?.booleanOrNull == true
+
                     val needsWeb = obj["needsWeb"]?.jsonPrimitive?.booleanOrNull == true
                     val needsFiles = obj["needsFiles"]?.jsonPrimitive?.booleanOrNull == true
                     val comp = obj["complexity"]?.jsonPrimitive?.contentOrNull?.let { if (it in setOf("TRIVIAL", "COMPLEX")) it else "SIMPLE" } ?: "SIMPLE"
@@ -1150,7 +1152,7 @@ class UnifiedAiRouter(
                     }
                     val preSkill = if (!hasMedia && skillId == null && needsFiles) "laya_files" else null
                     val web = needsWeb && !hasMedia && comp != "TRIVIAL" && preSkill == null && skillId == null
-                    return SemanticDecision(nat, comp, skillId, cleanArg, imageCount, needsMemory, web, preSkill, visualStyle = visualStyle)
+                    return SemanticDecision(nat, comp, skillId, cleanArg, imageCount, needsMemory, shouldSaveMemory, web, preSkill, visualStyle = visualStyle)
                 }
             }
             if (raw.isBlank()) logger?.info("CloudRouter", "Passe 1 JSON (${safeSpec.id}) : réponse vide")
@@ -1181,7 +1183,7 @@ class UnifiedAiRouter(
         val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
         val skillsBlock = routableTools.take(26).joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(120)}" }
         val pl = buildJsonObject {
-            put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$selectPrompt\n\nCompétences disponibles :\n$skillsBlock\n\nDemande : ${prompt.take((safeSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) })
+            put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$selectPrompt\n\nCompétences disponibles :\n$skillsBlock\n\nDemande : ${prompt.take((textSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) })
             put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", textSpec.outputLimit) })
         }.toString()
         val rq = Request.Builder().url("https://generativelanguage.googleapis.com/${textSpec.apiVersion}/models/${textSpec.id}:generateContent")

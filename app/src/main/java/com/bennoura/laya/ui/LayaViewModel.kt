@@ -823,7 +823,7 @@ $transcript"""
                                 val toolOut = when (val sRes = c.skillRegistry.executeSkillById(r.preSkillId, r.cleanArg ?: query, c.skillContext)) { is SkillResult.Markdown -> sRes.content; is SkillResult.Files -> "${sRes.message}\n${sRes.paths.joinToString("\n")}"; is SkillResult.Error -> sRes.message }
                                 val finalRes = c.aiRouter.generate("=== RÉSULTAT ${r.preSkillId} ===\n$toolOut\n\nDemande : $query", sysBase, AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, keepLocalConversation = true, enableOrchestrator = false)
                                 _progressText.value = null
-                                finalRes.onSuccess { fr -> _chat.update { (it + ChatEntry(false, "Laya", fr.text, "${r.modelUsed} → ${r.preSkillId}")).takeLast(40) } }
+                                finalRes.onSuccess { fr -> _chat.update { (it + ChatEntry(false, "Laya", fr.text, "${r.modelUsed} → ${r.preSkillId}", thinkingSteps = c.eventStream.currentSteps())).takeLast(40) } }
                                     .onFailure { _chat.update { (it + ChatEntry(false, "Laya (${r.preSkillId})", toolOut, r.modelUsed)).takeLast(40) } }
                             } else if (r.skillDispatchId == "__CREATE_TOOL__") {
                                 _progressText.value = null; _busy.value = false
@@ -840,7 +840,7 @@ $transcript"""
                                 _progressText.value = "Skill routé → ${r.skillDispatchId}..."
                                 val sRes = c.skillRegistry.executeSkillById(r.skillDispatchId, r.cleanArg ?: query, c.skillContext)
                                 _progressText.value = null
-                                val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, "${r.modelUsed} → ${sRes.modelUsed ?: "Natif"}"); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", r.modelUsed, filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur (${r.skillDispatchId})", sRes.message) }
+                                val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, "${r.modelUsed} → ${sRes.modelUsed ?: "Natif"}", thinkingSteps = c.eventStream.currentSteps()); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", r.modelUsed, filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur (${r.skillDispatchId})", sRes.message) }
                                 _chat.update { (it + reply).takeLast(40) }
                             } else {
                                 _progressText.value = null
@@ -901,7 +901,7 @@ $transcript"""
             )
         )
         viewModelScope.launch {
-            val prompt = "La demande suivante est ambiguë : ce qu'il manque pour y répondre exactement n'est pas clair. Propose 1 à 3 questions de clarification, chacune avec 2 à 6 options courtes. Si la demande pourrait être un nouvel outil réutilisable, propose une option « Créer un nouvel outil réutilisable ». JSON strict sur une seule ligne : {\"stageSummary\": \"...\", \"readyToBuild\": false, \"questions\": [{\"id\": \"q1\", \"level\": \"MACRO\", \"question\": \"...\", \"options\": [\"...\"], \"allowMultiple\": false}]}\nDemande ambiguë : ${query.take(1000)}"
+            val prompt = "${c.storageGuard.readClarificationFunnelPrompt()}\nDemande ambiguë : $query"
             val raw = c.aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0, allowLocalFallback = true)
                 .getOrNull()?.text.orEmpty()
             val s = raw.indexOf('{')

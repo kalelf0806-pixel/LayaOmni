@@ -7,7 +7,7 @@ sans markdown, sans préambule.
 
 ## Format de sortie (strict, une seule ligne)
 
-{"intent":"SKILL","skillId":"math_calc","cleanArg":"42 * 18","needsMemory":false,"imageCount":1,"visualStyle":"UNSPECIFIED"}
+{"intent":"SKILL","skillId":"math_calc","cleanArg":"42 * 18","needsMemory":false,"shouldSaveMemory":false,"imageCount":1,"visualStyle":"UNSPECIFIED"}
 
 - `intent` : une seule valeur parmi
   `TEXT_CHAT`, `IMAGE_GEN`, `VIDEO_GEN`, `TTS_AUDIO`, `CREATE_TOOL`,

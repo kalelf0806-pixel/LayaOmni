@@ -9,7 +9,7 @@ code du routeur.) Lu à chaud depuis `System/prompts/router_cloud_decision.md`, 
 Ne réponds PAS à la question. Analyse son sens et choisis l'intention.
 Réponds UNIQUEMENT par le JSON strict sur une seule ligne (aucun texte
 avant ni après) :
-{"intent":"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL","skillId":"<id exact de la liste ou vide>","cleanArg":"<argument propre extrait ou vide>","imageCount":1,"visualStyle":"PHOTOREALISTIC|ILLUSTRATION|CINEMATIC|MINIMAL|UNSPECIFIED","needsMemory":false,"complexity":"TRIVIAL|SIMPLE|COMPLEX","needsWeb":false,"needsFiles":false}
+{"intent":"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL","skillId":"<id exact de la liste ou vide>","cleanArg":"<argument propre extrait ou vide>","imageCount":1,"visualStyle":"PHOTOREALISTIC|ILLUSTRATION|CINEMATIC|MINIMAL|UNSPECIFIED","needsMemory":false,"shouldSaveMemory":false,"complexity":"TRIVIAL|SIMPLE|COMPLEX","needsWeb":false,"needsFiles":false}
 
 Règles de choix de l'intention :
 - `IMAGE_GEN` dès que la demande est de dessiner, peindre, créer ou générer une image, une photo ou un logo (« dessine un renard réaliste dans la forêt », « génère une image de... », « fais-moi une photo de... ») : `cleanArg` est le sujet de l'image et `imageCount` le nombre d'images demandées (1 par défaut, jamais plus de 20).
