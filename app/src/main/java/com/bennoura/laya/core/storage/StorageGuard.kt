@@ -388,6 +388,9 @@ class StorageGuard(context: Context) {
         }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
     }
 
+    val decisionSchemaFile: File get() = File(File(systemDir, "prompts"), "decision_schema.json").apply { if (isStorageReady && !exists()) { parentFile?.mkdirs(); runCatching { appContext.assets.open("laya/prompts/decision_schema.json").use { i -> outputStream().use { o -> i.copyTo(o) } } } } }
+    fun readDecisionSchemaJson(): String = runCatching { decisionSchemaFile }.getOrNull()?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }?.takeIf { it.isNotBlank() } ?: runCatching { appContext.assets.open("laya/prompts/decision_schema.json").use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
+
     // ------------------------------------------------------------------
     // Effacement sécurisé (Étape 1, correctif démarrage)
     // ------------------------------------------------------------------

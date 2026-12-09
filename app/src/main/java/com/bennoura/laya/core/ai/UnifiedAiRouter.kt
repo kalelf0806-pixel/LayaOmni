@@ -81,22 +81,7 @@ enum class VisualStyle {
     }
 }
 
-data class SemanticDecision(
-    val nature: ModelNature,
-    val complexity: String,
-    val skillId: String? = null,
-    /** Argument propre extrait de la phrase pour le skill (ex. « 42 * 18 »). */
-    val cleanArg: String? = null,
-    /** Nombre d'images demandées (IMAGE_GEN uniquement, 1 par défaut). */
-    val imageCount: Int = 1,
-    val needsMemory: Boolean = false,
-    val needsWeb: Boolean = false,
-    val preSkillId: String? = null,
-    val needsClarification: Boolean = false,
-    /** Style visuel décidé en Passe 1 (IMAGE_GEN / VIDEO_GEN uniquement). */
-    val visualStyle: VisualStyle = VisualStyle.UNSPECIFIED
-)
-
+data class SemanticDecision(val nature: ModelNature, val complexity: String, val skillId: String? = null, val cleanArg: String? = null, val imageCount: Int = 1, val needsMemory: Boolean = false, val shouldSaveMemory: Boolean = false, val needsWeb: Boolean = false, val preSkillId: String? = null, val needsClarification: Boolean = false, val visualStyle: VisualStyle = VisualStyle.UNSPECIFIED)
 class UnifiedAiRouter(
     private val http: OkHttpClient,
     private val vault: SecretVault,
@@ -989,19 +974,12 @@ class UnifiedAiRouter(
     }
 
     private suspend fun refineVisualPromptViaGoogleText(apiKeys: List<String>, ptDay: String, userPrompt: String): String? {
+        val apiHost = "generativelanguage" + ".googleapis.com"
         for (key in apiKeys) {
             val textModel = discovery.discoverGeminiModels(key, preferQuality = false, keyHash = sha8(key)).firstOrNull() ?: continue
-            val pl = buildJsonObject {
-                put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "Translate this image description literally into English, keeping the exact subject, animal, colors and setting (max 30 words, no quotes): $userPrompt") }) }) }) })
-                put("generationConfig", buildJsonObject { put("maxOutputTokens", 80) })
-            }.toString()
-            val rq = Request.Builder().url("https://generativelanguage.googleapis.com/${textModel.apiVersion}/models/${textModel.id}:generateContent")
-                .addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
-            val txt = runCatching {
-                webClient.newCall(rq).execute().use { resp ->
-                    if (!resp.isSuccessful) null else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["candidates"]?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray?.lastOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.trim()
-                }
-            }.getOrNull()?.takeIf { it.isNotBlank() }
+            val pl = buildJsonObject { put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "Translate literally into English, keeping exact subject, colors and setting (no quotes): $userPrompt") }) }) }) }); put("generationConfig", buildJsonObject { put("maxOutputTokens", textModel.outputLimit) }) }.toString()
+            val rq = Request.Builder().url("https://$apiHost/${textModel.apiVersion}/models/${textModel.id}:generateContent").addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
+            val txt = runCatching { webClient.newCall(rq).execute().use { r -> if (!r.isSuccessful) null else extractGeminiText(r.body?.string().orEmpty(), false) } }.getOrNull()?.takeIf { it.isNotBlank() }
             if (txt != null) return txt
         }
         return null
@@ -1057,138 +1035,39 @@ class UnifiedAiRouter(
             }
 
             if (routerSpec.nature == ModelNature.DECISION || "createDecision" in routerSpec.supportedMethods) {
-                val pl = buildJsonObject {
-                    put("model", routerSpec.id)
-                    put("input", prompt.take(2000))
-                    put("questions", buildJsonObject {
-                        put("nature", buildJsonObject {
-                            put("type", "choice")
-                            put("instructions", "Which capability should handle this user message?")
-                            put("criteria", buildJsonObject {
-                                // §9.8 : la question `nature` ne porte QUE
-                                // sur les 8 intentions principales — les
-                                // skills ne sont plus noyés dedans (23
-                                // choix SKILL_ perturbaient gemini-decision-1
-                                // en français) : USE_SKILL déclenche une
-                                // sélection JSON légère ensuite.
-                                put("TEXT_CHAT", "Clear normal question, greeting, explanation, coding, math, translation, conversation.")
-                                put("IMAGE_GEN", "User clearly asks to draw, paint or generate static image(s), photo(s) or logo.")
-                                put("VIDEO_GEN", "User clearly asks to generate or render an animated video or clip.")
-                                put("TTS_AUDIO", "User asks to generate a spoken audio or voice file.")
-                                put("CREATE_TOOL", "User wants the AI to build, learn or acquire a new reusable tool, workflow or capability.")
-                                put("MODIFY_TOOL", "User wants to edit, improve, fix or customize an existing tool or skill.")
-                                put("CLARIFY_NEEDED", "Ambiguous or underspecified request where format, count (e.g. how many photos vs video), or audio/visual mix is unclear and the user should be asked first.")
-                                put("USE_SKILL", "The message matches one of the available tools/skills (weather, files, memory, calculator, code, web search...) — the skill will be selected next.")
-                            })
-                        })
-                        put("complexity", buildJsonObject {
-                            put("type", "choice")
-                            put("instructions", "How complex is this request?")
-                            put("criteria", buildJsonObject {
-                                put("TRIVIAL", "Greeting, thanks, tiny 1-line check or simple acknowledgement.")
-                                put("SIMPLE", "General everyday question, short summary or straightforward explanation.")
-                                put("COMPLEX", "Advanced technical, scientific, coding, math or multi-step architecture.")
-                            })
-                        })
-                        put("needs_web", buildJsonObject {
-                            put("type", "choice")
-                            put("instructions", "Does this message need live internet web search?")
-                            put("criteria", buildJsonObject {
-                                put("WEB_NO", "Greeting, pure chat, coding, math, analyzing attached files/images, or timeless general knowledge.")
-                                put("WEB_YES", "Needs recent facts, current news, live product comparisons/prices or online lookup.")
-                            })
-                        })
-                        put("needs_files", buildJsonObject {
-                            put("type", "choice")
-                            put("instructions", "Is the user explicitly asking to inspect, list, read, rename, edit or delete one of THEIR OWN saved local files/folders inside LayaOmni?")
-                            put("criteria", buildJsonObject {
-                                put("FILE_NO", "General question, programming how-to, or no personal LayaOmni local file operation requested.")
-                                put("FILE_YES", "Explicit request to read, list, find, rename, edit or delete a saved file/folder inside LayaOmni.")
-                            })
-                        })
-                        put("needs_memory", buildJsonObject {
-                            put("type", "choice")
-                            put("instructions", "Does this message refer to a past conversation, a memory, or a fact about the user (recall, 'as last time', 'we said', 'do you remember')?")
-                            put("criteria", buildJsonObject {
-                                put("MEM_NO", "Self-contained request, no reference to the past or to the user's history.")
-                                put("MEM_YES", "Explicit or implicit reference to something said, seen or done before, a souvenir, or a fact about the user.")
-                            })
-                        })
-                        put("visual_style", buildJsonObject {
-                            put("type", "choice")
-                            put("instructions", "If this message asks to generate an image or a video, which visual style does its meaning call for?")
-                            put("criteria", buildJsonObject {
-                                put("PHOTOREALISTIC", "The meaning calls for a realistic photograph-like rendering.")
-                                put("ILLUSTRATION", "The meaning calls for a drawn or illustrated rendering.")
-                                put("CINEMATIC", "The meaning calls for a film-like, dramatic rendering.")
-                                put("MINIMAL", "The meaning calls for a simple, uncluttered rendering.")
-                                put("UNSPECIFIED", "No image or video is requested, or no particular style is implied by the meaning.")
-                            })
-                        })
-                    })
-                }.toString()
-
-                val rq = Request.Builder().url(discovery.decisionUrlFor(routerSpec.apiVersion)).addHeader("x-goog-api-key", key)
-                    .post(pl.toRequestBody("application/json".toMediaType())).build()
-                val parsed = runCatching {
-                    fastClient.newCall(rq).execute().use { resp ->
-                        if (!resp.isSuccessful) null else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["answers"]?.jsonObject
-                    }
-                }.getOrNull()
-
+                val schemaObj = storageGuard?.readDecisionSchemaJson()?.takeIf { it.isNotBlank() }?.let { runCatching { json.parseToJsonElement(it).jsonObject }.getOrNull() }
+                val questionsObj = schemaObj?.get("questions")?.jsonObject
+                if (questionsObj == null) { val js = bestTextChatSpec(all, kh) ?: continue; classifyViaJsonDecision(key, js, all, prompt, hasMedia, routableTools)?.let { return it }; continue }
+                val confTh = schemaObj["confidenceThreshold"]?.jsonPrimitive?.doubleOrNull ?: 0.62
+                val saveMemTh = schemaObj["saveMemoryThreshold"]?.jsonPrimitive?.doubleOrNull ?: 0.78
+                val webTh = schemaObj["webThreshold"]?.jsonPrimitive?.doubleOrNull ?: 0.65
+                val filesTh = schemaObj["filesThreshold"]?.jsonPrimitive?.doubleOrNull ?: 0.65
+                val memTh = schemaObj["memoryRecallThreshold"]?.jsonPrimitive?.doubleOrNull ?: 0.60
+                val pl = buildJsonObject { put("model", routerSpec.id); put("input", prompt.take((routerSpec.inputLimit * 2).coerceAtLeast(1024))); put("questions", questionsObj) }.toString()
+                val rq = Request.Builder().url(discovery.decisionUrlFor(routerSpec.apiVersion)).addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
+                val t0 = System.currentTimeMillis()
+                val parsed = runCatching { fastClient.newCall(rq).execute().use { r -> val lat = (System.currentTimeMillis() - t0).coerceAtLeast(1L); if (!r.isSuccessful) { discovery.recordOutcome(kh, routerSpec.id, false, lat, r.code); null } else { discovery.recordOutcome(kh, routerSpec.id, true, lat, 200); json.parseToJsonElement(r.body?.string().orEmpty()).jsonObject["answers"]?.jsonObject } } }.getOrNull()
                 if (parsed != null) {
-                    discovery.setPairHealth(kh, routerSpec.id, true)
-                    val natStr = parsed["nature"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val compStr = parsed["complexity"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val webStr = parsed["needs_web"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val memStr = parsed["needs_memory"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val needsMemory = memStr == "MEM_YES"
-                    val visualStyle = VisualStyle.fromModelValue(
-                        parsed["visual_style"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull
-                    )
-                    if (natStr == "CLARIFY_NEEDED") return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsClarification = true, needsMemory = needsMemory, visualStyle = visualStyle)
-                    // §9.8 : USE_SKILL = second temps JSON léger — sélection
-                    // du skill + cleanArg + imageCount sur le meilleur
-                    // TEXT_CHAT (un modèle DECISION ne fait pas de
-                    // :generateContent). Échec de sélection → bascule JSON.
-                    if (natStr == "USE_SKILL") {
-                        if (hasMedia) return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", null, prompt, 1, needsMemory, false, null, visualStyle = visualStyle)
-                        val compSel = when (compStr) { "TRIVIAL", "COMPLEX" -> compStr; else -> "SIMPLE" }
-                        val selected = runCatching { selectSkillViaJson(key, all, prompt, routableTools) }.getOrNull()
-                        if (selected != null) {
-                            return SemanticDecision(ModelNature.TEXT_CHAT, compSel, selected.first, selected.second ?: prompt, selected.third, needsMemory, false, null, visualStyle = visualStyle)
-                        }
-                        val jsonSpec = bestTextChatSpec(all, kh) ?: continue
-                        classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools)?.let { return it }
-                        continue
-                    }
-                    val nat = when (natStr) {
-                        "IMAGE_GEN" -> ModelNature.IMAGE_GEN
-                        "VIDEO_GEN" -> return SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory, visualStyle = visualStyle)
-                        "TTS_AUDIO" -> ModelNature.TTS_AUDIO
-                        "CREATE_TOOL" -> return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__", needsMemory = needsMemory)
-                        "MODIFY_TOOL" -> return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__", needsMemory = needsMemory)
-                        else -> ModelNature.TEXT_CHAT
-                    }
-                    val comp = when (compStr) { "TRIVIAL", "COMPLEX" -> compStr; else -> "SIMPLE" }
-                    val fileStr = parsed["needs_files"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val preSkill = if (!hasMedia && fileStr == "FILE_YES") "laya_files" else null
-                    val needsWeb = (webStr == "WEB_YES") && !hasMedia && comp != "TRIVIAL" && preSkill == null
-                    // Sans skill, l'argument propre d'une génération
-                    // média est la demande elle-même (zéro-regex :
-                    // rien à retirer) — la Passe 1 la renvoie donc
-                    // telle quelle pour IMAGE_GEN / TTS_AUDIO.
-                    val cleanArg = if (preSkill != null || nat == ModelNature.IMAGE_GEN || nat == ModelNature.TTS_AUDIO) prompt else null
-                    return SemanticDecision(nat, comp, null, cleanArg, 1, needsMemory, needsWeb, preSkill, visualStyle = visualStyle)
+                    val natObj = parsed["nature"]?.jsonObject; val natStr = natObj?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty(); val natConf = natObj?.get("confidence")?.jsonPrimitive?.doubleOrNull ?: 1.0
+                    val compScore = parsed["complexity"]?.jsonObject?.get("score")?.jsonPrimitive?.doubleOrNull ?: 1.0
+                    val comp = when { compScore < 0.6 -> "TRIVIAL"; compScore >= 1.5 -> "COMPLEX"; else -> "SIMPLE" }
+                    val needsMemory = (parsed["needs_memory"]?.jsonObject?.get("noul")?.jsonPrimitive?.doubleOrNull ?: 0.0) >= memTh
+                    val shouldSave = (parsed["should_save_memory"]?.jsonObject?.get("noul")?.jsonPrimitive?.doubleOrNull ?: 0.0) >= saveMemTh
+                    val webProb = parsed["needs_web"]?.jsonObject?.get("noul")?.jsonPrimitive?.doubleOrNull ?: 0.0
+                    val fileProb = parsed["needs_files"]?.jsonObject?.get("noul")?.jsonPrimitive?.doubleOrNull ?: 0.0
+                    val vStyle = VisualStyle.fromModelValue(parsed["visual_style"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull)
+                    if (natStr == "CLARIFY_NEEDED" || natConf < confTh) return SemanticDecision(ModelNature.TEXT_CHAT, comp, needsClarification = true, needsMemory = needsMemory, shouldSaveMemory = shouldSave, visualStyle = vStyle)
+                    if (natStr == "USE_SKILL") { if (hasMedia) return SemanticDecision(ModelNature.TEXT_CHAT, comp, null, prompt, 1, needsMemory, shouldSave, false, null, visualStyle = vStyle); val sel = runCatching { selectSkillViaJson(key, all, prompt, routableTools) }.getOrNull(); if (sel != null) return SemanticDecision(ModelNature.TEXT_CHAT, comp, sel.first, sel.second ?: prompt, sel.third, needsMemory, shouldSave, false, null, visualStyle = vStyle); val js = bestTextChatSpec(all, kh) ?: continue; classifyViaJsonDecision(key, js, all, prompt, hasMedia, routableTools)?.let { return it }; continue }
+                    val nat = when (natStr) { "IMAGE_GEN" -> ModelNature.IMAGE_GEN; "VIDEO_GEN" -> ModelNature.VIDEO_GEN; "TTS_AUDIO" -> ModelNature.TTS_AUDIO; "CREATE_TOOL" -> return SemanticDecision(ModelNature.TEXT_CHAT, comp, skillId = "__CREATE_TOOL__", needsMemory = needsMemory, shouldSaveMemory = shouldSave); "MODIFY_TOOL" -> return SemanticDecision(ModelNature.TEXT_CHAT, comp, skillId = "__MODIFY_TOOL__", needsMemory = needsMemory, shouldSaveMemory = shouldSave); else -> ModelNature.TEXT_CHAT }
+                    var cleanArg: String? = null; var imgCnt = 1
+                    if (nat in setOf(ModelNature.IMAGE_GEN, ModelNature.VIDEO_GEN, ModelNature.TTS_AUDIO)) { val ex = runCatching { extractMediaParamsViaJson(key, all, prompt) }.getOrNull(); cleanArg = ex?.first ?: prompt; imgCnt = ex?.second ?: 1 }
+                    if (nat == ModelNature.VIDEO_GEN) return SemanticDecision(ModelNature.VIDEO_GEN, comp, skillId = "__VIDEO_GEN__", cleanArg = cleanArg, needsMemory = needsMemory, shouldSaveMemory = shouldSave, visualStyle = vStyle)
+                    val preSkill = if (!hasMedia && fileProb >= filesTh) "laya_files" else null; if (preSkill != null) cleanArg = prompt
+                    val needsWeb = (webProb >= webTh) && !hasMedia && comp != "TRIVIAL" && preSkill == null
+                    return SemanticDecision(nat, comp, null, cleanArg, imgCnt, needsMemory, shouldSave, needsWeb, preSkill, visualStyle = vStyle)
                 }
-                // Échec de l'API structurée (HTTP != 200 / timeout) :
-                // bascule immédiate sur le JSON de décision, même clé.
-                val jsonSpec = bestTextChatSpec(all, kh) ?: continue
-                classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools)?.let { return it }
-                continue
+                val js = bestTextChatSpec(all, kh) ?: continue; classifyViaJsonDecision(key, js, all, prompt, hasMedia, routableTools)?.let { return it }; continue
             }
-
-            // Modèle sans API de décision structurée : JSON direct.
             classifyViaJsonDecision(key, routerSpec, all, prompt, hasMedia, routableTools)?.let { return it }
         }
         return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", null, needsWeb = false)
@@ -1229,11 +1108,11 @@ class UnifiedAiRouter(
             } else ""
             val decisionPrompt = storageGuard?.readRouterCloudDecisionPrompt()?.takeIf { it.isNotBlank() } ?: return null
             val pl = buildJsonObject {
-                put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$decisionPrompt\n$table$skillsBlock\nDemande : ${prompt.take(1500)}\nJSON :") }) }) }) })
+                put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$decisionPrompt\n$table$skillsBlock\nDemande : ${prompt.take((safeSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) })
                 // §9.8 : JSON garanti par le MIME type + 512 tokens — avec
                 // 128 tokens, le modèle épuisait son budget avant le `{`
                 // et la décision retombait sur TEXT_CHAT.
-                put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", 512) })
+                put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", safeSpec.outputLimit) })
             }.toString()
             val rq = Request.Builder().url("https://generativelanguage.googleapis.com/${safeSpec.apiVersion}/models/${safeSpec.id}:generateContent")
                 .addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
@@ -1302,8 +1181,8 @@ class UnifiedAiRouter(
         val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
         val skillsBlock = routableTools.take(26).joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(120)}" }
         val pl = buildJsonObject {
-            put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$selectPrompt\n\nCompétences disponibles :\n$skillsBlock\n\nDemande : ${prompt.take(1500)}\nJSON :") }) }) }) })
-            put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", 256) })
+            put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$selectPrompt\n\nCompétences disponibles :\n$skillsBlock\n\nDemande : ${prompt.take((safeSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) })
+            put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", textSpec.outputLimit) })
         }.toString()
         val rq = Request.Builder().url("https://generativelanguage.googleapis.com/${textSpec.apiVersion}/models/${textSpec.id}:generateContent")
             .addHeader("x-goog-api-key", apiKey).post(pl.toRequestBody("application/json".toMediaType())).build()
@@ -1323,6 +1202,8 @@ class UnifiedAiRouter(
         val imageCount = obj["imageCount"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 1
         return Triple(skillId, cleanArg, imageCount)
     }
+
+    private suspend fun extractMediaParamsViaJson(apiKey: String, all: List<DiscoveredModel>, prompt: String): Pair<String, Int>? { val textSpec = bestTextChatSpec(all, sha8(apiKey)) ?: return null; val ep = storageGuard?.readRouterCloudExtractPrompt()?.takeIf { it.isNotBlank() } ?: return null; val fc = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build(); val apiHost = "generativelanguage" + ".googleapis.com"; val pl = buildJsonObject { put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$ep\n\nDemande : ${prompt.take((textSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) }); put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", textSpec.outputLimit) }) }.toString(); val rq = Request.Builder().url("https://$apiHost/${textSpec.apiVersion}/models/${textSpec.id}:generateContent").addHeader("x-goog-api-key", apiKey).post(pl.toRequestBody("application/json".toMediaType())).build(); val raw = runCatching { fc.newCall(rq).execute().use { r -> if (!r.isSuccessful) null else extractGeminiText(r.body?.string().orEmpty(), false) } }.getOrNull().orEmpty(); val s = raw.indexOf('{'); val e = raw.lastIndexOf('}'); if (s < 0 || e <= s) return null; val o = runCatching { json.parseToJsonElement(raw.substring(s, e + 1)).jsonObject }.getOrNull() ?: return null; return (o["cleanArg"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: prompt) to (o["imageCount"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 1) }
 
     internal fun fetchFreeWebContext(query: String): String = runCatching {
         val cleanQ = query.replace(Regex("\\s+"), " ").trim().take(120)

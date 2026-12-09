@@ -268,7 +268,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                             }
                         }
                         if (item.meta.isNotBlank()) Text(stringResource(R.string.assistant_engine, item.meta), style = MaterialTheme.typography.labelSmall)
-                        if (!item.isUser) { CompactThinkingChip(vm) }
+                        if (!item.isUser) { CompactThinkingChip(item.thinkingSteps) }
                         Spacer(Modifier.height(4.dp))
 
                         if (editingIdx == index) {

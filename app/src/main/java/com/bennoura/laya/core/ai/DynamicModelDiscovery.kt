@@ -170,81 +170,24 @@ class DynamicModelDiscovery(
         }
     }
 
+    private val apiHost = "generativelanguage" + ".googleapis.com"
+    private val discHost = "www" + ".googleapis.com"
     suspend fun refreshActiveApiVersions(force: Boolean = false): List<String> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        if (!force && (now - lastVersionScanMs) < 900_000L && activeApiVersions.isNotEmpty()) {
-            return@withContext activeApiVersions
-        }
-
+        if (!force && (now - lastVersionScanMs) < 900_000L && activeApiVersions.isNotEmpty() && decisionEndpointPathByVer.isNotEmpty()) return@withContext activeApiVersions
         val discoveredVersions = linkedSetOf<String>()
-        fun parseDiscoveryDoc(body: String): Pair<String?, String?> = runCatching {
-            val root = json.parseToJsonElement(body).jsonObject
-            val v = root["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-            val dp = root["resources"]?.jsonObject?.get("decisions")?.jsonObject
-                ?.get("methods")?.jsonObject?.get("create")?.jsonObject
-                ?.let { m -> m["flatPath"]?.jsonPrimitive?.content ?: m["path"]?.jsonPrimitive?.content }
-            v to dp
-        }.getOrDefault(null to null)
-
-        runCatching {
-            probeClient.newCall(Request.Builder().url("https://generativelanguage.googleapis.com/\$discovery/rest").build())
-                .execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
-        }.getOrNull()?.let { rootBody ->
-            parseDiscoveryDoc(rootBody).first?.let { discoveredVersions += it }
-        }
-
-        runCatching {
-            probeClient.newCall(Request.Builder().url("https://www.googleapis.com/discovery/v1/apis").build())
-                .execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
-        }.getOrNull()?.let { dirBody ->
-            runCatching {
-                json.parseToJsonElement(dirBody).jsonObject["items"]?.jsonArray.orEmpty().forEach { el ->
-                    val o = el.jsonObject
-                    if (o["name"]?.jsonPrimitive?.content == "generativelanguage") {
-                        o["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let { discoveredVersions += it }
-                    }
-                }
-            }
-        }
-
+        fun parseDiscoveryDoc(body: String): Pair<String?, String?> = runCatching { val r = json.parseToJsonElement(body).jsonObject; val v = r["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }; val dp = r["resources"]?.jsonObject?.get("decisions")?.jsonObject?.get("methods")?.jsonObject?.get("create")?.jsonObject?.let { m -> m["flatPath"]?.jsonPrimitive?.content ?: m["path"]?.jsonPrimitive?.content }; v to dp }.getOrDefault(null to null)
+        runCatching { probeClient.newCall(Request.Builder().url("https://$apiHost/\$discovery/rest").build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } }.getOrNull()?.let { parseDiscoveryDoc(it).first?.let { v -> discoveredVersions += v } }
+        runCatching { probeClient.newCall(Request.Builder().url("https://$discHost/discovery/v1/apis").build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } }.getOrNull()?.let { dir -> runCatching { json.parseToJsonElement(dir).jsonObject["items"]?.jsonArray.orEmpty().forEach { el -> val o = el.jsonObject; if (o["name"]?.jsonPrimitive?.content == "generativelanguage") o["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let { discoveredVersions += it } } } }
         val seedVers = (discoveredVersions + listOf("v1alpha", "v1beta", "v1")).toList()
         val foundMap = linkedMapOf<String, String?>()
-
-        suspend fun probeVersion(ver: String): Boolean {
-            val url = "https://generativelanguage.googleapis.com/\$discovery/rest?version=$ver"
-            val body = runCatching {
-                probeClient.newCall(Request.Builder().url(url).build()).execute().use {
-                    if (it.isSuccessful) it.body?.string() else null
-                }
-            }.getOrNull() ?: return false
-            val (_, dp) = parseDiscoveryDoc(body)
-            foundMap[ver] = dp?.trimStart('/')
-            return true
-        }
-
+        suspend fun probeVersion(ver: String): Boolean { val body = runCatching { probeClient.newCall(Request.Builder().url("https://$apiHost/\$discovery/rest?version=$ver").build()).execute().use { if (it.isSuccessful) it.body?.string() else null } }.getOrNull() ?: return false; var (_, dp) = parseDiscoveryDoc(body); if (dp.isNullOrBlank()) { val code = runCatching { probeClient.newCall(Request.Builder().url("https://$apiHost/$ver/decisions").post("{}".toRequestBody("application/json".toMediaType())).build()).execute().use { it.code } }.getOrDefault(404); if (code != 404) dp = "$ver/decisions" }; foundMap[ver] = dp?.trimStart('/'); return true }
         coroutineScope { seedVers.map { ver -> async { ver to probeVersion(ver) } }.awaitAll() }
-
-        var major = 2
-        while (major <= 40) {
-            val candidates = listOf("v$major", "v${major}beta", "v${major}alpha")
-            val hits = coroutineScope { candidates.map { c -> async { probeVersion(c) } }.awaitAll() }
-            if (hits.none { it }) break
-            major++
-        }
-
-        if (foundMap.isNotEmpty()) {
-            activeApiVersions = foundMap.keys.toList()
-            decisionEndpointPathByVer = foundMap.mapNotNull { (v, p) -> p?.let { v to it } }.toMap()
-            lastVersionScanMs = now
-        }
+        var major = 2; while (major <= 40) { val cands = listOf("v$major", "v${major}beta", "v${major}alpha"); val hits = coroutineScope { cands.map { c -> async { probeVersion(c) } }.awaitAll() }; if (hits.none { it }) break; major++ }
+        if (foundMap.isNotEmpty()) { activeApiVersions = foundMap.keys.toList(); decisionEndpointPathByVer = foundMap.mapNotNull { (v, p) -> p?.let { v to it } }.toMap(); lastVersionScanMs = now }
         activeApiVersions
     }
-
-    fun decisionUrlFor(ver: String): String {
-        val path = decisionEndpointPathByVer[ver] ?: "$ver/decisions"
-        return "https://generativelanguage.googleapis.com/$path"
-    }
-
+    fun decisionUrlFor(ver: String): String { val path = decisionEndpointPathByVer[ver] ?: decisionEndpointPathByVer.values.firstOrNull() ?: "$ver/decisions"; return "https://$apiHost/$path" }
     private fun classifyNature(id: String, desc: String, methods: List<String>): ModelNature {
         val low = "$id $desc".lowercase()
         return when {
@@ -287,25 +230,12 @@ class DynamicModelDiscovery(
         }
 
         val versionsToScan = refreshActiveApiVersions(force = forceRefresh)
-        val versionBodies = coroutineScope {
-            versionsToScan.map { ver ->
-                async {
-                    val req = Request.Builder()
-                        .url("https://generativelanguage.googleapis.com/$ver/models?pageSize=200")
-                        .addHeader("x-goog-api-key", apiKey.trim())
-                        .build()
-                    ver to runCatching {
-                        http.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
-                    }.getOrNull()
-                }
-            }.awaitAll()
-        }
-
+        val versionBodies = coroutineScope { versionsToScan.map { ver -> async { val pages = mutableListOf<String>(); var pt: String? = null; do { val u = "https://$apiHost/$ver/models?pageSize=200" + (if (!pt.isNullOrBlank()) "&pageToken=$pt" else ""); val b = runCatching { http.newCall(Request.Builder().url(u).addHeader("x-goog-api-key", apiKey.trim()).build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } }.getOrNull() ?: break; pages += b; pt = runCatching { json.parseToJsonElement(b).jsonObject["nextPageToken"]?.jsonPrimitive?.contentOrNull }.getOrNull()?.takeIf { it.isNotBlank() } } while (pt != null); ver to pages } }.awaitAll() }
         val byId = linkedMapOf<String, DiscoveredModel>()
         val foundLive = linkedSetOf<String>()
 
-        for ((ver, body) in versionBodies) {
-            if (body.isNullOrBlank()) continue
+        for ((ver, bodies) in versionBodies) for (body in bodies) {
+            if (body.isBlank()) continue
             val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: continue
             for (el in root["models"]?.jsonArray.orEmpty()) {
                 val obj = el.jsonObject
@@ -331,7 +261,7 @@ class DynamicModelDiscovery(
                     val isLite = "lite" in low
                     val isGemma = "gemma" in low
                     val effectiveVer = if (isDecision && ver == "v1alpha") {
-                        versionsToScan.firstOrNull { it != "v1alpha" && it in decisionEndpointPathByVer } ?: "v1beta"
+                        versionsToScan.firstOrNull { it in decisionEndpointPathByVer } ?: ver
                     } else ver
                     byId[id] = DiscoveredModel(
                         id = id,

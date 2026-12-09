@@ -1,0 +1,75 @@
+{
+  "confidenceThreshold": 0.62,
+  "saveMemoryThreshold": 0.78,
+  "webThreshold": 0.65,
+  "filesThreshold": 0.65,
+  "memoryRecallThreshold": 0.60,
+  "questions": {
+    "nature": {
+      "type": "choice",
+      "instructions": "Which primary capability best handles this user request?",
+      "criteria": {
+        "TEXT_CHAT": "Direct conversation, explanation, coding, math, translation, or general question.",
+        "IMAGE_GEN": "User asks to draw, paint, design, or generate static image(s), photo(s), or logo(s).",
+        "VIDEO_GEN": "User asks to generate or render an animated video or clip.",
+        "TTS_AUDIO": "User asks to read aloud or generate a spoken audio or voice file.",
+        "CREATE_TOOL": "User wants to create, learn, or acquire a new reusable tool, workflow, or capability.",
+        "MODIFY_TOOL": "User wants to edit, improve, fix, or customize an existing tool or skill.",
+        "CLARIFY_NEEDED": "Ambiguous or underspecified request where format, count, or media type must be clarified first.",
+        "USE_SKILL": "Request invokes an available specialized tool or skill (weather, local files, memory edit, calculator, web scrape, network diag, navigation, archive, science, medical)."
+      }
+    },
+    "complexity": {
+      "type": "score",
+      "instructions": "How much reasoning, planning, and model capacity is required to fulfill this request?",
+      "criteria": [
+        "Trivial: greeting, thanks, or tiny single-step check.",
+        "Moderate: everyday question, summary, or single tool execution.",
+        "Complex: deep technical, scientific, coding, math, or multi-step architecture."
+      ]
+    },
+    "needs_web": {
+      "type": "noul",
+      "instructions": "Does this request require live internet web search for current events, recent facts, or real-time prices/data?",
+      "criteria": {
+        "true_description": "Needs live or recent external information from the web.",
+        "false_description": "Timeless knowledge, pure chat, coding, math, or local file/media processing."
+      }
+    },
+    "needs_files": {
+      "type": "noul",
+      "instructions": "Is the user explicitly asking to inspect, list, read, rename, edit, or delete one of their own saved local files inside LayaOmni?",
+      "criteria": {
+        "true_description": "Explicit operation on personal local files or folders inside LayaOmni.",
+        "false_description": "No local LayaOmni file operation requested."
+      }
+    },
+    "needs_memory": {
+      "type": "noul",
+      "instructions": "Does this request refer to a past conversation, a stored memory, or an existing fact about the user?",
+      "criteria": {
+        "true_description": "Refers to past exchanges, saved souvenirs, or personal user context.",
+        "false_description": "Self-contained request with no reference to past history."
+      }
+    },
+    "should_save_memory": {
+      "type": "noul",
+      "instructions": "Does the user share new durable personal facts, preferences, coordinates, or persistent rules worth saving to long-term memory?",
+      "criteria": {
+        "true_description": "Contains new personal facts, preferences, or rules to remember long-term.",
+        "false_description": "Only asks a question, gives a transient command, or makes small talk."
+      }
+    },
+    "visual_style": {
+      "type": "choice",
+      "instructions": "If generating an image or video, which visual style does the request imply?",
+      "criteria": {
+        "PHOTOREALISTIC": "Calls for a realistic photograph-like rendering.",
+        "ILLUSTRATION": "Calls for a drawn, painted, or illustrated rendering.",
+        "CINEMATIC": "Calls for a dramatic film-like rendering.",
+        "MINIMAL": "Calls for a simple, clean, uncluttered rendering.",
+        "UNSPECIFIED": "No visual generation requested or no specific style implied."
+      }
+    }
+  }
+}

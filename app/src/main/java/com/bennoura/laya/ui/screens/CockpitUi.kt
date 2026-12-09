@@ -506,23 +506,11 @@ fun CapitalizationCard(candidate: CapitalizationCandidate, vm: LayaViewModel, mo
 }
 
 @Composable
-fun CompactThinkingChip(vm: LayaViewModel) {
-    val steps by vm.cognitiveSteps.collectAsState()
+fun CompactThinkingChip(steps: List<CognitiveStep>) {
     if (steps.isEmpty()) return
     var open by remember { mutableStateOf(false) }
-    TextButton(
-        onClick = { open = !open },
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-    ) {
-        Text(
-            if (open) "▾ Masquer réflexion (${steps.size})" else "▸ Réflexion du cerveau (${steps.size})",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
+    TextButton(onClick = { open = !open }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+        Text(if (open) "▾ Masquer réflexion (${steps.size})" else "▸ Réflexion du cerveau (${steps.size})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
     }
-    if (open) {
-        Column(Modifier.padding(start = 6.dp, bottom = 4.dp)) {
-            steps.takeLast(4).forEach { CognitiveStepRow(it) }
-        }
-    }
+    if (open) { Column(Modifier.padding(start = 6.dp, bottom = 4.dp)) { steps.forEach { CognitiveStepRow(it) } } }
 }

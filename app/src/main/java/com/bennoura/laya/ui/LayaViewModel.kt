@@ -647,6 +647,7 @@ $transcript"""
             // Bus d'événements cognitifs : perception consignée, puis
             // décision / actions / observations au fil du tour.
             val turnActions = mutableListOf<String>()
+            c.eventStream.clearSteps()
             c.eventStream.record(CognitivePhase.PERCEPTION, "user_message", "Demande reçue", query.take(200))
             val perceptionStep = c.eventStream.beginStep(CognitivePhase.PERCEPTION, "Demande reçue", query.take(100))
             refreshCognitiveFlows()
@@ -674,7 +675,7 @@ $transcript"""
                     _progressText.value = "Suite (${curSkill.name})..."
                     val res = c.aiRouter.generate(effectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = _webSearchEnabled.value)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed)).takeLast(40) }; if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900)) }
+                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, thinkingSteps = c.eventStream.currentSteps())).takeLast(40) }; if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900)) }
                         .onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur (${curSkill.name})", e.message ?: "Échec IA")).takeLast(40) } }
                 } else {
                     _progressText.value = "Exécution : ${curSkill.name}..."
@@ -720,6 +721,14 @@ $transcript"""
                         refreshCognitiveFlows()
                     } else {
                         c.eventStream.finishStep(decisionStep, StepState.SKIPPED, "Aucune décision (pièces jointes ou échec)")
+                        refreshCognitiveFlows()
+                    }
+                    if (decision?.shouldSaveMemory == true && query.isNotBlank()) {
+                        val memStep = c.eventStream.beginStep(CognitivePhase.MEMORY, "Mémorisation automatique", query.take(80))
+                        refreshCognitiveFlows()
+                        runCatching { c.skillRegistry.executeSkillById("memory_save", query, c.skillContext) }
+                            .onSuccess { c.eventStream.finishStep(memStep, StepState.DONE); refreshMemoryTraces() }
+                            .onFailure { c.eventStream.failStep(memStep, it.message ?: "Échec") }
                         refreshCognitiveFlows()
                     }
                     if (decision?.needsClarification == true) {
@@ -775,7 +784,7 @@ $transcript"""
                             val r = c.aiRouter.generate(imgSubject, mode = AiMode.FAST_ECONOMY, enableOrchestrator = false, decision = decision)
                             r.onSuccess { res ->
                                 turnActions += "Image $i/$imgCount"
-                                _chat.update { (it + ChatEntry(false, "Image $i/$imgCount", res.text, res.modelUsed, imagePath = res.generatedImagePath)).takeLast(40) }
+                                _chat.update { (it + ChatEntry(false, "Image $i/$imgCount", res.text, res.modelUsed, imagePath = res.generatedImagePath, thinkingSteps = c.eventStream.currentSteps())).takeLast(40) }
                             }.onFailure { e ->
                                 _chat.update { (it + ChatEntry(false, "Erreur image $i/$imgCount", e.message ?: "Échec")).takeLast(40) }
                             }
@@ -835,7 +844,7 @@ $transcript"""
                                 _chat.update { (it + reply).takeLast(40) }
                             } else {
                                 _progressText.value = null
-                                _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath)).takeLast(40) }
+                                _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath, thinkingSteps = c.eventStream.currentSteps())).takeLast(40) }
                                 if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900))
                             }
                         }.onFailure { e -> c.eventStream.failStep(actionStep, e.message ?: "Échec IA"); refreshCognitiveFlows(); _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) } }
