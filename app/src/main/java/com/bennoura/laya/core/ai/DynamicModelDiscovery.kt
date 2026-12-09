@@ -271,28 +271,7 @@ class DynamicModelDiscovery(
                         apiVersion = effectiveVer,
                         inputLimit = inTok,
                         outputLimit = outTok.coerceAtMost(65_536),
-                        rpmLimit = when {
-                            isDecision -> 200
-                            isGemma -> 30
-                            isLite -> 15
-                            else -> 5
-                        },
-                        tpmLimit = when {
-                            isDecision -> 50_000
-                            isGemma -> 16_000
-                            else -> 250_000
-                        },
-                        rpdLimit = when {
-                            isDecision -> 10_000
-                            isGemma -> 14_400
-                            isLite -> 500
-                            else -> 20
-                        },
-                        minGapMs = when {
-                            isDecision -> 350L
-                            isGemma || isLite -> 3_800L
-                            else -> 11_000L
-                        },
+                        rpmLimit = Int.MAX_VALUE, tpmLimit = Int.MAX_VALUE, rpdLimit = Int.MAX_VALUE, minGapMs = 0L,
                         dynamicScore = 0.0,
                         nature = nature,
                         supportsThinking = thinking,

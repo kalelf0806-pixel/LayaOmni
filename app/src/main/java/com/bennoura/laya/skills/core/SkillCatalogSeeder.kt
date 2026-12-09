@@ -25,6 +25,7 @@ object SkillCatalogSeeder {
     }
 
     suspend fun seedIfEmpty(dao: SkillDao, storageGuard: com.bennoura.laya.core.storage.StorageGuard?) {
+        if (storageGuard != null) writeToolsDirectoryMarkdown(dao, storageGuard)
         seedCatalog(dao)
         // Manifeste APPROVED pour les connecteurs livrés, quand le stockage est prêt.
         if (storageGuard != null) {
@@ -60,7 +61,7 @@ object SkillCatalogSeeder {
             s("zip_extractor", "Dézippeur & Archiveur Natif (0-Token)", "Android & Système", "Décompresse tout .zip partagé/sélectionné dans Unzipped/, compresse des dossiers et injecte les docs dans l'IA.", native = true, offline = true),
             s("agri_farm", "Moteur Agricole & Saisonnier Dynamique", "Vie Quotidienne", "Calculs astronomiques hors-ligne + fiches culturales apprises via Web/IA et stockées en mémoire éditable.", native = true, offline = true),
             s("here_navigation", "Navigation Hybride HERE WeGo", "Vie Quotidienne", "Lance HERE WeGo hors-ligne (marche/robot ou voiture) vers GPS, parcelle en mémoire ou adresse.", native = true, offline = true),
-            s("tiktok_studio", "Studio TikTok & Documentaire (Enquête + Aoede + Images)", "Rédaction & Contenu", "Enquête journalistique approfondie, script calibré 7800 tokens, audio Aoede et visuels des moments forts.", native = true)
+            s("tiktok_studio", "Studio TikTok Studio TikTok & Documentaire (Enquête + Aoede + Images) Documentaire", "Rédaction & Contenu", "Enquête journalistique approfondie, script documentaire, synthèse vocale et visuels des moments forts.", native = true)
         ))
         if (dao.count() >= 200) return
         val catalog = listOf(
@@ -285,5 +286,26 @@ object SkillCatalogSeeder {
             s("home_checklist", "Checklist Entretien & Déménagement", "Vie Quotidienne", "Listes complètes administratives et techniques.")
         )
         dao.insertIgnore(catalog)
+    }
+
+    suspend fun writeToolsDirectoryMarkdown(dao: SkillDao, storageGuard: com.bennoura.laya.core.storage.StorageGuard) {
+        if (!storageGuard.isStorageReady) return
+        val staging = SkillStagingStore(storageGuard)
+        val approved = runCatching { dao.getAllSnapshot() }.getOrDefault(emptyList())
+            .filter { (it.isNative || it.isDynamic) && isSkillApprovedForExecution(it, staging) }
+            .sortedWith(compareByDescending<SkillEntity> { it.isDynamic }.thenByDescending { it.isNative }.thenBy { it.domain }.thenBy { it.name })
+        val md = buildString {
+            append("# Annuaire Vivant des Outils LayaOmni (${approved.size} actifs)\n\n")
+            approved.groupBy { it.domain.ifBlank { "Général" } }.forEach { (dom, list) ->
+                append("## $dom\n")
+                list.forEach { sk ->
+                    val kind = when { sk.isNative -> "NATIF"; sk.id in BUILTIN_DYNAMIC_IDS -> "CONNECTEUR"; else -> "DYNAMIQUE" }
+                    val ex = if (sk.defaultArg.isNotBlank()) " — Ex: `${sk.defaultArg}`" else ""
+                    append("- **`${sk.id}`** — **${sk.name}** [$kind] : ${sk.description}$ex\n")
+                }
+                append("\n")
+            }
+        }
+        runCatching { java.io.File(storageGuard.memoireDir, "annuaire_outils.md").writeText(md, Charsets.UTF_8) }
     }
 }

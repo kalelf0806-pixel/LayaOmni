@@ -49,7 +49,7 @@ class LocalGemmaDecision(
             .getOrDefault(emptyList())
             .filter { it.isNative || it.isDynamic }
             .filter { isSkillApprovedForExecution(it, staging) }
-            .take(26)
+            
         val allowedIds = approved.map { it.id }.toSet()
 
         // Lecture stricte : sans prompt (ni fichier ni asset

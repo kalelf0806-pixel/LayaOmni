@@ -681,7 +681,7 @@ $transcript"""
                     _progressText.value = "Exécution : ${curSkill.name}..."
                     val res = c.skillRegistry.executeSkillById(curSkill.id, effectivePrompt, c.skillContext)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                    val reply = when (res) { is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty()); is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}"); is SkillResult.Error -> ChatEntry(false, "Erreur (${curSkill.name})", res.message) }
+                    val reply = when (res) { is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty(), thinkingSteps = c.eventStream.currentSteps()); is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}"); is SkillResult.Error -> ChatEntry(false, "Erreur (${curSkill.name})", res.message) }
                     _chat.update { (it + reply).takeLast(40) }
                 }
             } else {
@@ -763,7 +763,7 @@ $transcript"""
                         refreshCognitiveFlows()
                         _progressText.value = null
                         val sRes = outcome.result
-                        val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Natif"); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur (${decision.skillId})", sRes.message) }
+                        val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Natif", thinkingSteps = c.eventStream.currentSteps()); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur (${decision.skillId})", sRes.message) }
                         _chat.update { (it + reply).takeLast(40) }
                     } else if (decision?.nature == ModelNature.IMAGE_GEN && decision.imageCount > 1) {
                         // Génération de N images : la quantité vient de la
@@ -803,6 +803,7 @@ $transcript"""
                         val sysBase = buildString {
                             append(personaText); append("\nDate du jour : ${LocalDate.now()}.")
                             append("\nRÈGLE FICHIERS : Tu disposes d'un accès complet (lecture, recherche find *nom*, création, modification, renommage, suppression) dans Download/LayaOmni/ via laya_files.")
+                            if (routable.isNotEmpty()) append("\nOUTILS ACTIFS : " + routable.joinToString(", ") { "${it.id} (${it.name})" })
                             if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
                         }
                         _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
@@ -976,7 +977,7 @@ $transcript"""
     }
 
     fun syncSkillsFromDisk() { viewModelScope.launch { val cnt = c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills(); _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "$cnt skill(s) mis en staging (approbation requise)." } }
-    fun deleteDynamicSkill(id: String) { viewModelScope.launch { c.db.skillDao().deleteDynamicSkill(id); SkillStagingStore(c.storageGuard).deleteProduction(id) } }
+    fun deleteDynamicSkill(id: String) { viewModelScope.launch { c.db.skillDao().deleteDynamicSkill(id); SkillStagingStore(c.storageGuard).deleteProduction(id); com.bennoura.laya.skills.core.SkillCatalogSeeder.writeToolsDirectoryMarkdown(c.db.skillDao(), c.storageGuard) } }
 
     // Étape 3 — approbation explicite des compétences en staging.
     fun refreshStagedSkills() { viewModelScope.launch { _stagedSkills.value = c.dynamicFactory.listStagedSkills() } }

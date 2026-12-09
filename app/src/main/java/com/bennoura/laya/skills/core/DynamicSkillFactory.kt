@@ -317,39 +317,7 @@ class DynamicSkillFactory(
                 IllegalStateException("Stockage non prêt : accorde l'accès à Download/LayaOmni avant de créer un outil.")
             )
         }
-        val prompt = """
-Tu es la Skill & Connector Factory autonome de LayaOmni (100% Android, sans Termux).
-
-## Règle de génération (Routage)
-Avant toute génération, classe la demande dans l'un de ces 3 modes :
-1. **SKILL_ONLY** : Aucun nouvel accès externe, API, base ou connecteur requis. Uniquement des instructions/workflows.
-2. **MCP_ONLY** : L'utilisateur demande un connecteur technique pur ou des outils atomiques (REST API, GitHub, RSS, SQLite, Webhook) sans workflow métier complexe.
-3. **SKILL_AND_MCP** : La tâche exige un accès technique externe (via Connecteur/MCP) ET une procédure stricte d'enchaînement, de vérification ou de mise en forme (via Skill).
-
-Connecteurs natifs Android disponibles pour "steps" (exécutables directement dans l'APK) :
-- "HTTP_GET" : target = URL avec {{input}} ou {{prev}}
-- "HTTP_POST_JSON" : target = URL, bodyTemplate = JSON avec {{input}} et {{prev}}
-- "RSS_FEED" : target = URL flux RSS/Atom (ex: https://export.arxiv.org/rss/cs.AI ou {{input}})
-- "GITHUB_API" : target = endpoint relatif (ex: repos/{{input}}/releases ou search/repositories?q={{input}})
-- "WEB_SEARCH" : target = requête Web avec {{input}} ou {{prev}} (retourne résultats Web frais)
-- "SQLITE_READ" : target = "memory" ou "medical", promptTemplate = requête mots-clés {{input}}
-- "MEMORY_WRITE" : target = domaine_memoire (ex: Agriculture, Veille, Projet), promptTemplate = résumé structuré à mémoriser {{prev}}
-- "CALL_NATIVE" : target = web_scrape|ping_diag|weather_now|medical_fts_lookup|polyglot_coder|elephant_goldfish|storage_cleaner|device_health
-- "LLM_TRANSFORM" : promptTemplate = consigne utilisant {{input}} et {{prev}}
-
-Réponds STRICTEMENT en JSON valide :
-{
-  "mode": "SKILL_ONLY|MCP_ONLY|SKILL_AND_MCP",
-  "id": "snake_case",
-  "name": "Nom court",
-  "domain": "Catégorie",
-  "description": "1 phrase claire",
-  "skillMarkdown": "MODE DÉTECTÉ : [MODE]\\n\\n# Nom\\n...",
-  "mcpToolsJson": "{\"mode\":\"MCP_ONLY\",\"steps\":[...]}",
-  "steps": [{"type": "GITHUB_API|HTTP_GET|HTTP_POST_JSON|RSS_FEED|SQLITE_READ|CALL_NATIVE|LLM_TRANSFORM", "target": "", "promptTemplate": "", "bodyTemplate": ""}]
-}
-
-DEMANDE UTILISATEUR : "$userDescription"
+        val prompt = "${storageGuard.readSkillFactoryPrompt()}\n\nDEMANDE UTILISATEUR : \"$userDescription\""
 """.trimIndent()
 
         val resp = aiRouter.generate(prompt, mode = AiMode.HIGH_QUALITY, jsonOutput = true, temperature = 0.15)
@@ -414,26 +382,7 @@ DEMANDE UTILISATEUR : "$userDescription"
     }
 
     suspend fun evaluateSkillFunnelStep(transcript: String): Result<SkillFunnelStepResult> = withContext(Dispatchers.IO) {
-        val prompt = """
-Tu es l'Architecte Cognitif de LayaOmni (méthode Éléphant-Poisson Rouge en entonnoir Macro -> Micro).
-Analyse la demande et les réponses déjà fournies par l'utilisateur pour concevoir un outil sur mesure.
-RÈGLES :
-- Ne te limite JAMAIS arbitrairement sur le nombre de questions : pose TOUTES les questions pertinentes nécessaires pour éliminer 100 % des ambiguïtés (d'abord MACRO : objectif global, entrées/caméra/fichiers, sources Web/BDD, persistance mémoire ; puis MICRO : format exact, règles métiers, cas limites, seuils, actions).
-- Pour chaque question, propose des choix concrets ("options") affichables sous forme de boutons radio/puces cliquables (tout en laissant l'utilisateur ajouter une précision libre).
-- Si et seulement si tu as cerné intégralement le besoin aux niveaux Macro et Micro sans aucune zone d'ombre, mets "readyToBuild": true et remplis "synthesizedSpecPrompt" avec le cahier des charges complet.
-
-Réponds STRICTEMENT en JSON valide :
-{
-  "stageSummary": "Synthèse de ce que tu as compris et du palier actuel (Macro ou Micro)",
-  "readyToBuild": false,
-  "questions": [
-    {"id": "q1", "level": "MACRO|MICRO", "question": "...", "options": ["Choix A", "Choix B", "Choix C"], "allowMultiple": false}
-  ],
-  "synthesizedSpecPrompt": ""
-}
-
-HISTORIQUE DU CADRAGE :
-$transcript
+        val prompt = "${storageGuard.readSkillFunnelPrompt()}\n\nHISTORIQUE DU CADRAGE :\n$transcript"
 """.trimIndent()
         val resp = aiRouter.generate(prompt, mode = AiMode.HIGH_QUALITY, jsonOutput = true, temperature = 0.2)
             .getOrElse { return@withContext Result.failure(it) }

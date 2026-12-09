@@ -137,7 +137,7 @@ fun CockpitCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
-        modifier = modifier,
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = containerColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -156,7 +156,7 @@ fun StatusBadge(text: String, tone: CockpitTone, modifier: Modifier = Modifier) 
         CockpitTone.IDLE -> scheme.surfaceVariant to scheme.onSurfaceVariant
     }
     Surface(
-        modifier = modifier,
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         color = bg,
         contentColor = fg
