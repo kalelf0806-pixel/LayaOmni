@@ -72,7 +72,7 @@ class OutlookImapEngine(
                 val rt = obj["refresh_token"]?.jsonPrimitive?.content
                     ?: error(obj["error_description"]?.jsonPrimitive?.content ?: "Validation en attente sur microsoft.com/devicelogin")
                 vault.setOutlookRefreshToken(rt)
-                "Outlook connecté et persisté dans config_laya.txt !"
+                "Outlook connecté et persisté dans le coffre chiffré !"
             }
         }
     }

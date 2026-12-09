@@ -9,7 +9,8 @@ class LayaLogger(private val storageGuard: StorageGuard) {
     private val lock = Any()
     private val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
 
-    val logFile: File get() = File(storageGuard.rootDir(), "laya_debug.log")
+    // Étape 2 : les journaux vivent dans l'espace Système, pas à la racine.
+    val logFile: File get() = File(storageGuard.systemDir, "laya_debug.log")
 
     fun info(tag: String, msg: String) = write("INFO", tag, msg)
 

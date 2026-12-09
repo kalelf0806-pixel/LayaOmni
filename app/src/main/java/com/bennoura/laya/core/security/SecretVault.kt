@@ -4,6 +4,8 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.bennoura.laya.core.storage.LayaSettings
+import com.bennoura.laya.core.storage.LayaSettingsStore
 import com.bennoura.laya.core.storage.StorageGuard
 import java.io.File
 import java.security.KeyStore
@@ -26,11 +28,55 @@ data class LocalLlmConfig(
     val autoUnloadSec: Int = 60
 )
 
-class SecretVault(context: Context, private val storageGuard: StorageGuard) {
-    private val prefs = context.applicationContext.getSharedPreferences("laya_vault_enc", Context.MODE_PRIVATE)
-    private val alias = "LayaMasterKey_AES256"
+/** Résultat d'une passe d'import/migration : ce qui a été chiffré et ce qui a été effacé. */
+data class SecretImportReport(
+    val importedKeys: List<String> = emptyList(),
+    val importedSettings: List<String> = emptyList(),
+    val wipedFiles: List<String> = emptyList(),
+    val alreadyPresentSkipped: List<String> = emptyList()
+)
 
-    init { loadFromConfigTxtIfPresent() }
+/**
+ * ÉTAPE 1 — Coffre de secrets. Règles désormais appliquées :
+ *
+ * 1. LE COFFRE CHIFFRÉ EST L'UNIQUE SOURCE À L'EXÉCUTION.
+ *    Tous les getters de clés lisent uniquement `putSecret`/`getSecret`
+ *    (AndroidKeystore, AES-256-GCM). Aucun getter ne lit plus un fichier
+ *    en clair (`Download/LayaOmni/Keys/`, `config_laya.txt`).
+ * 2. ZÉRO EXPORT EN CLAIR. `syncToConfigTxt()` n'écrit plus jamais de
+ *    secret dans un fichier : il importe ce qui traîne en clair, puis
+ *    persiste uniquement les paramètres NON secrets
+ *    (`System/laya_settings.json`, via [LayaSettingsStore]).
+ * 3. IMPORT PUIS EFFACEMENT. Une clé déposée en clair dans `Keys/` ou
+ *    dans l'ancien `config_laya.txt` est chiffrée dans le coffre, puis le
+ *    fichier en clair est effacé de façon sécurisée
+ *    ([StorageGuard.secureWipe]). Après migration, le fichier n'existe plus.
+ * 4. PARAMÈTRES NON SECRETS EXTERNALISÉS (Étape 2). URL, chemins, modèles,
+ *    ordre des moteurs d'image, hyperparamètres LLM : ils vivent dans
+ *    `LayaSettings` / `assets/laya/config/defaults.json`, jamais en dur ici.
+ *    Les anciennes constantes `DEFAULT_*` ont été supprimées.
+ *
+ * Compatibilité : toutes les méthodes publiques existantes sont conservées
+ * (mêmes noms, mêmes signatures). `loadFromConfigTxtIfPresent()` et
+ * `syncToConfigTxt()` restent appelables mais ne font plus ce que leur nom
+ * suggérait : elles déclenchent l'import sécurisé + la persistance des
+ * paramètres non secrets.
+ */
+class SecretVault(context: Context, private val storageGuard: StorageGuard) {
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("laya_vault_enc", Context.MODE_PRIVATE)
+    private val alias = "LayaMasterKey_AES256"
+    private val settingsStore = LayaSettingsStore(appContext, storageGuard)
+    private val importLock = Any()
+
+    init {
+        settingsStore.ensureSeeded()
+        importLegacySecretsIfPresent()
+    }
+
+    // ------------------------------------------------------------------
+    // Coffre chiffré (AndroidKeystore, AES-GCM) — seule source à l'exécution
+    // ------------------------------------------------------------------
 
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -66,8 +112,32 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         }.getOrNull()
     }
 
-    private fun readRawKeyLinesFromKeysDir(fileName: String): List<String> = runCatching {
-        val dir = storageGuard.keysDir
+    fun hasSecret(key: String): Boolean = getSecret(key)?.isNotBlank() == true
+
+    fun deleteSecret(key: String) {
+        prefs.edit().remove(key).apply()
+    }
+
+    // ------------------------------------------------------------------
+    // Import sécurisé : Keys/ puis config_laya.txt, puis effacement
+    // ------------------------------------------------------------------
+
+    /** Fichier de clé en clair -> clé du coffre. `multi` = plusieurs tokens par fichier. */
+    private val keyImportMap: List<Triple<String, String, Boolean>> = listOf(
+        Triple("Agnes.txt", "agnes_key", false),
+        Triple("groq.txt", "groq_key", false),
+        Triple("openrouter.txt", "openrouter_key", false),
+        Triple("here.txt", "here_api_key", false),
+        Triple("hf.txt", "hf_tokens", true),
+        Triple("horde.txt", "horde_key", false),
+        Triple("pollinations.txt", "pollinations_key", false),
+        Triple("cf.txt", "cf_api_token", false),
+        Triple("fal.txt", "fal_key", false),
+        Triple("segmind.txt", "segmind_key", false)
+    )
+
+    private fun readImportKeyLines(fileName: String): List<String> = runCatching {
+        val dir = storageGuard.keysImportDir
         val exact = File(dir, fileName)
         val target = if (exact.exists() && exact.canRead()) exact
         else dir.listFiles()?.firstOrNull { it.isFile && it.name.equals(fileName, ignoreCase = true) }
@@ -77,8 +147,252 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
             .filter { it.isNotBlank() && !it.startsWith("#") }
     }.getOrDefault(emptyList())
 
-    private fun readRawKeyFromKeysDir(fileName: String): String =
-        readRawKeyLinesFromKeysDir(fileName).firstOrNull().orEmpty()
+    private fun importKeysFromKeysDir(): SecretImportReport {
+        val imported = mutableListOf<String>()
+        val wiped = mutableListOf<String>()
+        val dir = storageGuard.keysImportDir
+        if (!dir.exists()) return SecretImportReport()
+        for ((fileName, vaultKey, multi) in keyImportMap) {
+            val lines = readImportKeyLines(fileName)
+            if (lines.isEmpty()) continue
+            if (multi) {
+                val tokens = lines.flatMap { it.split(Regex("[,;\\s]+")) }
+                    .map { it.trim() }.filter { it.isNotBlank() }
+                val merged = (getSecret(vaultKey).orEmpty()
+                    .split(Regex("[,;\\r\\n\\s]+")).map { it.trim() }.filter { it.isNotBlank() } + tokens)
+                    .distinct()
+                if (merged.isNotEmpty()) {
+                    putSecret(vaultKey, merged.joinToString(","))
+                    imported += vaultKey
+                }
+            } else {
+                val value = lines.firstOrNull().orEmpty()
+                if (value.isNotBlank()) {
+                    // Un fichier déposé explicitement fait foi (rotation de clé).
+                    putSecret(vaultKey, value)
+                    imported += vaultKey
+                }
+            }
+            // Effacement sécurisé du fichier en clair, que l'import ait réussi ou non.
+            val target = File(dir, fileName).takeIf { it.exists() }
+                ?: dir.listFiles()?.firstOrNull { it.isFile && it.name.equals(fileName, ignoreCase = true) }
+            if (target != null && storageGuard.secureWipe(target)) wiped += target.name
+        }
+        return SecretImportReport(importedKeys = imported, wipedFiles = wiped)
+    }
+
+    /** Clés de `config_laya.txt` -> clés du coffre. */
+    private val legacyConfigSecretKeys: Map<String, String> = mapOf(
+        "GEMINI_KEYS" to "gemini_api_keys",
+        "FT_CLIENT_ID" to "ft_client_id",
+        "FT_CLIENT_SECRET" to "ft_client_secret",
+        "OUTLOOK_EMAIL" to "outlook_email",
+        "OUTLOOK_REFRESH_TOKEN" to "outlook_refresh_token",
+        "GITHUB_PAT" to "github_pat",
+        "HF_TOKENS" to "hf_tokens",
+        "HORDE_KEY" to "horde_key",
+        "POLLINATIONS_KEY" to "pollinations_key",
+        "TOGETHER_KEY" to "together_key",
+        "CF_ACCOUNT_ID" to "cf_account_id",
+        "CF_API_TOKEN" to "cf_api_token",
+        "FAL_KEY" to "fal_key",
+        "SEGMIND_KEY" to "segmind_key",
+        "HERE_API_KEY" to "here_api_key",
+        "GROQ_KEY" to "groq_key",
+        "OPENROUTER_KEY" to "openrouter_key",
+        "AGNES_KEY" to "agnes_key"
+    )
+
+    private fun importLegacyConfigTxt(): SecretImportReport {
+        val file = storageGuard.legacyConfigTxtFile
+        if (!file.exists() || !file.canRead()) return SecretImportReport()
+        val importedKeys = mutableListOf<String>()
+        val importedSettings = mutableListOf<String>()
+        runCatching {
+            val map = file.readLines(Charsets.UTF_8)
+                .filter { "=" in it && !it.trimStart().startsWith("#") }
+                .associate { val idx = it.indexOf('='); it.substring(0, idx).trim() to it.substring(idx + 1).trim() }
+
+            for ((configKey, vaultKey) in legacyConfigSecretKeys) {
+                val value = map[configKey]?.takeIf { it.isNotBlank() } ?: continue
+                putSecret(vaultKey, value)
+                importedKeys += vaultKey
+            }
+            // AGNES_BASE_URL était stockée (à tort) comme secret : elle migre
+            // vers les paramètres non secrets, puis le secret est supprimé.
+            map["AGNES_BASE_URL"]?.takeIf { it.isNotBlank() }?.let { url ->
+                settingsStore.update { it.copy(agnesBaseUrl = url) }
+                importedSettings += "agnesBaseUrl"
+                deleteSecret("agnes_base_url")
+            }
+            applyLegacySettingsMap(map, importedSettings)
+        }
+        // Le fichier en clair est effacé après migration, même en cas d'erreur
+        // de parsing partielle : les valeurs déjà lues sont dans le coffre.
+        val wiped = if (storageGuard.secureWipe(file)) listOf(file.name) else emptyList()
+        return SecretImportReport(
+            importedKeys = importedKeys,
+            importedSettings = importedSettings,
+            wipedFiles = wiped
+        )
+    }
+
+    /** Applique les clés non secrètes d'une carte `config_laya.txt` aux paramètres. */
+    private fun applyLegacySettingsMap(map: Map<String, String>, importedSettings: MutableList<String>) {
+        val current = settingsStore.load()
+        var next = current
+        fun str(key: String, apply: (String) -> LayaSettings) {
+            map[key]?.takeIf { it.isNotBlank() }?.let { next = apply(it); importedSettings += key }
+        }
+        str("GROQ_BASE_URL") { next.copy(groqBaseUrl = it) }
+        str("OPENROUTER_BASE_URL") { next.copy(openRouterBaseUrl = it) }
+        str("AGNES_VIDEO_MODEL") { next.copy(agnesVideoModel = it) }
+        str("IMAGE_ENGINES_ORDER") {
+            next.copy(imageEnginesOrder = it.split(",").map { e -> e.trim() }.filter { e -> e.isNotBlank() })
+        }
+        str("GEMMA_MODEL_PATH") { next.copy(gemmaModelPath = it) }
+        str("MEDICAL_DB_PATH") { next.copy(medicalDbPath = it) }
+        str("PINNED_SKILLS") {
+            next.copy(pinnedSkillIds = it.split(",").map { e -> e.trim() }.filter { e -> e.isNotBlank() }.toSet())
+        }
+        str("ORCHESTRATOR_MODEL") { next.copy(orchestratorModelId = it) }
+        str("TTS_VOICE") { next.copy(ttsVoiceName = it) }
+        str("EXEC_MODE") { next.copy(execMode = it) }
+        str("THEME_MODE") { next.copy(themeMode = it) }
+        str("LLM_BACKEND") { next.copy(llmBackend = it) }
+        map["MEMORY_ENABLED"]?.toBooleanStrictOrNull()?.let { next = next.copy(memoryEnabled = it); importedSettings += "MEMORY_ENABLED" }
+        map["LLM_MAX_TOKENS"]?.toIntOrNull()?.let { next = next.copy(llmMaxTokens = it); importedSettings += "LLM_MAX_TOKENS" }
+        map["LLM_MAX_PROMPT"]?.toIntOrNull()?.let { next = next.copy(llmMaxPromptChars = it); importedSettings += "LLM_MAX_PROMPT" }
+        map["LLM_TEMP"]?.toFloatOrNull()?.let { next = next.copy(llmTemperature = it); importedSettings += "LLM_TEMP" }
+        map["LLM_TOPK"]?.toIntOrNull()?.let { next = next.copy(llmTopK = it); importedSettings += "LLM_TOPK" }
+        map["LLM_TOPP"]?.toFloatOrNull()?.let { next = next.copy(llmTopP = it); importedSettings += "LLM_TOPP" }
+        map["LLM_UNLOAD_SEC"]?.toIntOrNull()?.let { next = next.copy(llmAutoUnloadSec = it); importedSettings += "LLM_UNLOAD_SEC" }
+        if (next != current) settingsStore.save(next)
+    }
+
+    /**
+     * Migre les anciens paramètres en clair stockés dans les SharedPreferences
+     * `laya_vault_enc` vers `System/laya_settings.json`, puis les supprime
+     * des préférences. Les secrets chiffrés ne sont pas touchés.
+     */
+    private fun migrateLegacyPlainPrefs() {
+        val current = settingsStore.load()
+        var next = current
+        var changed = false
+        val editor = prefs.edit()
+        fun strPref(key: String, apply: (String) -> LayaSettings) {
+            val value = prefs.getString(key, null)?.takeIf { it.isNotBlank() } ?: return
+            next = apply(value); changed = true; editor.remove(key)
+        }
+        strPref("groq_base_url") { next.copy(groqBaseUrl = it) }
+        strPref("openrouter_base_url") { next.copy(openRouterBaseUrl = it) }
+        strPref("agnes_video_model") { next.copy(agnesVideoModel = it) }
+        strPref("image_engines_order") {
+            next.copy(imageEnginesOrder = it.split(",").map { e -> e.trim() }.filter { e -> e.isNotBlank() })
+        }
+        strPref("gemma_model_path") { next.copy(gemmaModelPath = it) }
+        strPref("medical_db_path") { next.copy(medicalDbPath = it) }
+        strPref("pinned_skills") {
+            next.copy(pinnedSkillIds = it.split(",").map { e -> e.trim() }.filter { e -> e.isNotBlank() }.toSet())
+        }
+        strPref("orchestrator_model_id") { next.copy(orchestratorModelId = it) }
+        strPref("tts_voice_name") { next.copy(ttsVoiceName = it) }
+        strPref("exec_mode") { next.copy(execMode = it) }
+        strPref("theme_mode") { next.copy(themeMode = it) }
+        strPref("llm_backend") { next.copy(llmBackend = it) }
+        if (prefs.contains("cognitive_memory_enabled")) {
+            next = next.copy(memoryEnabled = prefs.getBoolean("cognitive_memory_enabled", false))
+            changed = true; editor.remove("cognitive_memory_enabled")
+        }
+        if (prefs.contains("llm_max_tokens")) {
+            next = next.copy(llmMaxTokens = prefs.getInt("llm_max_tokens", next.llmMaxTokens))
+            changed = true; editor.remove("llm_max_tokens")
+        }
+        if (prefs.contains("llm_max_prompt")) {
+            next = next.copy(llmMaxPromptChars = prefs.getInt("llm_max_prompt", next.llmMaxPromptChars))
+            changed = true; editor.remove("llm_max_prompt")
+        }
+        if (prefs.contains("llm_temp")) {
+            next = next.copy(llmTemperature = prefs.getFloat("llm_temp", next.llmTemperature))
+            changed = true; editor.remove("llm_temp")
+        }
+        if (prefs.contains("llm_topk")) {
+            next = next.copy(llmTopK = prefs.getInt("llm_topk", next.llmTopK))
+            changed = true; editor.remove("llm_topk")
+        }
+        if (prefs.contains("llm_topp")) {
+            next = next.copy(llmTopP = prefs.getFloat("llm_topp", next.llmTopP))
+            changed = true; editor.remove("llm_topp")
+        }
+        if (prefs.contains("llm_unload_sec")) {
+            next = next.copy(llmAutoUnloadSec = prefs.getInt("llm_unload_sec", next.llmAutoUnloadSec))
+            changed = true; editor.remove("llm_unload_sec")
+        }
+        // L'ancienne URL Agnès stockée comme secret migre vers les paramètres.
+        getSecret("agnes_base_url")?.takeIf { it.isNotBlank() }?.let { url ->
+            next = next.copy(agnesBaseUrl = url); changed = true
+            editor.remove("agnes_base_url")
+        }
+        editor.apply()
+        if (changed) settingsStore.save(next)
+    }
+
+    /**
+     * Importe une seule fois par appel les secrets en clair encore présents
+     * (`Keys/` puis `config_laya.txt`), les chiffre, puis efface les
+     * fichiers en clair. Appelé à l'initialisation et à chaque reprise
+     * (pour prendre en compte une clé déposée entre-temps).
+     */
+    fun importLegacySecretsIfPresent(): SecretImportReport {
+        synchronized(importLock) {
+            settingsStore.ensureSeeded()
+            migrateLegacyPlainPrefs()
+            // Keys/ avait la priorité de lecture historique : il est importé en dernier.
+            val configReport = importLegacyConfigTxt()
+            val keysReport = importKeysFromKeysDir()
+            return SecretImportReport(
+                importedKeys = (configReport.importedKeys + keysReport.importedKeys).distinct(),
+                importedSettings = configReport.importedSettings.distinct(),
+                wipedFiles = (configReport.wipedFiles + keysReport.wipedFiles).distinct()
+            )
+        }
+    }
+
+    /**
+     * Compatibilité : ancien nom. Ne lit plus `config_laya.txt` comme source
+     * d'exécution : il déclenche l'import sécurisé (chiffrement + effacement).
+     */
+    @Deprecated(
+        "La source d'exécution est le coffre chiffré. Cette méthode ne fait " +
+            "plus que l'import sécurisé des secrets en clair restants.",
+        ReplaceWith("importLegacySecretsIfPresent()")
+    )
+    fun loadFromConfigTxtIfPresent() {
+        importLegacySecretsIfPresent()
+    }
+
+    /** Persiste les paramètres NON secrets (aucun secret n'est écrit ici). */
+    fun persistNonSecretSettings() {
+        settingsStore.ensureSeeded()
+    }
+
+    /**
+     * Compatibilité : ancien nom. N'écrit PLUS AUCUN secret en clair.
+     * Importe d'abord ce qui traîne en clair, puis persiste les paramètres
+     * non secrets dans `System/laya_settings.json`.
+     */
+    @Deprecated(
+        "Plus aucun export de secret en clair. Utilisez persistNonSecretSettings().",
+        ReplaceWith("persistNonSecretSettings()")
+    )
+    fun syncToConfigTxt() {
+        importLegacySecretsIfPresent()
+        persistNonSecretSettings()
+    }
+
+    // ------------------------------------------------------------------
+    // Clés — lecture EXCLUSIVEMENT depuis le coffre chiffré
+    // ------------------------------------------------------------------
 
     fun getGeminiApiKeys(): List<String> = getGeminiKeysRaw()
         .split(Regex("[,;\\r\\n\\s]+"))
@@ -87,126 +401,158 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         .distinct()
 
     fun getGeminiKeysRaw(): String = getSecret("gemini_api_keys") ?: getSecret("gemini_api_key").orEmpty()
-    fun setGeminiKeysRaw(v: String) { putSecret("gemini_api_keys", v); syncToConfigTxt() }
+    fun setGeminiKeysRaw(v: String) { putSecret("gemini_api_keys", v); persistNonSecretSettings() }
 
     fun getFtClientId(): String = getSecret("ft_client_id").orEmpty()
-    fun setFtClientId(v: String) { putSecret("ft_client_id", v); syncToConfigTxt() }
+    fun setFtClientId(v: String) { putSecret("ft_client_id", v); persistNonSecretSettings() }
     fun getFtClientSecret(): String = getSecret("ft_client_secret").orEmpty()
-    fun setFtClientSecret(v: String) { putSecret("ft_client_secret", v); syncToConfigTxt() }
+    fun setFtClientSecret(v: String) { putSecret("ft_client_secret", v); persistNonSecretSettings() }
     fun getOutlookEmail(): String = getSecret("outlook_email").orEmpty()
-    fun setOutlookEmail(v: String) { putSecret("outlook_email", v); syncToConfigTxt() }
+    fun setOutlookEmail(v: String) { putSecret("outlook_email", v); persistNonSecretSettings() }
     fun getOutlookRefreshToken(): String? = getSecret("outlook_refresh_token")
-    fun setOutlookRefreshToken(v: String) { putSecret("outlook_refresh_token", v); syncToConfigTxt() }
+    fun setOutlookRefreshToken(v: String) { putSecret("outlook_refresh_token", v); persistNonSecretSettings() }
     fun getGithubPat(): String = getSecret("github_pat").orEmpty()
-    fun setGithubPat(v: String) { putSecret("github_pat", v); syncToConfigTxt() }
+    fun setGithubPat(v: String) { putSecret("github_pat", v); persistNonSecretSettings() }
 
-    // Clés brutes lues depuis Download/LayaOmni/Keys/ (avec repli sur coffre chiffré / config_laya.txt)
-    fun getAgnesKey(): String = readRawKeyFromKeysDir("Agnes.txt").ifBlank { getSecret("agnes_key").orEmpty() }
-    fun setAgnesKey(v: String) { putSecret("agnes_key", v); syncToConfigTxt() }
+    fun getAgnesKey(): String = getSecret("agnes_key").orEmpty()
+    fun setAgnesKey(v: String) { putSecret("agnes_key", v); persistNonSecretSettings() }
 
-    fun getGroqKey(): String = readRawKeyFromKeysDir("groq.txt").ifBlank { getSecret("groq_key").orEmpty() }
-    fun setGroqKey(v: String) { putSecret("groq_key", v); syncToConfigTxt() }
+    fun getGroqKey(): String = getSecret("groq_key").orEmpty()
+    fun setGroqKey(v: String) { putSecret("groq_key", v); persistNonSecretSettings() }
 
-    fun getOpenRouterKey(): String = readRawKeyFromKeysDir("openrouter.txt").ifBlank { getSecret("openrouter_key").orEmpty() }
-    fun setOpenRouterKey(v: String) { putSecret("openrouter_key", v); syncToConfigTxt() }
+    fun getOpenRouterKey(): String = getSecret("openrouter_key").orEmpty()
+    fun setOpenRouterKey(v: String) { putSecret("openrouter_key", v); persistNonSecretSettings() }
 
-    fun getHereKey(): String = readRawKeyFromKeysDir("here.txt").ifBlank { getSecret("here_api_key").orEmpty() }
-    fun setHereKey(v: String) { putSecret("here_api_key", v); syncToConfigTxt() }
+    fun getHereKey(): String = getSecret("here_api_key").orEmpty()
+    fun setHereKey(v: String) { putSecret("here_api_key", v); persistNonSecretSettings() }
 
     fun getHfTokens(): List<String> {
-        val fromFile = readRawKeyLinesFromKeysDir("hf.txt")
-            .flatMap { it.split(Regex("[,;\\s]+")) }
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-        val fromSecret = getSecret("hf_tokens").orEmpty()
+        return getSecret("hf_tokens").orEmpty()
             .split(Regex("[,;\\r\\n\\s]+"))
             .map { it.trim() }
             .filter { it.isNotBlank() }
-        return (fromFile + fromSecret).distinct()
+            .distinct()
     }
 
-    fun getHordeKey(): String = readRawKeyFromKeysDir("horde.txt")
-        .ifBlank { getSecret("horde_key").orEmpty() }
-        .ifBlank { "0000000000" }
+    fun setHfTokens(tokens: List<String>) {
+        putSecret("hf_tokens", tokens.map { it.trim() }.filter { it.isNotBlank() }.distinct().joinToString(","))
+        persistNonSecretSettings()
+    }
 
-    fun getPollinationsKey(): String = readRawKeyFromKeysDir("pollinations.txt")
-        .ifBlank { getSecret("pollinations_key").orEmpty() }
+    /**
+     * Clé AI Horde : clé personnelle du coffre, sinon clé anonyme PUBLIQUE
+     * définie dans `defaults.json` (aucune clé réelle codée en dur ici).
+     */
+    fun getHordeKey(): String =
+        getSecret("horde_key").orEmpty().ifBlank { settings().hordeAnonymousKey }
+
+    fun setHordeKey(v: String) { putSecret("horde_key", v); persistNonSecretSettings() }
+
+    fun getPollinationsKey(): String = getSecret("pollinations_key").orEmpty()
+    fun setPollinationsKey(v: String) { putSecret("pollinations_key", v); persistNonSecretSettings() }
 
     fun getTogetherKey(): String = getSecret("together_key").orEmpty()
+    fun setTogetherKey(v: String) { putSecret("together_key", v); persistNonSecretSettings() }
     fun getCfAccountId(): String = getSecret("cf_account_id").orEmpty()
-    fun getCfApiToken(): String = readRawKeyFromKeysDir("cf.txt")
-        .ifBlank { getSecret("cf_api_token").orEmpty() }
+    fun setCfAccountId(v: String) { putSecret("cf_account_id", v); persistNonSecretSettings() }
+    fun getCfApiToken(): String = getSecret("cf_api_token").orEmpty()
+    fun setCfApiToken(v: String) { putSecret("cf_api_token", v); persistNonSecretSettings() }
 
-    fun getFalKey(): String = readRawKeyFromKeysDir("fal.txt")
-        .ifBlank { getSecret("fal_key").orEmpty() }
+    fun getFalKey(): String = getSecret("fal_key").orEmpty()
+    fun setFalKey(v: String) { putSecret("fal_key", v); persistNonSecretSettings() }
 
-    fun getSegmindKey(): String = readRawKeyFromKeysDir("segmind.txt")
-        .ifBlank { getSecret("segmind_key").orEmpty() }
+    fun getSegmindKey(): String = getSecret("segmind_key").orEmpty()
+    fun setSegmindKey(v: String) { putSecret("segmind_key", v); persistNonSecretSettings() }
 
-    // Paramètres dynamiques Providers & Modèles (aucun hardcode figé)
-    fun getGroqBaseUrl(): String = prefs.getString("groq_base_url", DEFAULT_GROQ_URL).orEmpty().ifBlank { DEFAULT_GROQ_URL }
-    fun setGroqBaseUrl(v: String) { prefs.edit().putString("groq_base_url", v.trim().ifBlank { DEFAULT_GROQ_URL }).apply(); syncToConfigTxt() }
+    // ------------------------------------------------------------------
+    // Paramètres non secrets — lus dans LayaSettings (JSON, modifiable à chaud)
+    // ------------------------------------------------------------------
 
-    fun getOpenRouterBaseUrl(): String = prefs.getString("openrouter_base_url", DEFAULT_OPENROUTER_URL).orEmpty().ifBlank { DEFAULT_OPENROUTER_URL }
-    fun setOpenRouterBaseUrl(v: String) { prefs.edit().putString("openrouter_base_url", v.trim().ifBlank { DEFAULT_OPENROUTER_URL }).apply(); syncToConfigTxt() }
+    private fun settings(): LayaSettings = settingsStore.load()
 
-    fun getAgnesBaseUrl(): String = (getSecret("agnes_base_url") ?: prefs.getString("agnes_base_url", DEFAULT_AGNES_URL)).orEmpty().ifBlank { DEFAULT_AGNES_URL }
-    fun setAgnesBaseUrl(v: String) { val clean = v.trim().ifBlank { DEFAULT_AGNES_URL }; putSecret("agnes_base_url", clean); prefs.edit().putString("agnes_base_url", clean).apply(); syncToConfigTxt() }
-
-    fun getAgnesVideoModel(): String = prefs.getString("agnes_video_model", DEFAULT_AGNES_VIDEO_MODEL).orEmpty().ifBlank { DEFAULT_AGNES_VIDEO_MODEL }
-    fun setAgnesVideoModel(v: String) { prefs.edit().putString("agnes_video_model", v.trim().ifBlank { DEFAULT_AGNES_VIDEO_MODEL }).apply(); syncToConfigTxt() }
-
-    fun getImageEnginesOrder(): List<String> = prefs.getString("image_engines_order", DEFAULT_IMAGE_ENGINES)
-        .orEmpty()
-        .split(",")
-        .map { it.trim() }
-        .filter { it.isNotBlank() }
-        .ifEmpty { DEFAULT_IMAGE_ENGINES.split(",") }
-
-    fun setImageEnginesOrder(csv: String) {
-        prefs.edit().putString("image_engines_order", csv.trim().ifBlank { DEFAULT_IMAGE_ENGINES }).apply()
-        syncToConfigTxt()
+    fun getGroqBaseUrl(): String = settings().groqBaseUrl
+    fun setGroqBaseUrl(v: String) {
+        settingsStore.update { it.copy(groqBaseUrl = v.trim()) }
     }
 
-    fun getExecutionMode(): ExecutionMode = runCatching { ExecutionMode.valueOf(prefs.getString("exec_mode", ExecutionMode.CLOUD_AUTO.name)!!) }.getOrDefault(ExecutionMode.CLOUD_AUTO)
-    fun setExecutionMode(m: ExecutionMode) { prefs.edit().putString("exec_mode", m.name).apply(); syncToConfigTxt() }
+    fun getOpenRouterBaseUrl(): String = settings().openRouterBaseUrl
+    fun setOpenRouterBaseUrl(v: String) {
+        settingsStore.update { it.copy(openRouterBaseUrl = v.trim()) }
+    }
 
-    fun getThemeMode(): AppThemeMode = runCatching { AppThemeMode.valueOf(prefs.getString("theme_mode", AppThemeMode.SYSTEM.name)!!) }.getOrDefault(AppThemeMode.SYSTEM)
-    fun setThemeMode(t: AppThemeMode) { prefs.edit().putString("theme_mode", t.name).apply(); syncToConfigTxt() }
+    fun getAgnesBaseUrl(): String = settings().agnesBaseUrl
+    fun setAgnesBaseUrl(v: String) {
+        settingsStore.update { it.copy(agnesBaseUrl = v.trim()) }
+    }
 
-    fun getLocalModelPath(): String = prefs.getString("gemma_model_path", DEFAULT_GEMMA_PATH) ?: DEFAULT_GEMMA_PATH
-    fun setLocalModelPath(path: String) { prefs.edit().putString("gemma_model_path", path.trim()).apply(); syncToConfigTxt() }
-    fun getMedicalDbPath(): String = prefs.getString("medical_db_path", DEFAULT_MEDICAL_DB) ?: DEFAULT_MEDICAL_DB
-    fun setMedicalDbPath(path: String) { prefs.edit().putString("medical_db_path", path.trim()).apply(); syncToConfigTxt() }
+    fun getAgnesVideoModel(): String = settings().agnesVideoModel
+    fun setAgnesVideoModel(v: String) {
+        settingsStore.update { it.copy(agnesVideoModel = v.trim()) }
+    }
+
+    fun getImageEnginesOrder(): List<String> {
+        val order = settings().imageEnginesOrder.map { it.trim() }.filter { it.isNotBlank() }
+        return order.ifEmpty { settingsStore.assetDefaults().imageEnginesOrder }
+    }
+
+    fun setImageEnginesOrder(csv: String) {
+        settingsStore.update {
+            it.copy(imageEnginesOrder = csv.split(",").map { e -> e.trim() }.filter { e -> e.isNotBlank() })
+        }
+    }
+
+    fun getExecutionMode(): ExecutionMode =
+        runCatching { ExecutionMode.valueOf(settings().execMode) }.getOrDefault(ExecutionMode.CLOUD_AUTO)
+    fun setExecutionMode(m: ExecutionMode) {
+        settingsStore.update { it.copy(execMode = m.name) }
+    }
+
+    fun getThemeMode(): AppThemeMode =
+        runCatching { AppThemeMode.valueOf(settings().themeMode) }.getOrDefault(AppThemeMode.SYSTEM)
+    fun setThemeMode(t: AppThemeMode) {
+        settingsStore.update { it.copy(themeMode = t.name) }
+    }
+
+    fun getLocalModelPath(): String = settings().gemmaModelPath
+    fun setLocalModelPath(path: String) {
+        settingsStore.update { it.copy(gemmaModelPath = path.trim()) }
+    }
+    fun getMedicalDbPath(): String = settings().medicalDbPath
+    fun setMedicalDbPath(path: String) {
+        settingsStore.update { it.copy(medicalDbPath = path.trim()) }
+    }
 
     fun chatDir(): File = storageGuard.chatDir
     fun imagesDir(): File = storageGuard.imagesDir
     fun videosDir(): File = storageGuard.videosDir
     fun studioDir(): File = storageGuard.studioDir
     fun audioDir(): File = storageGuard.audioDir
-    fun keysDir(): File = storageGuard.keysDir
+    fun keysDir(): File = storageGuard.keysImportDir
     fun unzippedDir(): File = storageGuard.unzippedDir
 
     fun getLastProbeDay(): String = prefs.getString("last_probe_pt_day", "").orEmpty()
     fun setLastProbeDay(day: String) { prefs.edit().putString("last_probe_pt_day", day).apply() }
 
-    fun getOrchestratorModelId(): String = prefs.getString("orchestrator_model_id", "").orEmpty()
-    fun setOrchestratorModelId(id: String) { prefs.edit().putString("orchestrator_model_id", id.trim()).apply(); syncToConfigTxt() }
-
-    fun getTtsVoiceName(): String = prefs.getString("tts_voice_name", "Charon").orEmpty().ifBlank { "Charon" }
-    fun setTtsVoiceName(v: String) { prefs.edit().putString("tts_voice_name", v.trim()).apply(); syncToConfigTxt() }
-
-    fun getMemoryEnabled(): Boolean = prefs.getBoolean("cognitive_memory_enabled", false)
-    fun setMemoryEnabled(v: Boolean) { prefs.edit().putBoolean("cognitive_memory_enabled", v).apply(); syncToConfigTxt() }
-
-    fun getPinnedSkillIds(): Set<String> {
-        val raw = prefs.getString("pinned_skills", null) ?: return DEFAULT_PINNED_SKILLS
-        return raw.split(",").map { it.trim() }.filter { it.isNotBlank() }.toSet()
+    fun getOrchestratorModelId(): String = settings().orchestratorModelId
+    fun setOrchestratorModelId(id: String) {
+        settingsStore.update { it.copy(orchestratorModelId = id.trim()) }
     }
 
+    fun getTtsVoiceName(): String =
+        settings().ttsVoiceName.ifBlank { settingsStore.assetDefaults().ttsVoiceName }
+    fun setTtsVoiceName(v: String) {
+        settingsStore.update { it.copy(ttsVoiceName = v.trim()) }
+    }
+
+    fun getMemoryEnabled(): Boolean = settings().memoryEnabled
+    fun setMemoryEnabled(v: Boolean) {
+        settingsStore.update { it.copy(memoryEnabled = v) }
+    }
+
+    fun getPinnedSkillIds(): Set<String> = settings().pinnedSkillIds
+
     fun setPinnedSkillIds(ids: Set<String>) {
-        prefs.edit().putString("pinned_skills", ids.joinToString(",")).apply()
-        syncToConfigTxt()
+        settingsStore.update { it.copy(pinnedSkillIds = ids) }
     }
 
     fun togglePinnedSkill(skillId: String): Set<String> {
@@ -216,140 +562,30 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         return next
     }
 
-    fun getLocalLlmConfig(): LocalLlmConfig = LocalLlmConfig(
-        backend = runCatching { LocalBackendChoice.valueOf(prefs.getString("llm_backend", LocalBackendChoice.GPU.name)!!) }.getOrDefault(LocalBackendChoice.GPU),
-        maxNumTokens = prefs.getInt("llm_max_tokens", 2048).coerceIn(512, 4096),
-        maxPromptChars = prefs.getInt("llm_max_prompt", 4096).coerceIn(2048, 16384),
-        temperature = prefs.getFloat("llm_temp", 0.2f).coerceIn(0.0f, 1.2f),
-        topK = prefs.getInt("llm_topk", 40).coerceIn(1, 80),
-        topP = prefs.getFloat("llm_topp", 0.95f).coerceIn(0.5f, 1.0f),
-        autoUnloadSec = prefs.getInt("llm_unload_sec", 60).coerceIn(15, 600)
-    )
+    fun getLocalLlmConfig(): LocalLlmConfig {
+        val s = settings()
+        return LocalLlmConfig(
+            backend = runCatching { LocalBackendChoice.valueOf(s.llmBackend) }.getOrDefault(LocalBackendChoice.GPU),
+            maxNumTokens = s.llmMaxTokens.coerceIn(s.llmMinTokens, s.llmMaxTokensLimit),
+            maxPromptChars = s.llmMaxPromptChars.coerceIn(s.llmMinPromptChars, s.llmMaxPromptCharsLimit),
+            temperature = s.llmTemperature.coerceIn(0.0f, s.llmMaxTemperature),
+            topK = s.llmTopK.coerceIn(1, s.llmMaxTopK),
+            topP = s.llmTopP.coerceIn(s.llmMinTopP, 1.0f),
+            autoUnloadSec = s.llmAutoUnloadSec.coerceIn(s.llmMinUnloadSec, s.llmMaxUnloadSec)
+        )
+    }
 
     fun saveLocalLlmConfig(c: LocalLlmConfig) {
-        prefs.edit()
-            .putString("llm_backend", c.backend.name).putInt("llm_max_tokens", c.maxNumTokens)
-            .putInt("llm_max_prompt", c.maxPromptChars).putFloat("llm_temp", c.temperature)
-            .putInt("llm_topk", c.topK).putFloat("llm_topp", c.topP).putInt("llm_unload_sec", c.autoUnloadSec)
-            .apply()
-        syncToConfigTxt()
-    }
-
-    fun syncToConfigTxt() {
-        runCatching {
-            val c = getLocalLlmConfig()
-            val lines = listOf(
-                "# Configuration persistante LayaOmni",
-                "EXEC_MODE=${getExecutionMode().name}",
-                "THEME_MODE=${getThemeMode().name}",
-                "GEMINI_KEYS=${getGeminiKeysRaw().replace("\n", ",")}",
-                "FT_CLIENT_ID=${getFtClientId()}",
-                "FT_CLIENT_SECRET=${getFtClientSecret()}",
-                "OUTLOOK_EMAIL=${getOutlookEmail()}",
-                "OUTLOOK_REFRESH_TOKEN=${getOutlookRefreshToken().orEmpty()}",
-                "GITHUB_PAT=${getGithubPat()}",
-                "HF_TOKENS=${getSecret("hf_tokens").orEmpty()}",
-                "HORDE_KEY=${getSecret("horde_key").orEmpty()}",
-                "POLLINATIONS_KEY=${getPollinationsKey()}",
-                "TOGETHER_KEY=${getTogetherKey()}",
-                "CF_ACCOUNT_ID=${getCfAccountId()}",
-                "CF_API_TOKEN=${getSecret("cf_api_token").orEmpty()}",
-                "FAL_KEY=${getSecret("fal_key").orEmpty()}",
-                "SEGMIND_KEY=${getSecret("segmind_key").orEmpty()}",
-                "HERE_API_KEY=${getSecret("here_api_key").orEmpty()}",
-                "GROQ_KEY=${getSecret("groq_key").orEmpty()}",
-                "OPENROUTER_KEY=${getSecret("openrouter_key").orEmpty()}",
-                "AGNES_KEY=${getSecret("agnes_key").orEmpty()}",
-                "GROQ_BASE_URL=${getGroqBaseUrl()}",
-                "OPENROUTER_BASE_URL=${getOpenRouterBaseUrl()}",
-                "AGNES_BASE_URL=${getAgnesBaseUrl()}",
-                "AGNES_VIDEO_MODEL=${getAgnesVideoModel()}",
-                "IMAGE_ENGINES_ORDER=${getImageEnginesOrder().joinToString(",")}",
-                "GEMMA_MODEL_PATH=${getLocalModelPath()}",
-                "MEDICAL_DB_PATH=${getMedicalDbPath()}",
-                "PINNED_SKILLS=${getPinnedSkillIds().joinToString(",")}",
-                "ORCHESTRATOR_MODEL=${getOrchestratorModelId()}",
-                "MEMORY_ENABLED=${getMemoryEnabled()}",
-                "TTS_VOICE=${getTtsVoiceName()}",
-                "LLM_BACKEND=${c.backend.name}",
-                "LLM_MAX_TOKENS=${c.maxNumTokens}",
-                "LLM_MAX_PROMPT=${c.maxPromptChars}",
-                "LLM_TEMP=${c.temperature}",
-                "LLM_TOPK=${c.topK}",
-                "LLM_TOPP=${c.topP}",
-                "LLM_UNLOAD_SEC=${c.autoUnloadSec}"
+        settingsStore.update {
+            it.copy(
+                llmBackend = c.backend.name,
+                llmMaxTokens = c.maxNumTokens,
+                llmMaxPromptChars = c.maxPromptChars,
+                llmTemperature = c.temperature,
+                llmTopK = c.topK,
+                llmTopP = c.topP,
+                llmAutoUnloadSec = c.autoUnloadSec
             )
-            storageGuard.configTxtFile.writeText(lines.joinToString("\n") + "\n", Charsets.UTF_8)
         }
-    }
-
-    fun loadFromConfigTxtIfPresent() {
-        runCatching {
-            val f = storageGuard.configTxtFile
-            if (!f.exists() || !f.canRead()) return
-            val map = f.readLines(Charsets.UTF_8)
-                .filter { "=" in it && !it.trimStart().startsWith("#") }
-                .associate { val idx = it.indexOf('='); it.substring(0, idx).trim() to it.substring(idx + 1).trim() }
-
-            map["GEMINI_KEYS"]?.takeIf { it.isNotBlank() }?.let { putSecret("gemini_api_keys", it) }
-            map["FT_CLIENT_ID"]?.takeIf { it.isNotBlank() }?.let { putSecret("ft_client_id", it) }
-            map["FT_CLIENT_SECRET"]?.takeIf { it.isNotBlank() }?.let { putSecret("ft_client_secret", it) }
-            map["OUTLOOK_EMAIL"]?.takeIf { it.isNotBlank() }?.let { putSecret("outlook_email", it) }
-            map["OUTLOOK_REFRESH_TOKEN"]?.takeIf { it.isNotBlank() }?.let { putSecret("outlook_refresh_token", it) }
-            map["GITHUB_PAT"]?.takeIf { it.isNotBlank() }?.let { putSecret("github_pat", it) }
-            map["HF_TOKENS"]?.takeIf { it.isNotBlank() }?.let { putSecret("hf_tokens", it) }
-            map["HORDE_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("horde_key", it) }
-            map["POLLINATIONS_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("pollinations_key", it) }
-            map["TOGETHER_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("together_key", it) }
-            map["CF_ACCOUNT_ID"]?.takeIf { it.isNotBlank() }?.let { putSecret("cf_account_id", it) }
-            map["CF_API_TOKEN"]?.takeIf { it.isNotBlank() }?.let { putSecret("cf_api_token", it) }
-            map["FAL_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("fal_key", it) }
-            map["SEGMIND_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("segmind_key", it) }
-            map["HERE_API_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("here_api_key", it) }
-            map["GROQ_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("groq_key", it) }
-            map["OPENROUTER_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("openrouter_key", it) }
-            map["AGNES_KEY"]?.takeIf { it.isNotBlank() }?.let { putSecret("agnes_key", it) }
-            map["AGNES_BASE_URL"]?.takeIf { it.isNotBlank() }?.let { putSecret("agnes_base_url", it) }
-
-            val ed = prefs.edit()
-            map["GROQ_BASE_URL"]?.takeIf { it.isNotBlank() }?.let { ed.putString("groq_base_url", it) }
-            map["OPENROUTER_BASE_URL"]?.takeIf { it.isNotBlank() }?.let { ed.putString("openrouter_base_url", it) }
-            map["AGNES_VIDEO_MODEL"]?.takeIf { it.isNotBlank() }?.let { ed.putString("agnes_video_model", it) }
-            map["IMAGE_ENGINES_ORDER"]?.takeIf { it.isNotBlank() }?.let { ed.putString("image_engines_order", it) }
-            map["EXEC_MODE"]?.let { ed.putString("exec_mode", it) }
-            map["THEME_MODE"]?.let { ed.putString("theme_mode", it) }
-            map["GEMMA_MODEL_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("gemma_model_path", it) }
-            map["MEDICAL_DB_PATH"]?.takeIf { it.isNotBlank() }?.let { ed.putString("medical_db_path", it) }
-            map["PINNED_SKILLS"]?.takeIf { it.isNotBlank() }?.let { ed.putString("pinned_skills", it) }
-            map["ORCHESTRATOR_MODEL"]?.let { ed.putString("orchestrator_model_id", it) }
-            map["MEMORY_ENABLED"]?.toBooleanStrictOrNull()?.let { ed.putBoolean("cognitive_memory_enabled", it) }
-            map["TTS_VOICE"]?.takeIf { it.isNotBlank() }?.let { ed.putString("tts_voice_name", it) }
-            map["LLM_BACKEND"]?.let { ed.putString("llm_backend", it) }
-            map["LLM_MAX_TOKENS"]?.toIntOrNull()?.let { ed.putInt("llm_max_tokens", it) }
-            map["LLM_MAX_PROMPT"]?.toIntOrNull()?.let { ed.putInt("llm_max_prompt", it) }
-            map["LLM_TEMP"]?.toFloatOrNull()?.let { ed.putFloat("llm_temp", it) }
-            map["LLM_TOPK"]?.toIntOrNull()?.let { ed.putInt("llm_topk", it) }
-            map["LLM_TOPP"]?.toFloatOrNull()?.let { ed.putFloat("llm_topp", it) }
-            map["LLM_UNLOAD_SEC"]?.toIntOrNull()?.let { ed.putInt("llm_unload_sec", it) }
-            ed.apply()
-        }
-    }
-
-    companion object {
-        const val DEFAULT_GEMMA_PATH = "/storage/emulated/0/Download/IA_Pirate/models/Google/Gemma-4/litertlm/gemma-4-E4B-it-gpu.litertlm"
-        const val DEFAULT_MEDICAL_DB = "/storage/emulated/0/Download/BDDs/medical_fts.db"
-        const val DEFAULT_GROQ_URL = "https://api.groq.com/openai/v1"
-        const val DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1"
-        const val DEFAULT_AGNES_URL = "https://apihub.agnes-ai.com"
-        const val DEFAULT_AGNES_VIDEO_MODEL = "agnes-video-2.5-flash"
-        const val DEFAULT_IMAGE_ENGINES = "CF_FLUX,FAL_FLUX,SEGMIND_FLUX,HF_API_FLUX,POLLI_SANA,HF_FLUX_SCHNELL,AI_HORDE,HF_SD35,HF_FLUX_MERGED,HF_FLUX_DEV"
-        val DEFAULT_PINNED_SKILLS = setOf(
-            "gemini_quota_diag",
-            "device_health",
-            "storage_cleaner",
-            "polyglot_coder",
-            "elephant_goldfish",
-            "medical_fts_lookup"
-        )
     }
 }

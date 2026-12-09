@@ -254,7 +254,7 @@ fun SettingsScreen(vm: LayaViewModel) {
         }
 
         HorizontalDivider()
-        Text("Clés API & Chemins (Sauvegardés dans config_laya.txt)", style = MaterialTheme.typography.titleMedium)
+        Text("Clés API & Chemins (Chiffrés dans le coffre Keystore — jamais en clair)", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(geminiKeys, { geminiKeys = it }, Modifier.fillMaxWidth(), label = { Text("Clés API Gemini (1 par ligne ou séparées par virgule)") }, minLines = 2, maxLines = 4)
         OutlinedTextField(ftId, { ftId = it }, Modifier.fillMaxWidth(), label = { Text("France Travail Client ID") }, singleLine = true)
         OutlinedTextField(ftSec, { ftSec = it }, Modifier.fillMaxWidth(), label = { Text("France Travail Secret") }, singleLine = true)
@@ -263,7 +263,7 @@ fun SettingsScreen(vm: LayaViewModel) {
         OutlinedTextField(medDb, { medDb = it }, Modifier.fillMaxWidth(), label = { Text("Chemin medical_fts.db") })
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { vm.saveConfig(geminiKeys, ftId, ftSec, outlookEmail, gemmaPath, medDb) }) { Text("Tout Sauver (.txt)") }
+            Button(onClick = { vm.saveConfig(geminiKeys, ftId, ftSec, outlookEmail, gemmaPath, medDb) }) { Text("Tout Sauver (coffre chiffré)") }
             OutlinedButton(onClick = { vm.refreshZeroTokenMultiKeyTest() }) { Text("Test Clés (0-Token)") }
             OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text("Purger RAM") }
         }
