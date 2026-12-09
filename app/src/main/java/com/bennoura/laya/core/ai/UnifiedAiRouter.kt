@@ -1,4 +1,3 @@
-                    val needsMemory = obj["needsMemory"]?.jsonPrimitive?.booleanOrNull == true
 package com.bennoura.laya.core.ai
 
 import android.util.Base64
@@ -434,9 +433,9 @@ class UnifiedAiRouter(
                         lastErr = "HTTP $code (${cand.spec.id} [Clé #${cand.keyIdx + 1}]) : ${rawBody.take(120)}"
                         logger?.info("CloudRouter", lastErr)
                         discovery.recordOutcome(cand.keyHash, cand.spec.id, false, callLatMs, code)
-                        if (code == 404) skip503ThisCall += cand.spec.id
+                        if (code == 404) { skip503ThisCall += cand.spec.id; discovery.invalidateAllCaches() }
                         val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 429) 60_000L else if (code == 503) 10_000L else 12_000L
-                        quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + retryMs))
+                        val isDailyQuota = (code == 429 quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + retryMs))quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + retryMs)) (rawBody.contains("PerDay", true) || rawBody.contains("daily", true))) || code == 403 || code == 404; quotaDao.upsert(cand.st.copy(pacificDay = ptDay, dailyBlocked = isDailyQuota, cooldownUntilMs = if (isDailyQuota) 0L else System.currentTimeMillis() + retryMs))
                     }
                 }
             }
