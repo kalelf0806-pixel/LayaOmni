@@ -393,7 +393,7 @@ class UnifiedAiRouter(
                         break
                     }
                     if (ex is java.net.SocketTimeoutException || ex is java.io.InterruptedIOException) skip503ThisCall += cand.spec.id
-                    quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + 20_000L))
+                    db.aiQuotaDao().upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + 20_000L))
                     continue
                 }
 
@@ -411,7 +411,7 @@ class UnifiedAiRouter(
                         if (clean.isNotBlank()) {
                             discovery.recordOutcome(cand.keyHash, cand.spec.id, true, callLatMs, 200)
                             val totalTok = root?.get("usageMetadata")?.jsonObject?.get("totalTokenCount")?.jsonPrimitive?.intOrNull ?: (estInputTokens + 512)
-                            quotaDao.upsert(
+                            db.aiQuotaDao().upsert(
                                 cand.st.copy(
                                     pacificDay = ptDay,
                                     dailyCount = cand.st.dailyCount + 1,
@@ -435,7 +435,7 @@ class UnifiedAiRouter(
                         discovery.recordOutcome(cand.keyHash, cand.spec.id, false, callLatMs, code)
                         if (code == 404) { skip503ThisCall += cand.spec.id; discovery.invalidateAllCaches() }
                         val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 429) 60_000L else if (code == 503) 10_000L else 12_000L
-                        val isDailyQuota = (code == 429 quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + retryMs))quotaDao.upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + retryMs)) (rawBody.contains("PerDay", true) || rawBody.contains("daily", true))) || code == 403 || code == 404; quotaDao.upsert(cand.st.copy(pacificDay = ptDay, dailyBlocked = isDailyQuota, cooldownUntilMs = if (isDailyQuota) 0L else System.currentTimeMillis() + retryMs))
+                        val isDailyQuota = (code == 429 db.aiQuotaDao().upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + retryMs))db.aiQuotaDao().upsert(cand.st.copy(cooldownUntilMs = System.currentTimeMillis() + retryMs)) (rawBody.contains("PerDay", true) || rawBody.contains("daily", true))) || code == 403 || code == 404; db.aiQuotaDao().upsert(cand.st.copy(pacificDay = ptDay, dailyBlocked = isDailyQuota, cooldownUntilMs = if (isDailyQuota) 0L else System.currentTimeMillis() + retryMs))
                     }
                 }
             }
@@ -711,13 +711,13 @@ class UnifiedAiRouter(
                     if (!b64.isNullOrBlank()) {
                         wavChunks += Base64.decode(b64, Base64.DEFAULT)
                         val cur = quotaDao.getState("$kh|${spec.id}") ?: AiModelStateEntity("$kh|${spec.id}", ptDay)
-                        quotaDao.upsert(cur.copy(pacificDay = ptDay, dailyCount = cur.dailyCount + 1, cooldownUntilMs = 0L))
+                        db.aiQuotaDao().upsert(cur.copy(pacificDay = ptDay, dailyCount = cur.dailyCount + 1, cooldownUntilMs = 0L))
                     } else { hitQuota = true; break }
                 } else {
                     discovery.recordOutcome(kh, spec.id, false, 1000L, code)
                     val cur = quotaDao.getState("$kh|${spec.id}") ?: AiModelStateEntity("$kh|${spec.id}", ptDay)
                     val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 429) 60_000L else 15_000L
-                    quotaDao.upsert(cur.copy(pacificDay = ptDay, cooldownUntilMs = System.currentTimeMillis() + retryMs))
+                    db.aiQuotaDao().upsert(cur.copy(pacificDay = ptDay, cooldownUntilMs = System.currentTimeMillis() + retryMs))
                     hitQuota = true; break
                 }
             }
@@ -843,13 +843,13 @@ class UnifiedAiRouter(
                         }
                         if (savedPath != null) {
                             discovery.setPairHealth(kh, spec.id, true)
-                            quotaDao.upsert(st.copy(pacificDay = ptDay, dailyCount = st.dailyCount + 1, cooldownUntilMs = 0L))
+                            db.aiQuotaDao().upsert(st.copy(pacificDay = ptDay, dailyCount = st.dailyCount + 1, cooldownUntilMs = 0L))
                             return Result.success(RouterResponse(textSb.toString().trim().ifBlank { "Image générée dans Download/LayaOmni/Images/${File(savedPath).name}" }, "${spec.id} [Clé #${kIdx + 1}]", generatedImagePath = savedPath))
                         }
                     } else {
                         discovery.recordOutcome(kh, spec.id, false, 1000L, code)
                         val retryMs = parseRetryDelayMs(rawBody) ?: if (code == 429) 600_000L else 15_000L
-                        quotaDao.upsert(st.copy(pacificDay = ptDay, cooldownUntilMs = System.currentTimeMillis() + retryMs))
+                        db.aiQuotaDao().upsert(st.copy(pacificDay = ptDay, cooldownUntilMs = System.currentTimeMillis() + retryMs))
                     }
                 }
             }
@@ -1108,7 +1108,7 @@ class UnifiedAiRouter(
             } else ""
             val decisionPrompt = storageGuard?.readRouterCloudDecisionPrompt()?.takeIf { it.isNotBlank() } ?: return null
             val pl = buildJsonObject {
-                put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$decisionPrompt\n$table$skillsBlock\nDemande : ${prompt.take((textSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) })
+                put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$decisionPrompt\n$table$skillsBlock\nDemande : ${prompt.take((safeSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) })
                 // §9.8 : JSON garanti par le MIME type + 512 tokens — avec
                 // 128 tokens, le modèle épuisait son budget avant le `{`
                 // et la décision retombait sur TEXT_CHAT.
@@ -1181,7 +1181,7 @@ class UnifiedAiRouter(
         val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
         val skillsBlock = routableTools.take(26).joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(120)}" }
         val pl = buildJsonObject {
-            put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$selectPrompt\n\nCompétences disponibles :\n$skillsBlock\n\nDemande : ${prompt.take((textSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) })
+            put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$selectPrompt\n\nCompétences disponibles :\n$skillsBlock\n\nDemande : ${prompt.take((safeSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) })
             put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", textSpec.outputLimit) })
         }.toString()
         val rq = Request.Builder().url("https://generativelanguage.googleapis.com/${textSpec.apiVersion}/models/${textSpec.id}:generateContent")
@@ -1203,7 +1203,7 @@ class UnifiedAiRouter(
         return Triple(skillId, cleanArg, imageCount)
     }
 
-    private suspend fun extractMediaParamsViaJson(apiKey: String, all: List<DiscoveredModel>, prompt: String): Pair<String, Int>? { val textSpec = bestTextChatSpec(all, sha8(apiKey)) ?: return null; val ep = storageGuard?.readRouterCloudExtractPrompt()?.takeIf { it.isNotBlank() } ?: return null; val fc = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build(); val apiHost = "generativelanguage" + ".googleapis.com"; val pl = buildJsonObject { put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$ep\n\nDemande : ${prompt.take((textSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) }); put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", textSpec.outputLimit) }) }.toString(); val rq = Request.Builder().url("https://$apiHost/${textSpec.apiVersion}/models/${textSpec.id}:generateContent").addHeader("x-goog-api-key", apiKey).post(pl.toRequestBody("application/json".toMediaType())).build(); val raw = runCatching { fc.newCall(rq).execute().use { r -> if (!r.isSuccessful) null else extractGeminiText(r.body?.string().orEmpty(), false) } }.getOrNull().orEmpty(); val s = raw.indexOf('{'); val e = raw.lastIndexOf('}'); if (s < 0 || e <= s) return null; val o = runCatching { json.parseToJsonElement(raw.substring(s, e + 1)).jsonObject }.getOrNull() ?: return null; return (o["cleanArg"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: prompt) to (o["imageCount"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 1) }
+    private suspend fun extractMediaParamsViaJson(apiKey: String, all: List<DiscoveredModel>, prompt: String): Pair<String, Int>? { val textSpec = bestTextChatSpec(all, sha8(apiKey)) ?: return null; val ep = storageGuard?.readRouterCloudExtractPrompt()?.takeIf { it.isNotBlank() } ?: return null; val fc = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build(); val apiHost = "generativelanguage" + ".googleapis.com"; val pl = buildJsonObject { put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$ep\n\nDemande : ${prompt.take((safeSpec.inputLimit * 2).coerceAtLeast(1024))}\nJSON :") }) }) }) }); put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", textSpec.outputLimit) }) }.toString(); val rq = Request.Builder().url("https://$apiHost/${textSpec.apiVersion}/models/${textSpec.id}:generateContent").addHeader("x-goog-api-key", apiKey).post(pl.toRequestBody("application/json".toMediaType())).build(); val raw = runCatching { fc.newCall(rq).execute().use { r -> if (!r.isSuccessful) null else extractGeminiText(r.body?.string().orEmpty(), false) } }.getOrNull().orEmpty(); val s = raw.indexOf('{'); val e = raw.lastIndexOf('}'); if (s < 0 || e <= s) return null; val o = runCatching { json.parseToJsonElement(raw.substring(s, e + 1)).jsonObject }.getOrNull() ?: return null; return (o["cleanArg"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: prompt) to (o["imageCount"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 1) }
 
     internal fun fetchFreeWebContext(query: String): String = runCatching {
         val cleanQ = query.replace(Regex("\\s+"), " ").trim().take(120)
@@ -1321,5 +1321,4 @@ class UnifiedAiRouter(
 
     fun keyHash8(apiKey: String): String = sha8(apiKey)
     private fun sha8(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
-}
 }
