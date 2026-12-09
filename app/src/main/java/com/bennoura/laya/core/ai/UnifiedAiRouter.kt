@@ -271,6 +271,12 @@ class UnifiedAiRouter(
 
         var lastErr = if (apiKeys.isEmpty()) "Aucune clé API Gemini" else "Aucun couple (clé, modèle) Gemini disponible."
 
+        // Hors-ligne détecté : on coupe la boucle Cloud et on saute
+        // aussi Groq/OpenRouter pour tomber direct sur Gemma 4 local.
+        // Déclaré ici, à portée de `generate()` : le bloc Gemini
+        // `if (apiKeys.isNotEmpty())` se referme avant les fallbacks.
+        var offlineDetected = false
+
         if (apiKeys.isNotEmpty()) {
             val estInputTokens = (effectivePrompt.length + systemInstruction.length + history.sumOf { it.text.length }) / 3 + encodedMedia.size * 512
             val statesMap = quotaDao.getAllStates().associateBy { it.modelKey }
@@ -308,9 +314,6 @@ class UnifiedAiRouter(
             val deadlineMs = System.currentTimeMillis() + (apiKeys.size.coerceAtLeast(1) * 35_000L).coerceIn(45_000L, 180_000L)
             var networkAttempts = 0
             var timeoutCount = 0
-            // Hors-ligne détecté : on coupe la boucle Cloud et on saute
-            // aussi Groq/OpenRouter pour tomber direct sur Gemma 4 local.
-            var offlineDetected = false
             val skip503ThisCall = mutableSetOf<String>()
 
             for (cand in candidates) {
