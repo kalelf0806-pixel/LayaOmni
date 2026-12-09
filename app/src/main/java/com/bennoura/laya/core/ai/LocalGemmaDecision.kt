@@ -29,9 +29,16 @@ import org.json.JSONObject
  */
 class LocalGemmaDecision(
     private val localGemma: LocalGemmaEngine,
-    private val skillDao: SkillDao,
+    private var skillDao: SkillDao,
     private val storageGuard: StorageGuard?
 ) {
+    /**
+     * Bascule Room : quand la base passe de la RAM au disque, la
+     * décision locale pointe son skillDao vers la nouvelle base sans
+     * être reconstruite.
+     */
+    fun rebindSkillDao(dao: SkillDao) { skillDao = dao }
+
     suspend fun decide(query: String, hasMedia: Boolean): SemanticDecision {
         // Avec des pièces jointes, on ne dispatche pas de skill : le
         // modèle analyse directement les fichiers (même règle que cloud).
@@ -45,8 +52,10 @@ class LocalGemmaDecision(
             .take(26)
         val allowedIds = approved.map { it.id }.toSet()
 
-        val basePrompt = storageGuard?.readRouterLocalPrompt()
-            ?: "Analyse le sens de la demande et renvoie UNIQUEMENT un JSON strict : {\"intent\":\"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL\",\"skillId\":\"\",\"cleanArg\":\"\",\"needsMemory\":false,\"visualStyle\":\"PHOTOREALISTIC|ILLUSTRATION|CINEMATIC|MINIMAL|UNSPECIFIED\"}."
+        // Lecture stricte : sans prompt (ni fichier ni asset
+        // lisibles), pas de décision locale — on retombe sur TEXT_CHAT.
+        val basePrompt = storageGuard?.readRouterLocalPrompt()?.takeIf { it.isNotBlank() }
+            ?: return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE")
         val skillsBlock = if (approved.isEmpty()) "(aucune compétence disponible)"
         else approved.joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(160)}" }
         val prompt = "$basePrompt\n\n## Compétences disponibles\n$skillsBlock\n\nDemande : ${query.take(2000)}\nJSON :"

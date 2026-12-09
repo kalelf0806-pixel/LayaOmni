@@ -80,10 +80,17 @@ data class SkillValidation(val ok: Boolean, val errors: List<String>)
  */
 class DynamicSkillFactory(
     private val aiRouter: UnifiedAiRouter,
-    private val skillDao: SkillDao,
+    private var skillDao: SkillDao,
     private val storageGuard: StorageGuard,
     private val ssrfValidator: SsrfUrlValidator = SsrfUrlValidator(null)
 ) {
+    /**
+     * Bascule Room : quand la base passe de la RAM au disque, la
+     * fabrique pointe son skillDao vers la nouvelle base sans être
+     * reconstruite.
+     */
+    fun rebindSkillDao(dao: SkillDao) { skillDao = dao }
+
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private val staging = SkillStagingStore(storageGuard)
 
@@ -464,7 +471,7 @@ $transcript
 }
 
 class SkillRegistry(
-    private val skillDao: SkillDao,
+    private var skillDao: SkillDao,
     private val aiRouter: UnifiedAiRouter,
     nativeList: List<NativeSkill>,
     private val storageGuard: StorageGuard? = null,
@@ -473,6 +480,22 @@ class SkillRegistry(
     private val nativeMap = nativeList.associateBy { it.id }
     private val json = Json { ignoreUnknownKeys = true }
     private val stagingStore: SkillStagingStore? = storageGuard?.let { SkillStagingStore(it) }
+
+    /**
+     * Bascule Room : quand la base passe de la RAM au disque, le
+     * registre pointe son skillDao vers la nouvelle base sans être
+     * reconstruit.
+     */
+    fun rebindSkillDao(dao: SkillDao) { skillDao = dao }
+
+    /**
+     * Liste réelle des skills APPROVED en base Room (pour le
+     * chaîneur multi-outils) — aucune liste d'outils en dur.
+     */
+    suspend fun listApprovedSkills(): List<SkillEntity> = runCatching { skillDao.getAllSnapshot() }
+        .getOrDefault(emptyList())
+        .filter { it.isNative || it.isDynamic }
+        .filter { isSkillApprovedForExecution(it, stagingStore) }
 
     /**
      * Étape 3 — Verrou d'approbation (règle unique, voir

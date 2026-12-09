@@ -23,13 +23,38 @@ import com.bennoura.laya.core.db.MemoryTrace
  * Le budget de compaction est calculé depuis la capacité matérielle
  * (fenêtre de contexte disponible), pas depuis une limite arbitraire.
  * Ces primitives sont exposées au modèle via les skills natifs
- * `memory_update` et `memory_consolidate`.
+ * `memory_save`, `memory_update` et `memory_consolidate`.
  */
 class MemoryAgent(
     private val vault: CognitiveMemoryVault,
     private val aiRouter: UnifiedAiRouter,
     private val eventStream: CognitiveEventStream
 ) {
+
+    /**
+     * Enregistre un fait durable en mémoire (primitive `memory_save`).
+     * Le domaine et les entités sont extraits du sens de la phrase par
+     * le skill ; la trace est créée ACTIF, valence neutre, et l'ajout
+     * est consigné dans le bus cognitif.
+     */
+    suspend fun memorySave(domaine: String, entites: String, contenu: String): Long? {
+        val trace = vault.addTrace(
+            domaine = domaine,
+            entites = entites,
+            motsCles = "",
+            liensAssoc = "",
+            statut = "ACTIF",
+            valence = 3,
+            sourceRef = "Conversation",
+            contenu = contenu
+        ).getOrNull()
+        eventStream.record(
+            CognitivePhase.MEMORY, "memory_save",
+            if (trace != null) "Trace ${trace.rowId} enregistrée [$domaine]" else "Échec enregistrement trace",
+            contenu.take(200)
+        )
+        return trace?.rowId
+    }
 
     /** Met à jour le contenu d'une trace identifiée par son rowid. */
     suspend fun memoryUpdate(rowId: Long, newContent: String): Boolean {

@@ -77,11 +77,12 @@ class MedicalAkinatorEngine(
         "légère", "legere", "normal", "normale", "aucun", "aucune", "associé", "associee"
     )
 
+    // Zéro chemin en dur : la base médicale vit dans Memoire/ (le
+    // chemin configuré dans les réglages reste prioritaire).
     fun resolveDbPath(): String = listOf(
         vault.getMedicalDbPath(),
-        "/storage/emulated/0/Download/BDDs/medical_fts.db",
-        "/storage/emulated/0/Download/medical_fts.db"
-    ).firstOrNull { File(it).exists() } ?: vault.getMedicalDbPath()
+        File(storageGuard.memoireDir, "medical_fts.db").absolutePath
+    ).firstOrNull { File(it).exists() } ?: File(storageGuard.memoireDir, "medical_fts.db").absolutePath
 
     suspend fun searchByDiseaseName(query: String, limit: Int = 10): Result<List<MedicalRecord>> =
         reader.searchDiseasesByName(resolveDbPath(), query, limit)

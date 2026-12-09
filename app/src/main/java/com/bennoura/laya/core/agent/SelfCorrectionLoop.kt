@@ -129,8 +129,9 @@ class SelfCorrectionLoop(
         error: String,
         approvedAlternates: List<String>
     ): Correction? {
-        val promptTemplate = storageGuard?.readAgentCorrectionPrompt()
-            ?: "L'outil choisi a échoué. Propose une correction. JSON strict sur une seule ligne : {\"adjustedArg\":\"\",\"alternateSkillId\":\"\"}."
+        // Lecture stricte : sans prompt externalisé lisible, pas de
+        // correction proposée (jamais de prompt en dur ici).
+        val promptTemplate = storageGuard?.readAgentCorrectionPrompt()?.takeIf { it.isNotBlank() } ?: return null
         val alternatesBlock = if (approvedAlternates.isEmpty()) {
             "Aucun outil de remplacement disponible."
         } else {

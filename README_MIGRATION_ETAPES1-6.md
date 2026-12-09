@@ -669,3 +669,169 @@ génération marquent l'étape FAILED.
 `ui/screens/AssistantScreen.kt`,
 `core/hardware/HardwareProfiler.kt`,
 `ui/LayaViewModel.kt`, ce README.
+
+## §9.8 — Passe 1 : IMAGE_GEN enfin déclenché (2026-12-09, tests téléphone)
+
+Le thème OLED et la capsule étaient validés, mais « dessine un renard
+réaliste dans la forêt » classait encore `TEXT_CHAT` en Passe 1
+(carte « Réflexion du cerveau » : `Passe 1 : TEXT_CHAT`), et le
+modèle répondait « *(Génération de l'image en cours...)* » en texte.
+
+### 1. `createDecision` : 8 intentions seulement, skills séparés
+
+Cause : la question `nature` mélangeait `TEXT_CHAT`, `IMAGE_GEN` et
+23 choix `SKILL_...` — `gemini-decision-1` se perdait en français.
+
+- `UnifiedAiRouter.classifyWithChosenOrchestrator()` : la question
+  `nature` ne porte plus que sur les 8 intentions principales
+  (`TEXT_CHAT`, `IMAGE_GEN`, `VIDEO_GEN`, `TTS_AUDIO`,
+  `CREATE_TOOL`, `MODIFY_TOOL`, `CLARIFY_NEEDED`, `USE_SKILL`).
+- Si `USE_SKILL` est choisi : second temps JSON léger
+  (`selectSkillViaJson`, remplace `extractCleanArgCloud`) qui
+  sélectionne le skill exact + `cleanArg` + `imageCount` sur le
+  meilleur `TEXT_CHAT` de la clé (`responseMimeType =
+  "application/json"`, 256 tokens) — jamais sur le modèle DECISION,
+  qui ne fait pas de `:generateContent`. Échec de sélection →
+  bascule sur le JSON de décision (même clé).
+- `router_cloud_extract.md` devient le prompt de sélection +
+  extraction (avec migration §9.8 pour les installs existantes).
+
+### 2. Passe 1 JSON fiable
+
+Cause : `classifyViaJsonDecision()` n'utilisait pas
+`responseMimeType = "application/json"` et plafonnait à 128 tokens
+— le modèle épuisait son budget avant le `{` et `parseDecision`
+retombait sur `TEXT_CHAT`.
+
+- `generationConfig` : `responseMimeType = "application/json"`,
+  `maxOutputTokens` 128 → **512**.
+- La décision brute de Passe 1 est désormais consignée dans
+  `LayaLogger` (`CloudRouter`, `System/laya_debug.log`) — succès
+  comme échec — pour être toujours traçable.
+- `router_cloud_decision.md` renforcé (marqueur §9.8, exemples
+  concrets par intention : « dessine... » → `IMAGE_GEN`) avec
+  migration pour les installs existantes dont le fichier est encore
+  l'ancien défaut ; un prompt personnalisé n'est jamais écrasé.
+  Le repli en ligne du routeur porte la même règle image.
+
+### 3. Interdiction de simuler une génération
+
+- `persona.md` (section multimodale) : règle stricte — ne JAMAIS
+  simuler une génération d'image ou de vidéo entre parenthèses
+  comme « (Génération en cours...) » ; en mode texte, répondre
+  directement. Migration §9.8 : la ligne est ajoutée une seule
+  fois aux personas existantes qui ont déjà la section (§9.7).
+
+### 4. Cosmétique (capture)
+
+- `LayaViewModel` : l'étape de perception s'affiche « Perception —
+  Demande reçue » au lieu de « Perception — Perception ».
+
+**Fichiers modifiés (§9.8) :** `core/ai/UnifiedAiRouter.kt`,
+`assets/laya/prompts/router_cloud_decision.md`,
+`assets/laya/prompts/router_cloud_extract.md`,
+`core/storage/StorageGuard.kt`,
+`assets/laya/prompts/persona.md`,
+`ui/LayaViewModel.kt`, ce README.
+
+## §9.9 — 4 finitions de l'audit complet (2026-12-09)
+
+Base : §9.8 (Passe 1 : 8 intentions, `selectSkillViaJson`,
+`responseMimeType` + 512 tokens, log `LayaLogger`) + les 4
+finitions ci-dessous, dans la même archive.
+
+### 1. Mémoire auto-éditable
+
+- Nouvelle primitive native **`memory_save`** (`MemorySaveNativeSkill`,
+  enregistrée dans `AppContainer.nativeSkills` et
+  `SkillCatalogSeeder`) : extrait `domaine`, `entites` et `contenu`
+  du sens de la phrase (JSON léger) et appelle
+  `MemoryAgent.memorySave()` → `cognitiveMemory.addTrace(...)` +
+  `eventStream.record(...)`.
+- `memory_update` : le modèle ne devine plus le `rowId` — les 30
+  dernières traces (`rowId` + `domaine` + `contenu`, via
+  `vault.listAll(30)`) sont injectées dans le prompt pour qu'il
+  choisisse le vrai `rowId` à modifier.
+- `persona.md` : mention obsolète « Corpus Carrière » retirée
+  (l'Emploi est une app séparée) ; la persona existante sur le
+  téléphone est nettoyée une fois par la migration
+  `StorageGuard.personaFile`.
+
+### 2. Cascade image complète & TikTok Studio
+
+- `UnifiedAiRouter.generate()` : restriction `size <= 3` supprimée
+  sur `shouldRunWeb` — le Web est décidé uniquement par
+  `dec.needsWeb` (compréhension sémantique, même sur un seul mot).
+- `generateImageViaCloud()` — cascade en 3 étapes : (1) moteurs
+  externes configurés dans l'ordre utilisateur (`CF_FLUX`,
+  `FAL_FLUX`, `SEGMIND_FLUX`, `HF_API_FLUX` + autres moteurs HF) ;
+  (2) en cas d'absence ou d'échec, modèles Google Image
+  (`IMAGE_GEN`) ; (3) `POLLI_SANA` puis `AI_HORDE` en derniers
+  recours. La restriction « Google seulement si aucune clé rapide »
+  disparaît : Google sert désormais de filet de sécurité.
+- `TikTokStudioNativeSkill` : les 12 images passent directement
+  `decision = SemanticDecision(IMAGE_GEN, "SIMPLE", cleanArg =
+  sc.visualPrompt)` et l'audio `TTS_AUDIO` (avec
+  `enableOrchestrator = false`) — zéro Passe 1 relancée (12 appels
+  en moins par dossier).
+
+### 3. Zéro texte ni seuil hardcodé dans le Kotlin
+
+- `LayaViewModel.startClarificationFunnel()` : questions/options
+  hardcodées supprimées ; les questions sont générées
+  dynamiquement par `aiRouter.generate(..., jsonOutput = true)`
+  selon la demande ambiguë (un entonnoir provisoire s'affiche
+  aussitôt, remplacé quand le modèle répond).
+- `PolyglotCoderEngine` : seuil `size < 6` mots supprimé ; le
+  modèle juge sémantiquement (`isUnderspecified`, JSON) s'il
+  manque une cible technique ou s'il peut coder directement.
+- `AdvancedUtilitySkills` : prompts externalisés dans
+  `assets/laya/prompts/agent_chain.md` et `file_command.md`
+  (copiés dans `System/prompts/`, modifiables à chaud) ;
+  `AgentChainNativeSkill` est alimenté dynamiquement avec la
+  liste réelle des skills APPROVED en base Room
+  (`SkillRegistry.listApprovedSkills()`) — aucune liste d'outils
+  en dur.
+- `StorageGuard` : les prompts de repli codés en dur sont
+  supprimés de `readRouter*Prompt()` / `readAgentCorrectionPrompt()`
+  (lecture stricte : `System/prompts/` puis `assets/`, sinon
+  chaîne vide) ; les appelants renoncent proprement sans prompt
+  (`LocalGemmaDecision` → `TEXT_CHAT`, JSON cloud → `null`,
+  auto-correction → pas de correction).
+- `MedicalAkinatorEngine.resolveDbPath()` : les chemins en dur
+  (`Download/BDDs/...`, `Download/medical_fts.db`) sont remplacés
+  par `File(storageGuard.memoireDir, "medical_fts.db")` (le chemin
+  configuré dans les réglages reste prioritaire).
+
+### 4. Bascule immédiate de Room sur disque dès l'octroi
+
+- Si l'app démarre avant `MANAGE_EXTERNAL_STORAGE`, Room vit en
+  RAM (`inMemoryDatabaseBuilder`). Dès que la permission est
+  accordée, `LayaViewModel.refreshOnResume()` appelle
+  `AppContainer.switchDatabaseToDiskIfReady()` : la base est
+  reconstruite sur `Download/LayaOmni/Memoire/laya_unified.db`,
+  les DAO sont rebranchés sans reconstruire les détenteurs
+  (`rebindQuotaDao` / `rebindSkillDao` / `rebindReportDao` sur
+  routeur, décision locale, registre, fabrique et moteur
+  scientifique), l'ancienne base RAM est fermée et le catalogue
+  est réensemencé sur le disque. Aucun redémarrage nécessaire.
+- Les flux Room du ViewModel (`scienceReports`, `savedChats`,
+  `allSkills`) suivent la base courante via `_dbVersion` +
+  `flatMapLatest` : ils se réabonnent sur la nouvelle base dès
+  la bascule.
+
+**Fichiers modifiés (§9.9) :** `core/agent/MemoryAgent.kt`,
+`skills/nativeimpl/MemoryAgentSkills.kt`,
+`core/di/AppContainer.kt`, `skills/core/SkillCatalogSeeder.kt`,
+`assets/laya/prompts/persona.md`, `core/storage/StorageGuard.kt`,
+`core/ai/UnifiedAiRouter.kt`,
+`skills/nativeimpl/TikTokStudioNativeSkill.kt`,
+`ui/LayaViewModel.kt`, `skills/coder/PolyglotCoderEngine.kt`,
+`skills/nativeimpl/AdvancedUtilitySkills.kt`,
+`assets/laya/prompts/agent_chain.md` (nouveau),
+`assets/laya/prompts/file_command.md` (nouveau),
+`core/ai/LocalGemmaDecision.kt`,
+`core/agent/SelfCorrectionLoop.kt`,
+`skills/science/MedicalAkinatorEngine.kt`,
+`skills/core/DynamicSkillFactory.kt`,
+`skills/science/SciencePipelineEngine.kt`, ce README.

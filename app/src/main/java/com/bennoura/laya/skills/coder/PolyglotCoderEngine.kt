@@ -7,6 +7,7 @@ import com.bennoura.laya.core.storage.StorageGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -66,9 +67,11 @@ class PolyglotCoderEngine(
             )
         }
 
-        // Détecte si l'utilisateur a fourni cible + objectif (ou un n° de série/modèle), sinon pose les questions ciblées
-        val hasSerial = Regex("""(?:serial|s/n|sn|réf|ref|mod[èe]le|carte|mcu|cpu|chip|board)\s*[:=#]?\s*([A-Za-z0-9._-]{4,})""", RegexOption.IGNORE_CASE).find(req)
-        val looksUnderspecified = req.split(Regex("\\s+")).size < 6 && hasSerial == null
+        // ZÉRO seuil (2026-12-09) : le modèle juge sémantiquement
+        // s'il manque une cible technique (langage, plateforme,
+        // matériel, objectif précis) pour coder directement, ou si
+        // la demande suffit telle quelle.
+        val looksUnderspecified = isUnderspecified(req)
         if (looksUnderspecified) {
             val matchedProfile = detectProfile(req)
             return@withContext Result.success(
@@ -81,6 +84,9 @@ class PolyglotCoderEngine(
             )
         }
 
+        // Extraction structurelle du n° de série / modèle (pas une
+        // détection d'intention) : calibre la recherche hardware.
+        val hasSerial = Regex("""(?:serial|s/n|sn|réf|ref|mod[èe]le|carte|mcu|cpu|chip|board)\s*[:=#]?\s*([A-Za-z0-9._-]{4,})""", RegexOption.IGNORE_CASE).find(req)
         val profile = detectProfile(req)
         val serialOrHw = hasSerial?.groupValues?.getOrNull(1).orEmpty()
 
@@ -169,6 +175,25 @@ ${draft.text.take(18_000)}
      * JSON léger au modèle (local ou cloud selon le mode). Repli :
      * le premier profil du catalogue.
      */
+    /**
+     * Le modèle juge sémantiquement si la demande de code manque
+     * d'une cible technique (langage, plateforme, matériel, objectif
+     * précis) pour coder directement. En cas d'échec de l'appel, la
+     * demande est traitée directement (jamais bloquée).
+     */
+    private suspend fun isUnderspecified(req: String): Boolean {
+        val prompt = "Cette demande de code manque-t-elle d'une cible technique (langage, plateforme, matériel, objectif précis) pour coder directement ? JSON strict sur une seule ligne : {\"underspecified\": true, \"missing\": \"...\"}\nDemande : ${req.take(600)}"
+        val raw = runCatching {
+            aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0).getOrNull()?.text.orEmpty()
+        }.getOrNull().orEmpty()
+        val s = raw.indexOf('{')
+        val e = raw.lastIndexOf('}')
+        if (s < 0 || e <= s) return false
+        return runCatching {
+            json.parseToJsonElement(raw.substring(s, e + 1)).jsonObject["underspecified"]?.jsonPrimitive?.booleanOrNull
+        }.getOrNull() == true
+    }
+
     private suspend fun detectProfile(q: String): LanguageRepoProfile {
         val names = catalog.map { it.language }
         val prompt = "Choisis le profil de langage le plus adapté à cette demande parmi : ${names.joinToString(", ")}. JSON strict sur une seule ligne : {\"profile\": \"<nom exact du profil>\"}\nDemande : ${q.take(600)}"

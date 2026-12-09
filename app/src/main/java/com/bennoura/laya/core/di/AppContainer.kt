@@ -50,7 +50,42 @@ class AppContainer(context: Context) {
     val voiceEngine = VoiceBriefingEngine(appContext)
     val speechHelper = SpeechListenHelper(appContext)
     val wavRecorder = WavAudioRecorder(appContext)
-    val db = LayaDatabase.build(appContext, storageGuard)
+    // Bascule Room : si l'app démarre avant l'octroi de
+    // MANAGE_EXTERNAL_STORAGE, la base vit en RAM ; dès que la
+    // permission arrive, [switchDatabaseToDiskIfReady] rebascule sur
+    // le fichier disque sans relancer l'application.
+    var db = LayaDatabase.build(appContext, storageGuard)
+        private set
+    @Volatile var dbIsInMemory: Boolean = !storageGuard.isStorageReady
+        private set
+
+    /**
+     * Rebascule Room RAM → disque dès que `MANAGE_EXTERNAL_STORAGE`
+     * est accordée. Reconstruit la base sur
+     * `Download/LayaOmni/Memoire/laya_unified.db`, rebranche les DAO
+     * de tous les détenteurs (routeur, décision locale, registre,
+     * fabrique, moteur scientifique), referme l'ancienne base RAM et
+     * réensemence le catalogue sur le disque. Renvoie true si la
+     * bascule a eu lieu.
+     */
+    fun switchDatabaseToDiskIfReady(): Boolean {
+        if (!dbIsInMemory || !storageGuard.isStorageReady) return false
+        return runCatching {
+            val newDb = LayaDatabase.build(appContext, storageGuard)
+            aiRouter.rebindQuotaDao(newDb.aiQuotaDao())
+            localDecision.rebindSkillDao(newDb.skillDao())
+            skillRegistry.rebindSkillDao(newDb.skillDao())
+            dynamicFactory.rebindSkillDao(newDb.skillDao())
+            scienceEngine.rebindReportDao(newDb.scienceReportDao())
+            val oldDb = db
+            db = newDb
+            dbIsInMemory = false
+            runCatching { oldDb.close() }
+            appScope.launch { runCatching { SkillCatalogSeeder.seedIfEmpty(newDb.skillDao(), storageGuard) } }
+            logger.info("RoomDB", "Bascule RAM → disque : ${LayaDatabase.resolveExternalDbFile(appContext).absolutePath}")
+            true
+        }.getOrDefault(false)
+    }
     val offlineReader = OfflineVaultReader()
     val discovery = DynamicModelDiscovery(httpClient, storageGuard)
     val hardwareProfiler = HardwareProfiler(appContext, httpClient, storageGuard, vault.getNpuSocFolders())
@@ -107,6 +142,7 @@ class AppContainer(context: Context) {
         MathCalcNativeSkill(),
         MemoryUpdateNativeSkill(memoryAgent),
         MemoryConsolidateNativeSkill(memoryAgent),
+        MemorySaveNativeSkill(memoryAgent),
         FileVaultNativeSkill(pdfRenderer),
         TikTokStudioNativeSkill(),
         AgentChainNativeSkill({ skillRegistry }, pdfRenderer),

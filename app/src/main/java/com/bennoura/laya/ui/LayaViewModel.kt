@@ -91,12 +91,17 @@ data class RobotStatus(
 
 private enum class FunnelMode { FORGE_TOOL, CLARIFY_REQUEST }
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class LayaViewModel(private val c: AppContainer, private val appContext: Context) : ViewModel() {
     // Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09) :
     // les flux jobs, historyJobs, mailDrafts et careerProfile sont supprimés.
-    val scienceReports: StateFlow<List<ScienceReportEntity>> = c.db.scienceReportDao().observeReports().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val savedChats: StateFlow<List<SavedChatEntity>> = c.db.savedChatDao().observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val allSkills: StateFlow<List<SkillEntity>> = c.db.skillDao().observeAllSkills().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    // Bascule Room : les flux Room suivent la base courante — quand
+    // AppContainer rebascule de la RAM au disque, `_dbVersion` est
+    // incrémenté et les trois flux se réabonnent sur la nouvelle base.
+    private val _dbVersion = MutableStateFlow(0)
+    val scienceReports: StateFlow<List<ScienceReportEntity>> = _dbVersion.flatMapLatest { c.db.scienceReportDao().observeReports() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val savedChats: StateFlow<List<SavedChatEntity>> = _dbVersion.flatMapLatest { c.db.savedChatDao().observeAll() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val allSkills: StateFlow<List<SkillEntity>> = _dbVersion.flatMapLatest { c.db.skillDao().observeAllSkills() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _hasAllFilesAccess = MutableStateFlow(checkAllFilesAccess())
     val hasAllFilesAccess: StateFlow<Boolean> = _hasAllFilesAccess.asStateFlow()
@@ -268,6 +273,10 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         val granted = checkAllFilesAccess()
         val changed = granted != _hasAllFilesAccess.value
         _hasAllFilesAccess.value = granted
+        // Bascule Room RAM → disque dès que la permission est accordée,
+        // sans tuer ni relancer l'application.
+        val roomSwitched = granted && c.switchDatabaseToDiskIfReady()
+        if (roomSwitched) _dbVersion.value += 1
         if (granted) {
             c.vault.loadFromConfigTxtIfPresent()
             _execMode.value = c.vault.getExecutionMode()
@@ -280,7 +289,8 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             refreshMemoryTraces()
             refreshStagedSkills()
             viewModelScope.launch { c.backupRestore.restoreIfNeeded(); c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills() }
-            if (changed) { c.vault.syncToConfigTxt(); _statusMessage.value = "Accès fichiers activé : Download/LayaOmni/ & Gemma 4 prêts !" }
+            if (changed) { c.vault.syncToConfigTxt(); _statusMessage.value = "Accès fichiers activé : Download/LayaOmni/ & Gemma 4 prêts !" + if (roomSwitched) " Base Room basculée sur disque." else "" }
+            else if (roomSwitched) { _statusMessage.value = "Base Room basculée sur disque : Download/LayaOmni/Memoire/laya_unified.db" }
         }
         _hwReport.value = c.hardwareProfiler.inspect()
         viewModelScope.launch(Dispatchers.IO) { _folderStats.value = c.storageGuard.inspectSubfolders() }
@@ -637,7 +647,7 @@ $transcript"""
             // décision / actions / observations au fil du tour.
             val turnActions = mutableListOf<String>()
             c.eventStream.record(CognitivePhase.PERCEPTION, "user_message", "Demande reçue", query.take(200))
-            val perceptionStep = c.eventStream.beginStep(CognitivePhase.PERCEPTION, "Perception", query.take(100))
+            val perceptionStep = c.eventStream.beginStep(CognitivePhase.PERCEPTION, "Demande reçue", query.take(100))
             refreshCognitiveFlows()
             val labelText = buildString {
                 if (atts.isNotEmpty()) append("[${atts.size} pièce(s) jointe(s) : ${atts.take(2).joinToString { it.displayName.take(26) }}]\n")
@@ -869,14 +879,33 @@ $transcript"""
         funnelOriginalQuery = query
         funnelHistory.clear()
         funnelHistory += "Demande utilisateur ambiguë : $query"
+        // Questions de clarification générées dynamiquement par le
+        // modèle (zéro question / option en dur) : un entonnoir
+        // provisoire s'affiche aussitôt, remplacé dès que le modèle
+        // répond — l'utilisateur peut déjà répondre en texte libre.
         _skillFunnel.value = SkillFunnelStepResult(
             stageSummary = "Précisons ensemble ce que tu attends exactement pour : « $query ».",
             readyToBuild = false,
             questions = listOf(
-                FunnelQuestion("fmt", "MACRO", "Quel format souhaites-tu ?", listOf("Texte / Réponse structurée", "Vidéo (Agnès AI)", "Photo(s) / Image(s)", "Audio (TTS)", "Vidéo + Audio", "Créer un nouvel outil réutilisable")),
-                FunnelQuestion("qty", "MICRO", "Si tu veux des photos/scènes, combien en veux-tu ?", listOf("1 seule", "3 images", "5 images", "10 images", "15 images", "Non applicable"))
+                FunnelQuestion("clarify", "MACRO", "Précise ce que tu attends exactement.", emptyList())
             )
         )
+        viewModelScope.launch {
+            val prompt = "La demande suivante est ambiguë : ce qu'il manque pour y répondre exactement n'est pas clair. Propose 1 à 3 questions de clarification, chacune avec 2 à 6 options courtes. Si la demande pourrait être un nouvel outil réutilisable, propose une option « Créer un nouvel outil réutilisable ». JSON strict sur une seule ligne : {\"stageSummary\": \"...\", \"readyToBuild\": false, \"questions\": [{\"id\": \"q1\", \"level\": \"MACRO\", \"question\": \"...\", \"options\": [\"...\"], \"allowMultiple\": false}]}\nDemande ambiguë : ${query.take(1000)}"
+            val raw = c.aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0, allowLocalFallback = true)
+                .getOrNull()?.text.orEmpty()
+            val s = raw.indexOf('{')
+            val e = raw.lastIndexOf('}')
+            if (s < 0 || e <= s) return@launch
+            val parsed = runCatching {
+                Json { ignoreUnknownKeys = true }.decodeFromString<SkillFunnelStepResult>(raw.substring(s, e + 1))
+            }.getOrNull() ?: return@launch
+            val valid = parsed.questions.filter { it.question.isNotBlank() }
+            if (valid.isEmpty()) return@launch
+            if (funnelMode == FunnelMode.CLARIFY_REQUEST && _skillFunnel.value != null) {
+                _skillFunnel.value = parsed.copy(questions = valid)
+            }
+        }
     }
 
     fun submitSkillFunnelAnswers(answersSummary: String) {

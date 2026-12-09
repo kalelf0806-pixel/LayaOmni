@@ -1,6 +1,8 @@
 package com.bennoura.laya.skills.nativeimpl
 
 import com.bennoura.laya.core.ai.AiMode
+import com.bennoura.laya.core.ai.ModelNature
+import com.bennoura.laya.core.ai.SemanticDecision
 import com.bennoura.laya.skills.core.NativeSkill
 import com.bennoura.laya.skills.core.SkillContext
 import com.bennoura.laya.skills.core.SkillResult
@@ -129,10 +131,13 @@ RÈGLES STRICTES POUR [NARRATION] :
         chunks.forEachIndexed { idx, chunk ->
             val destWav = File(studioDir, "audio_part_${idx + 1}.wav")
             for (attempt in 1..2) {
+                // Décision directe TTS_AUDIO (zéro Passe 1 relancée) :
+                // le chunk est le script, l'orchestrateur est désactivé.
                 val ttsRes = ctx.aiRouter.generate(
-                    prompt = "Génère un audio : $chunk",
+                    prompt = chunk,
                     mode = AiMode.FAST_ECONOMY,
-                    enableOrchestrator = true
+                    enableOrchestrator = false,
+                    decision = SemanticDecision(ModelNature.TTS_AUDIO, "SIMPLE", cleanArg = chunk)
                 ).getOrNull()
                 val wavPath = ttsRes?.generatedAudioPath
                 if (!wavPath.isNullOrBlank() && File(wavPath).exists()) {
@@ -152,10 +157,14 @@ RÈGLES STRICTES POUR [NARRATION] :
             indices.map { idx ->
                 async {
                     val sc = scenes[idx]
+                    // Décision directe IMAGE_GEN (zéro Passe 1 relancée) :
+                    // le prompt visuel de la scène est le sujet, sans
+                    // préfixe à effacer — 12 scènes = 0 décision, pas 12.
                     val imgRes = ctx.aiRouter.generate(
-                        prompt = "Génère une image : ${sc.visualPrompt}",
+                        prompt = sc.visualPrompt,
                         mode = AiMode.FAST_ECONOMY,
-                        enableOrchestrator = true
+                        enableOrchestrator = false,
+                        decision = SemanticDecision(ModelNature.IMAGE_GEN, "SIMPLE", cleanArg = sc.visualPrompt)
                     ).getOrNull()
                     val imgPath = imgRes?.generatedImagePath
                     if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {

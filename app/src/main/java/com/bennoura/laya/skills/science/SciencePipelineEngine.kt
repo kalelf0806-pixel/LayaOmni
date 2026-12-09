@@ -25,10 +25,17 @@ data class LocalSourceDoc(val name: String, val text: String)
 class SciencePipelineEngine(
     private val http: OkHttpClient,
     private val aiRouter: UnifiedAiRouter,
-    private val reportDao: ScienceReportDao,
+    private var reportDao: ScienceReportDao,
     private val pdfRenderer: NativePdfRenderer,
     private val storageGuard: StorageGuard
 ) {
+    /**
+     * Bascule Room : quand la base passe de la RAM au disque, le
+     * moteur scientifique pointe son reportDao vers la nouvelle base
+     * sans être reconstruit.
+     */
+    fun rebindReportDao(dao: ScienceReportDao) { reportDao = dao }
+
     private val json = Json { ignoreUnknownKeys = true }
 
     companion object {

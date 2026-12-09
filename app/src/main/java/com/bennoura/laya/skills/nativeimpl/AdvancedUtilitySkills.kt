@@ -409,9 +409,11 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
     }
 
     private suspend fun parseNaturalFileCommand(query: String, ctx: SkillContext): FileOpIntent? {
-        val prompt = """Traduis cette demande sur les fichiers locaux (uniquement dans LayaOmni/) en JSON strict :
-{"op":"list|find_file|find_dir|find_ext|read|write|append|rename|export_pdf","path":"chemin relatif","newPath":"","query":"termes de recherche","content":"texte si write/append","includeChat":false}
-Demande : "$query" """
+        // Prompt externalisé (System/prompts/file_command.md) : zéro
+        // instruction en dur ici. Sans prompt lisible, on renonce et
+        // le repli structurel prend le relais.
+        val template = ctx.storageGuard.readFileCommandPrompt().takeIf { it.isNotBlank() } ?: return null
+        val prompt = "$template\nDemande : \"$query\""
         val resp = ctx.aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0).getOrNull() ?: return null
         val raw = resp.text.let { t -> val s = t.indexOf('{'); val e = t.lastIndexOf('}'); if (s >= 0 && e > s) t.substring(s, e + 1) else t }
         return runCatching { json.decodeFromString<FileOpIntent>(raw) }.getOrNull()
@@ -450,23 +452,16 @@ class AgentChainNativeSkill(
             )
         }
 
-        val planPrompt = """Décompose cette tâche en un plan séquentiel STRICT de 1 à 3 étapes max.
-Outils autorisés :
-- "math_calc" (calculs/conversions)
-- "laya_files" (list/find/read/write/rename/export_pdf dans LayaOmni/)
-- "weather_now" (météo d'une ville)
-- "ping_diag" (latence réseau hôte)
-- "web_scrape" (extraire texte d'une URL)
-- "medical_fts_lookup" (fiche maladie/symptômes)
-- "conn_github_explorer" (API GitHub)
-- "conn_rss_reader" (flux RSS)
-- "conn_memory_fts" (recherche mémoire cognitive)
-- "LLM_SYNTH" (synthèse/mise en forme finale de {{prev}})
-- "EXPORT_PDF" (exporte {{prev}} en PDF dans Download/LayaOmni/Chat/)
-
-Tu peux utiliser {{prev}} dans "input" pour réutiliser la sortie de l'étape précédente.
-JSON strict : {"steps":[{"tool":"...","input":"..."}]}
-TÂCHE : "$input" """
+        // Prompt externalisé (System/prompts/agent_chain.md) ; la
+        // liste des outils vient de la base Room (skills APPROVED) —
+        // aucune liste d'outils en dur.
+        val reg = registryProvider()
+        val planTemplate = ctx.storageGuard.readAgentChainPrompt().takeIf { it.isNotBlank() }
+            ?: return SkillResult.Error("Prompt du chaîneur introuvable : vérifie System/prompts/agent_chain.md.")
+        val toolsBlock = runCatching { reg.listApprovedSkills() }.getOrNull().orEmpty()
+            .joinToString("\n") { "- \"${it.id}\" (${it.name} — ${it.description.take(120)})" }
+            .ifBlank { "(aucun outil disponible)" }
+        val planPrompt = "$planTemplate\n\nOutils disponibles (APPROVED) :\n$toolsBlock\n\nTÂCHE : \"$input\""
 
         val planRes = ctx.aiRouter.generate(planPrompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0)
             .getOrElse { return SkillResult.Error("Planification Chaîneur échouée : ${it.message}") }
@@ -477,7 +472,6 @@ TÂCHE : "$input" """
         val steps = plan.steps.take(3)
         if (steps.isEmpty()) return SkillResult.Error("Aucune étape planifiée.")
 
-        val reg = registryProvider()
         val trace = StringBuilder()
         var prev = input
         val createdFiles = mutableListOf<String>()
