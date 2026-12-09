@@ -1072,7 +1072,6 @@ class UnifiedAiRouter(
         }
         return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", null, needsWeb = false)
     }
-    }
 
     /** Meilleur modèle TEXT_CHAT sur une clé : sain d'abord, sinon le premier. */
     private fun bestTextChatSpec(all: List<DiscoveredModel>, keyHash: String): DiscoveredModel? {
