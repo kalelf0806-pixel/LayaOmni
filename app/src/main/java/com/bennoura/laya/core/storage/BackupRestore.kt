@@ -9,8 +9,6 @@ import java.io.File
 data class BackupRestoreReport(
     val backupFound: Boolean,
     val medicalDbRestored: Boolean = false,
-    val corpusRestored: Boolean = false,
-    val csvRestored: Boolean = false,
     val importedKeys: List<String> = emptyList(),
     val importedSettings: List<String> = emptyList()
 )
@@ -31,6 +29,10 @@ data class BackupRestoreReport(
  * absente, import de clés uniquement si le coffre ne les a pas — donc
  * une réinstallation à neuf est immédiatement prête, et un élément
  * supprimé ensuite est restauré au lancement suivant.
+ *
+ * Extraction du module Emploi / Carrière (2026-12-09) : le corpus
+ * carrière et `suivi_candidatures.csv` ne sont PLUS restaurés ici —
+ * ils appartiennent à l'application Emploi séparée.
  */
 class BackupRestore(
     private val storageGuard: StorageGuard,
@@ -39,8 +41,6 @@ class BackupRestore(
     companion object {
         const val BACKUP_DIR_NAME = "Sauvegarde_pour_Laya"
         const val MEDICAL_DB_NAME = "medical_fts.db"
-        const val CORPUS_NAME = "Corpus_Carriere_Consolide_Ali_Bennoura.txt"
-        const val SUIVI_CSV_NAME = "suivi_candidatures.csv"
     }
 
     /** Dossier source de la sauvegarde, dans Download (lecture seule). */
@@ -58,8 +58,6 @@ class BackupRestore(
         if (!src.exists() || !src.isDirectory) return@withContext BackupRestoreReport(backupFound = false)
 
         var medical = false
-        var corpus = false
-        var csv = false
         runCatching {
             val srcDb = File(src, MEDICAL_DB_NAME)
             val destDb = File(storageGuard.memoireDir, MEDICAL_DB_NAME)
@@ -68,28 +66,10 @@ class BackupRestore(
                 medical = destDb.exists()
             }
         }
-        runCatching {
-            val srcCorpus = File(src, CORPUS_NAME)
-            val destCorpus = File(storageGuard.emploiDir, CORPUS_NAME)
-            if (srcCorpus.exists() && srcCorpus.canRead() && !destCorpus.exists()) {
-                srcCorpus.copyTo(destCorpus, overwrite = false)
-                corpus = destCorpus.exists()
-            }
-        }
-        runCatching {
-            val srcCsv = File(src, SUIVI_CSV_NAME)
-            val destCsv = File(storageGuard.emploiDir, SUIVI_CSV_NAME)
-            if (srcCsv.exists() && srcCsv.canRead() && !destCsv.exists()) {
-                srcCsv.copyTo(destCsv, overwrite = false)
-                csv = destCsv.exists()
-            }
-        }
         val keysReport = runCatching { vault.importFromBackupDir(src) }.getOrNull()
         BackupRestoreReport(
             backupFound = true,
             medicalDbRestored = medical,
-            corpusRestored = corpus,
-            csvRestored = csv,
             importedKeys = keysReport?.importedKeys.orEmpty(),
             importedSettings = keysReport?.importedSettings.orEmpty()
         )

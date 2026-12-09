@@ -37,9 +37,17 @@ data class AlgorithmicMatch(
  * - +3 par mot significatif du nom présent,
  * - +2 par mot du domaine présent,
  * - +2 si la compétence est épinglée par l'utilisateur.
- * Dispatch uniquement si le meilleur score est >= 8, avec au moins un
- * déclencheur fort (identifiant ou mot-clé) et une marge >= 3 sur le
- * deuxième score — pour éviter toute ambiguïté.
+ * Dispatch si le meilleur score est >= 6, avec au moins un déclencheur
+ * fort (identifiant ou mot-clé exact) et une marge >= 3 sur le deuxième
+ * score — pour éviter toute ambiguïté. Le seuil 6 (au lieu de 8) permet
+ * aux commandes naturelles de passer en local : un seul mot-clé exact
+ * suffit, par exemple « calcule 42 * 18 » → `math_calc` (mot-clé
+ * `calcul`), au lieu de partir vers Gemini Cloud.
+ * Tolérance morphologique : un mot-clé de 4 lettres ou plus correspond
+ * aussi si un mot de la requête commence par lui (ou l'inverse) —
+ * « calcule » déclenche le mot-clé « calcul », « mathématiques »
+ * déclenche « math ». Les mots-clés courts (< 4 lettres) restent
+ * exacts pour éviter les faux positifs.
  */
 class AlgorithmicSkillMatcher(
     private val skillDao: SkillDao,
@@ -78,6 +86,13 @@ class AlgorithmicSkillMatcher(
     private fun significantWords(text: String): List<String> =
         normalize(text).split(" ").filter { it.length >= 3 && it !in stopwords }
 
+    /** Un mot de mot-clé correspond : exact, ou par préfixe si >= 4 lettres. */
+    private fun wordMatches(kwWord: String, queryWords: Set<String>): Boolean {
+        if (kwWord in queryWords) return true
+        if (kwWord.length < 4) return false
+        return queryWords.any { qw -> qw.length >= 4 && (qw.startsWith(kwWord) || kwWord.startsWith(qw)) }
+    }
+
     suspend fun match(query: String, pinnedSkillIds: Set<String> = emptySet()): AlgorithmicMatch? {
         val q = normalize(query)
         if (q.isBlank()) return null
@@ -98,7 +113,7 @@ class AlgorithmicSkillMatcher(
                 .map { normalize(it) }.filter { it.isNotBlank() }
             for (kw in keywords) {
                 val kwWords = kw.split(" ").filter { it.length >= 2 }
-                if (kwWords.isNotEmpty() && kwWords.all { it in queryWords }) {
+                if (kwWords.isNotEmpty() && kwWords.all { wordMatches(it, queryWords) }) {
                     score += 6
                     strongHit = true
                 }
@@ -116,7 +131,7 @@ class AlgorithmicSkillMatcher(
         if (scored.isEmpty()) return null
         val (best, bestScore, _) = scored[0]
         val secondScore = scored.getOrNull(1)?.second ?: 0
-        if (bestScore < 8) return null
+        if (bestScore < 6) return null
         if (bestScore - secondScore < 3) return null // ambigu : on laisse le cloud arbitrer
         return AlgorithmicMatch(
             skillId = best.id,

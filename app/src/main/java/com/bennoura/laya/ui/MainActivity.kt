@@ -118,11 +118,12 @@ class MainActivity : ComponentActivity() {
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
                         NavigationBar {
+                            // Extraction du module Emploi / Carrière (2026-12-09) :
+                            // l'onglet Emploi est supprimé (application séparée).
                             NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.AutoMirrored.Filled.Chat, null) }, label = { Text("Laya") })
-                            NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.Work, null) }, label = { Text("Emploi") })
-                            NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.Science, null) }, label = { Text("Science") })
-                            NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Default.MedicalServices, null) }, label = { Text("Médical") })
-                            NavigationBarItem(tab == 4, { tab = 4 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Système") })
+                            NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.Science, null) }, label = { Text("Science") })
+                            NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.MedicalServices, null) }, label = { Text("Médical") })
+                            NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Système") })
                         }
                     }
                 ) { padding ->
@@ -150,10 +151,9 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when (tab) {
                                 0 -> AssistantScreen(vm)
-                                1 -> CareerScreen(vm)
-                                2 -> ScienceScreen(vm)
-                                3 -> MedicalScreen(vm)
-                                4 -> SettingsScreen(vm)
+                                1 -> ScienceScreen(vm)
+                                2 -> MedicalScreen(vm)
+                                3 -> SettingsScreen(vm)
                             }
                         }
                     }

@@ -17,21 +17,15 @@ import java.util.Locale
 
 @Database(
     entities = [
-        JobEntity::class,
-        CareerProfileEntity::class,
-        MailEventEntity::class,
         ScienceReportEntity::class,
         SavedChatEntity::class,
         AiModelStateEntity::class,
         SkillEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class LayaDatabase : RoomDatabase() {
-    abstract fun jobDao(): JobDao
-    abstract fun careerProfileDao(): CareerProfileDao
-    abstract fun mailEventDao(): MailEventDao
     abstract fun scienceReportDao(): ScienceReportDao
     abstract fun savedChatDao(): SavedChatDao
     abstract fun aiQuotaDao(): AiQuotaDao
@@ -71,6 +65,26 @@ abstract class LayaDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // Schéma inchangé ; le passage en v4 établit la chaîne de
                 // migrations et la sauvegarde préalable.
+            }
+        }
+        /**
+         * Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09) :
+         * suppression propre des tables `jobs`, `career_profile` et
+         * `mail_events` (DROP TABLE, qui supprime aussi leurs index) et
+         * des compétences natives/seedées du module dans `skills`.
+         * Les autres tables (science_reports, saved_chats, ai_quota_state,
+         * skills) ne sont jamais touchées, et aucune base n'est effacée.
+         */
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS jobs")
+                db.execSQL("DROP TABLE IF EXISTS career_profile")
+                db.execSQL("DROP TABLE IF EXISTS mail_events")
+                db.execSQL(
+                    "DELETE FROM skills WHERE id IN " +
+                        "('job_radar', 'imap_sync', 'voice_briefing', " +
+                        "'cv_ats_diff', 'recruiter_reply', 'interview_coach', 'linkedin_opt')"
+                )
             }
         }
 
@@ -166,7 +180,7 @@ abstract class LayaDatabase : RoomDatabase() {
             backupDbFile(dbFile, storageGuard)
             return Room.databaseBuilder(appContext, LayaDatabase::class.java, dbFile.absolutePath)
                 .setDriver(BundledSQLiteDriver())
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         db.execSQL("PRAGMA cache_size = -4000;")

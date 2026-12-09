@@ -4,55 +4,10 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-enum class JobStatus { NEW, PDF_READY, APPLIED, ACK_RECEIVED, INTERVIEW, REJECTED, IGNORED }
-
-@Entity(tableName = "jobs", indices = [Index("status"), Index("score")])
-data class JobEntity(
-    @PrimaryKey val uid: String,
-    val source: String,
-    val title: String,
-    val company: String,
-    val location: String,
-    val url: String,
-    val summary: String,
-    val matchedKeywords: String,
-    val score: Int,
-    val status: JobStatus = JobStatus.NEW,
-    val discoveredAt: Long = System.currentTimeMillis(),
-    val appliedAt: Long? = null,
-    val cvPdfPath: String? = null,
-    val coverLetterPdfPath: String? = null
-)
-
-@Entity(tableName = "career_profile")
-data class CareerProfileEntity(
-    @PrimaryKey val id: Int = 1,
-    val fullName: String,
-    val contactLine: String,
-    val address: String,
-    val availabilityBadge: String,
-    val corpusText: String,
-    val updatedAt: Long = System.currentTimeMillis()
-)
-
-@Entity(tableName = "mail_events", indices = [Index("archived"), Index("category")])
-data class MailEventEntity(
-    @PrimaryKey val messageId: String,
-    val linkedJobUid: String?,
-    val sender: String,
-    val replyTo: String,
-    val subject: String,
-    val category: String,
-    val entreprise: String,
-    val poste: String,
-    val summary: String,
-    val draftDirect: String,
-    val draftNegotiation: String,
-    val draftTechnical: String,
-    val tacticalAdvice: String,
-    val archived: Boolean = false,
-    val receivedAt: Long = System.currentTimeMillis()
-)
+// Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09) :
+// JobEntity, CareerProfileEntity et MailEventEntity sont supprimées.
+// Leurs tables sont effacées par MIGRATION_4_5 dans LayaDatabase.kt ;
+// les autres tables ne sont pas touchées.
 
 @Entity(tableName = "science_reports", indices = [Index("createdAt")])
 data class ScienceReportEntity(

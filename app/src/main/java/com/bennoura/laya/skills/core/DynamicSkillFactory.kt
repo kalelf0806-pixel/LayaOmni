@@ -327,7 +327,7 @@ Connecteurs natifs Android disponibles pour "steps" (exécutables directement da
 - "WEB_SEARCH" : target = requête Web avec {{input}} ou {{prev}} (retourne résultats Web frais)
 - "SQLITE_READ" : target = "memory" ou "medical", promptTemplate = requête mots-clés {{input}}
 - "MEMORY_WRITE" : target = domaine_memoire (ex: Agriculture, Veille, Projet), promptTemplate = résumé structuré à mémoriser {{prev}}
-- "CALL_NATIVE" : target = web_scrape|ping_diag|weather_now|job_radar|imap_sync|medical_fts_lookup|polyglot_coder|elephant_goldfish|storage_cleaner|device_health
+- "CALL_NATIVE" : target = web_scrape|ping_diag|weather_now|medical_fts_lookup|polyglot_coder|elephant_goldfish|storage_cleaner|device_health
 - "LLM_TRANSFORM" : promptTemplate = consigne utilisant {{input}} et {{prev}}
 
 Réponds STRICTEMENT en JSON valide :

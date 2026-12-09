@@ -13,11 +13,9 @@ import com.bennoura.laya.core.voice.SpeechListenHelper
 import com.bennoura.laya.core.voice.VoiceBriefingEngine
 import com.bennoura.laya.core.voice.WavAudioRecorder
 import com.bennoura.laya.skills.agri.AgriChronoEngine
-import com.bennoura.laya.skills.career.*
 import com.bennoura.laya.skills.coder.PolyglotCoderEngine
 import com.bennoura.laya.skills.core.*
 import com.bennoura.laya.skills.nativeimpl.*
-import com.bennoura.laya.skills.outlook.OutlookImapEngine
 import com.bennoura.laya.skills.science.MedicalAkinatorEngine
 import com.bennoura.laya.skills.science.SciencePipelineEngine
 import kotlinx.coroutines.*
@@ -55,10 +53,9 @@ class AppContainer(context: Context) {
     // ÉTAPE 6 — corps Plug-and-Play : le cerveau ne parle qu'aux contrats.
     val robotBody: RobotBody = AndroidRobotBody(voiceEngine, wavRecorder, storageGuard)
     val pdfRenderer = NativePdfRenderer(appContext)
-    val legacyImporter = LegacyImporter(appContext, pdfRenderer, db.careerProfileDao(), db.jobDao())
-    val jobRadarEngine = JobRadarEngine(httpClient, db.jobDao(), vault)
-    val appGenerator = CareerApplicationGenerator(aiRouter, db.careerProfileDao(), db.jobDao(), pdfRenderer, storageGuard)
-    val outlookImap = OutlookImapEngine(httpClient, vault, aiRouter, db.jobDao(), db.mailEventDao(), appGenerator)
+    // Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09) :
+    // LegacyImporter, JobRadarEngine, CareerApplicationGenerator et
+    // OutlookImapEngine sont supprimés (application Android séparée).
     val scienceEngine = SciencePipelineEngine(httpClient, aiRouter, db.scienceReportDao(), pdfRenderer, storageGuard)
     val medicalAkinator = MedicalAkinatorEngine(vault, offlineReader, aiRouter, pdfRenderer, storageGuard)
     val polyglotCoder = PolyglotCoderEngine(httpClient, vault, aiRouter, storageGuard)
@@ -69,9 +66,6 @@ class AppContainer(context: Context) {
     val agriChrono = AgriChronoEngine(appContext, cognitiveMemory, aiRouter)
 
     private val nativeSkills: List<NativeSkill> = listOf(
-        JobRadarNativeSkill(),
-        ImapSyncNativeSkill(outlookImap),
-        VoiceBriefingNativeSkill(db.jobDao(), db.mailEventDao(), voiceEngine),
         ScienceResearchNativeSkill(scienceEngine),
         MedicalFtsNativeSkill(medicalAkinator),
         PolyglotCoderNativeSkill(polyglotCoder),
@@ -92,26 +86,17 @@ class AppContainer(context: Context) {
     )
 
     val skillRegistry: SkillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills, storageGuard, ssrfValidator)
-    val skillContext = SkillContext(aiRouter, httpClient, storageGuard, jobRadarEngine, appGenerator, vault, cognitiveMemory, offlineReader)
+    val skillContext = SkillContext(aiRouter, httpClient, storageGuard, vault, cognitiveMemory, offlineReader)
 
     init {
         // CORRECTIF DÉMARRAGE : le démarrage en arrière-plan ne doit jamais
         // faire crasher l'application — chaque étape est isolée.
         appScope.launch {
             runCatching { storageGuard.cleanOrphanedTempFiles() }
-            // Auto-restauration (lecture seule) AVANT l'import emploi :
-            // base médicale, corpus, suivi CSV et clés de la sauvegarde.
+            // Auto-restauration (lecture seule) : base médicale et clés.
             runCatching { backupRestore.restoreIfNeeded() }
             runCatching { SkillCatalogSeeder.seedIfEmpty(db.skillDao(), storageGuard) }
             runCatching { dynamicFactory.syncSkillsFromDisk() }
-            runCatching { legacyImporter.autoImportFromEmploiDirIfNeeded(storageGuard.emploiDir) }
-            runCatching {
-                if (db.careerProfileDao().getProfile() == null) {
-                    db.careerProfileDao().saveProfile(
-                        CareerProfileEntity(1, "", "", "", "", "Importe ton Corpus_Carriere depuis l'onglet Système ou Emploi.")
-                    )
-                }
-            }
             runCatching { logger.info("Boot", "LayaOmni demarre | rootDir=${storageGuard.rootDir().absolutePath} | stockage pret=${storageGuard.isStorageReady}") }
         }
     }

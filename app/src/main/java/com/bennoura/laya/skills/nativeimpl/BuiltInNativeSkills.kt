@@ -12,7 +12,6 @@ import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.voice.VoiceBriefingEngine
 import com.bennoura.laya.skills.coder.PolyglotCoderEngine
 import com.bennoura.laya.skills.core.*
-import com.bennoura.laya.skills.outlook.OutlookImapEngine
 import com.bennoura.laya.skills.science.MedicalAkinatorEngine
 import com.bennoura.laya.skills.science.SciencePipelineEngine
 import kotlinx.coroutines.Dispatchers
@@ -28,38 +27,9 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URLEncoder
 
-class JobRadarNativeSkill : NativeSkill {
-    override val id = "job_radar"
-    override suspend fun execute(input: String, ctx: SkillContext): SkillResult =
-        SkillResult.Markdown("Job Radar", "${ctx.jobRadar.scanAndStore(extraQuery = input)} nouvelle(s) offre(s) retenue(s) dans Emploi.")
-}
-
-class ImapSyncNativeSkill(private val imapEngine: OutlookImapEngine) : NativeSkill {
-    override val id = "imap_sync"
-    override suspend fun execute(input: String, ctx: SkillContext): SkillResult =
-        imapEngine.syncInboxAndDrafts().fold({ SkillResult.Markdown("Outlook IMAP", it) }, { SkillResult.Error(it.message ?: "Erreur IMAP") })
-}
-
-class VoiceBriefingNativeSkill(private val jobDao: JobDao, private val mailDao: MailEventDao, private val voice: VoiceBriefingEngine) : NativeSkill {
-    override val id = "voice_briefing"
-    override suspend fun execute(input: String, ctx: SkillContext): SkillResult {
-        val jobs = jobDao.getAllJobsSnapshot()
-        val drafts = mailDao.observePendingDrafts().first()
-        val actives = jobs.count { it.status in setOf(JobStatus.APPLIED, JobStatus.ACK_RECEIVED) }
-        val acks = jobs.count { it.status == JobStatus.ACK_RECEIVED }
-        val interviews = jobs.count { it.status == JobStatus.INTERVIEW }
-        val ready = jobs.count { it.status == JobStatus.PDF_READY }
-        val txt = buildString {
-            append("Bonjour. Voici ton briefing candidatures. ")
-            append("Tu as $actives candidatures actives, dont $acks accusés de réception. ")
-            if (interviews > 0) append("Tu as $interviews entretien en cours. ")
-            if (drafts.isNotEmpty()) append("Tu as ${drafts.size} brouillon de réponse prêt. ")
-            if (ready > 0) append("$ready dossier PDF attend ton envoi.")
-        }
-        voice.speakFrench(txt)
-        return SkillResult.Markdown("Briefing Vocal Laya", txt)
-    }
-}
+// Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09) :
+// JobRadarNativeSkill, ImapSyncNativeSkill et VoiceBriefingNativeSkill
+// (briefing vocal des candidatures) sont supprimés avec le module.
 
 class ScienceResearchNativeSkill(private val science: SciencePipelineEngine) : NativeSkill {
     override val id = "science_research"

@@ -69,7 +69,6 @@ class StorageGuard(context: Context) {
                 "Audio",
                 "Studio",
                 "Keys",
-                "Emploi/candidatures",
                 "Science/Recherches",
                 "Science/Medical",
                 "Skills",
@@ -138,9 +137,10 @@ class StorageGuard(context: Context) {
     /** Alias explicite du rôle d'import du dossier Keys/. */
     val keysImportDir: File get() = keysDir
 
-    val emploiDir: File get() = dir("Emploi")
-    val candidaturesDir: File get() = File(emploiDir, "candidatures").also { if (isStorageReady) it.mkdirs() }
-    val suiviCsvFile: File get() = File(emploiDir, "suivi_candidatures.csv")
+    // Extraction du module Emploi / Carrière (2026-12-09) : emploiDir,
+    // candidaturesDir et suiviCsvFile sont supprimés. Le dossier
+    // Download/LayaOmni/Emploi/ existant n'est pas effacé (il appartient
+    // désormais à l'application Emploi séparée).
     val scienceDir: File get() = dir("Science")
     val scienceRecherchesDir: File get() = File(scienceDir, "Recherches").also { if (isStorageReady) it.mkdirs() }
     val scienceMedicalDir: File get() = File(scienceDir, "Medical").also { if (isStorageReady) it.mkdirs() }
@@ -212,18 +212,10 @@ class StorageGuard(context: Context) {
         tempDir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
-    fun deleteApplicationArtifacts(uid: String) {
-        if (!isStorageReady) return
-        File(candidaturesDir, uid).deleteRecursively()
-        val shortId = uid.take(6)
-        candidaturesDir.listFiles()?.filter { it.name.endsWith("_$shortId") }?.forEach { it.deleteRecursively() }
-        File(appContext.filesDir, "applications/$uid").deleteRecursively()
-    }
-
     fun inspectSubfolders(): List<FolderStats> {
         val root = rootDir()
         return listOf(
-            "Chat", "Images", "Videos", "Audio", "Studio", "Keys", "Emploi",
+            "Chat", "Images", "Videos", "Audio", "Studio", "Keys",
             "Science", "Skills", "Memoire", "Unzipped", "Temp", "System", "Sandbox"
         ).map { sub ->
             val f = File(root, sub)

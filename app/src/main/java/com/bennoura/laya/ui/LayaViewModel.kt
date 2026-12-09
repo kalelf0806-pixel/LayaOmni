@@ -22,7 +22,6 @@ import com.bennoura.laya.skills.core.SkillFunnelStepResult
 import com.bennoura.laya.skills.core.SkillResult
 import com.bennoura.laya.skills.core.SkillStagingStore
 import com.bennoura.laya.skills.core.StagedSkill
-import com.bennoura.laya.skills.outlook.DeviceAuthChallenge
 import com.bennoura.laya.skills.science.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
@@ -79,13 +78,11 @@ data class QuotaDashboardState(
 private enum class FunnelMode { FORGE_TOOL, CLARIFY_REQUEST }
 
 class LayaViewModel(private val c: AppContainer, private val appContext: Context) : ViewModel() {
-    val jobs: StateFlow<List<JobEntity>> = c.db.jobDao().observeActiveJobs().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val historyJobs: StateFlow<List<JobEntity>> = c.db.jobDao().observeHistoryJobs().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val mailDrafts: StateFlow<List<MailEventEntity>> = c.db.mailEventDao().observePendingDrafts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    // Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09) :
+    // les flux jobs, historyJobs, mailDrafts et careerProfile sont supprimés.
     val scienceReports: StateFlow<List<ScienceReportEntity>> = c.db.scienceReportDao().observeReports().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val savedChats: StateFlow<List<SavedChatEntity>> = c.db.savedChatDao().observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val allSkills: StateFlow<List<SkillEntity>> = c.db.skillDao().observeAllSkills().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val careerProfile: StateFlow<CareerProfileEntity?> = c.db.careerProfileDao().observeProfile().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _hasAllFilesAccess = MutableStateFlow(checkAllFilesAccess())
     val hasAllFilesAccess: StateFlow<Boolean> = _hasAllFilesAccess.asStateFlow()
@@ -102,8 +99,6 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val hwReport: StateFlow<HardwareReport> = _hwReport.asStateFlow()
     private val _folderStats = MutableStateFlow<List<FolderStats>>(emptyList())
     val folderStats: StateFlow<List<FolderStats>> = _folderStats.asStateFlow()
-    private val _outlookConnected = MutableStateFlow(c.outlookImap.isConnected())
-    val outlookConnected: StateFlow<Boolean> = _outlookConnected.asStateFlow()
     private val _chat = MutableStateFlow<List<ChatEntry>>(emptyList())
     val chat: StateFlow<List<ChatEntry>> = _chat.asStateFlow()
     private val _pendingAttachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
@@ -144,8 +139,6 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val progressText: StateFlow<String?> = _progressText.asStateFlow()
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
-    private val _deviceChallenge = MutableStateFlow<DeviceAuthChallenge?>(null)
-    val deviceChallenge: StateFlow<DeviceAuthChallenge?> = _deviceChallenge.asStateFlow()
     private val _discoveredInfo = MutableStateFlow("")
     val discoveredInfo: StateFlow<String> = _discoveredInfo.asStateFlow()
     private val _localModels = MutableStateFlow<List<File>>(emptyList())
@@ -198,8 +191,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _memoryEnabled.value = c.vault.getMemoryEnabled()
             refreshMemoryTraces()
             refreshStagedSkills()
-            viewModelScope.launch { c.backupRestore.restoreIfNeeded(); c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills(); c.legacyImporter.autoImportFromEmploiDirIfNeeded(c.storageGuard.emploiDir) }
-            _outlookConnected.value = c.outlookImap.isConnected()
+            viewModelScope.launch { c.backupRestore.restoreIfNeeded(); c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills() }
             if (changed) { c.vault.syncToConfigTxt(); _statusMessage.value = "Accès fichiers activé : Download/LayaOmni/ & Gemma 4 prêts !" }
         }
         _hwReport.value = c.hardwareProfiler.inspect()
@@ -630,12 +622,9 @@ $transcript"""
                 append(query.ifBlank { "Analyse ces pièces jointes de manière précise et structurée." })
             }
             val personaText = runCatching { c.storageGuard.personaFile.readText(Charsets.UTF_8) }.getOrDefault("")
-            val prof = careerProfile.value
-            val userIdentity = if (prof != null && prof.fullName.isNotBlank()) "Utilisateur : ${prof.fullName} | ${prof.contactLine} | ${prof.address}" else ""
             val sysBase = buildString {
                 append(personaText); append("\nDate du jour : ${LocalDate.now()}.")
                 append("\nRÈGLE FICHIERS : Tu disposes d'un accès complet (lecture, recherche find *nom*, création, modification, renommage, suppression) dans Download/LayaOmni/ via laya_files.")
-                if (userIdentity.isNotBlank()) append("\n").append(userIdentity)
                 if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
             }
             val media = atts.mapNotNull { a -> a.file?.let { MultimodalMedia(it, a.mimeType, a.displayName) } }
@@ -840,16 +829,7 @@ $transcript"""
         }
     }
 
-    fun scanJobsAndAutoPdf(extraQuery: String = "", autoPdf: Boolean = true) {
-        if (_busy.value) return; activeTaskJob = viewModelScope.launch {
-            _busy.value = true; _progressText.value = "Radar en cours..."
-            val found = runCatching { c.jobRadarEngine.scanAndStore(extraQuery) }.getOrDefault(0)
-            if (autoPdf) { val pending = c.db.jobDao().getAllJobsSnapshot().filter { it.status == JobStatus.NEW }; pending.forEach { c.appGenerator.generateForJob(it.uid) } }
-            _progressText.value = null; _statusMessage.value = "Radar : $found offre(s)."; _busy.value = false
-        }
-    }
 
-    fun generateAllPendingPdfs() { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; c.db.jobDao().getAllJobsSnapshot().filter { it.status == JobStatus.NEW }.forEach { c.appGenerator.generateForJob(it.uid) }; _busy.value = false } }
 
     fun saveCodeBlock(lang: String, code: String) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -891,21 +871,9 @@ $transcript"""
     fun clearScienceFiles() { _scienceLocalFiles.value = emptyList() }
     fun runMultiScienceResearch(query: String, deliverables: List<String>, sources: List<String>) { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; c.scienceEngine.runMultiResearch(query, deliverables, sources, _scienceLocalFiles.value) { _progressText.value = it }; _progressText.value = null; _busy.value = false } }
     fun runScienceResearch(query: String, deliverableType: String) = runMultiScienceResearch(query, listOf(deliverableType), SciencePipelineEngine.ALL_SOURCES)
-    fun scanJobs(extraQuery: String = "") = scanJobsAndAutoPdf(extraQuery, false)
-    fun generateApplicationPdfs(jobUid: String) { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; c.appGenerator.generateForJob(jobUid).onSuccess { _statusMessage.value = "PDF générés !" }; _busy.value = false } }
-    fun clearJobsDatabase() { viewModelScope.launch(Dispatchers.IO) { c.db.jobDao().clearAll() } }
-    fun finalizeJobAndCleanFiles(jobUid: String, applied: Boolean) { viewModelScope.launch(Dispatchers.IO) { c.db.jobDao().getById(jobUid)?.let { c.appGenerator.recordStatusInCsv(it, if (applied) "POSTULE" else "IGNORE") }; c.storageGuard.deleteApplicationArtifacts(jobUid); c.db.jobDao().markFinalizedAndClearPaths(jobUid, if (applied) JobStatus.APPLIED else JobStatus.IGNORED, if (applied) System.currentTimeMillis() else null) } }
-    fun startOutlookAuth() { activeTaskJob = viewModelScope.launch { _busy.value = true; c.outlookImap.startDeviceAuth().onSuccess { _deviceChallenge.value = it }; _busy.value = false } }
-    fun completeOutlookAuth() { val code = _deviceChallenge.value?.deviceCode ?: return; activeTaskJob = viewModelScope.launch { _busy.value = true; c.outlookImap.completeDeviceAuth(code).onSuccess { _deviceChallenge.value = null; _outlookConnected.value = c.outlookImap.isConnected(); _statusMessage.value = it }; _busy.value = false } }
-    fun syncOutlookImap() { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; c.outlookImap.syncInboxAndDrafts().onSuccess { _statusMessage.value = it }; _busy.value = false } }
-    fun archiveMailDraft(id: String) { viewModelScope.launch { c.db.mailEventDao().archive(id) } }
-    fun speakBriefing() { viewModelScope.launch { c.skillRegistry.executeSkillById("voice_briefing", "", c.skillContext) } }
     fun speakLastAnswer() { _chat.value.lastOrNull { !it.isUser }?.let { viewModelScope.launch { c.robotBody.speech.speak(it.body.take(1000)) } } }
     fun deleteScienceReport(report: ScienceReportEntity) { viewModelScope.launch(Dispatchers.IO) { File(report.markdownPath).delete(); report.pdfPath?.let { File(it).delete() }; c.db.scienceReportDao().deleteById(report.id) } }
-    fun importCareerCorpus(uri: Uri) { viewModelScope.launch { _busy.value = true; c.legacyImporter.importCareerCorpusFromUri(uri).onSuccess { _statusMessage.value = "Corpus importé ($it car.)." }; _busy.value = false } }
-    fun importCandidaturesCsv(uri: Uri) { viewModelScope.launch { _busy.value = true; c.legacyImporter.importCandidaturesCsvFromUri(uri).onSuccess { _statusMessage.value = "$it candidature(s) importée(s)." }; _busy.value = false } }
-    fun saveCareerCorpus(text: String) { viewModelScope.launch { val cur = careerProfile.value ?: return@launch; c.db.careerProfileDao().saveProfile(cur.copy(corpusText = text, updatedAt = System.currentTimeMillis())); _statusMessage.value = "Corpus sauvegardé." } }
-    fun saveConfig(geminiKeysRaw: String, ftId: String, ftSec: String, outlookEmail: String, gemmaPath: String, medDb: String) { c.vault.setGeminiKeysRaw(geminiKeysRaw); c.vault.setFtClientId(ftId); c.vault.setFtClientSecret(ftSec); if (outlookEmail.isNotBlank()) c.vault.setOutlookEmail(outlookEmail); if (gemmaPath.isNotBlank()) c.vault.setLocalModelPath(gemmaPath); if (medDb.isNotBlank()) c.vault.setMedicalDbPath(medDb); c.vault.syncToConfigTxt(); _statusMessage.value = "Config sauvegardée." }
+    fun saveConfig(geminiKeysRaw: String, gemmaPath: String, medDb: String) { c.vault.setGeminiKeysRaw(geminiKeysRaw); if (gemmaPath.isNotBlank()) c.vault.setLocalModelPath(gemmaPath); if (medDb.isNotBlank()) c.vault.setMedicalDbPath(medDb); c.vault.syncToConfigTxt(); _statusMessage.value = "Config sauvegardée." }
     fun refreshZeroTokenMultiKeyTest() { viewModelScope.launch { _busy.value = true; refreshQuotaDashboard(forceDiscover = true); _busy.value = false } }
     fun selectLocalModel(path: String) { c.vault.setLocalModelPath(path); _statusMessage.value = "Modèle local : ${File(path).name}" }
     fun purgeRamAndTemp() { c.localGemma.unload(); c.voiceEngine.stopAndRelease(); c.storageGuard.cleanOrphanedTempFiles(); System.gc(); _hwReport.value = c.hardwareProfiler.inspect(); _statusMessage.value = "RAM libérée." }

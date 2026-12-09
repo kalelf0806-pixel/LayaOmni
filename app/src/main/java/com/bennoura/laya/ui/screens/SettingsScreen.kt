@@ -5,8 +5,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -32,7 +30,6 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(vm: LayaViewModel) {
     val v = remember { vm.getVaultSnapshot() }
-    val profile by vm.careerProfile.collectAsState()
     val discoveredInfo by vm.discoveredInfo.collectAsState()
     val locals by vm.localModels.collectAsState()
     val hw by vm.hwReport.collectAsState()
@@ -48,13 +45,9 @@ fun SettingsScreen(vm: LayaViewModel) {
     val ctx = LocalContext.current
 
     var geminiKeys by remember { mutableStateOf(v.getGeminiKeysRaw()) }
-    var ftId by remember { mutableStateOf(v.getFtClientId()) }
-    var ftSec by remember { mutableStateOf(v.getFtClientSecret()) }
-    var outlookEmail by remember { mutableStateOf(v.getOutlookEmail()) }
     var githubPat by remember { mutableStateOf(v.getGithubPat()) }
     var gemmaPath by remember { mutableStateOf(v.getLocalModelPath()) }
     var medDb by remember { mutableStateOf(v.getMedicalDbPath()) }
-    var corpus by remember(profile) { mutableStateOf(profile?.corpusText.orEmpty()) }
     var editCfg by remember(savedCfg) { mutableStateOf(savedCfg) }
     var showQuotaDetails by remember { mutableStateOf(false) }
 
@@ -74,9 +67,6 @@ fun SettingsScreen(vm: LayaViewModel) {
     val promptSteps = listOf(2048, 4096, 8192, 16384)
     val tokIdx = tokenSteps.indexOfFirst { it >= editCfg.maxNumTokens }.let { if (it < 0) 1 else it }
     val prmIdx = promptSteps.indexOfFirst { it >= editCfg.maxPromptChars }.let { if (it < 0) 1 else it }
-
-    val corpusPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importCareerCorpus) }
-    val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importCandidaturesCsv) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Apparence (Thème)", style = MaterialTheme.typography.titleMedium)
@@ -256,14 +246,11 @@ fun SettingsScreen(vm: LayaViewModel) {
         HorizontalDivider()
         Text("Clés API & Chemins (Chiffrés dans le coffre Keystore — jamais en clair)", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(geminiKeys, { geminiKeys = it }, Modifier.fillMaxWidth(), label = { Text("Clés API Gemini (1 par ligne ou séparées par virgule)") }, minLines = 2, maxLines = 4)
-        OutlinedTextField(ftId, { ftId = it }, Modifier.fillMaxWidth(), label = { Text("France Travail Client ID") }, singleLine = true)
-        OutlinedTextField(ftSec, { ftSec = it }, Modifier.fillMaxWidth(), label = { Text("France Travail Secret") }, singleLine = true)
-        OutlinedTextField(outlookEmail, { outlookEmail = it }, Modifier.fillMaxWidth(), label = { Text("Email Outlook") }, singleLine = true)
         OutlinedTextField(gemmaPath, { gemmaPath = it }, Modifier.fillMaxWidth(), label = { Text("Chemin Gemma 4 (.litertlm)") })
         OutlinedTextField(medDb, { medDb = it }, Modifier.fillMaxWidth(), label = { Text("Chemin medical_fts.db") })
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { vm.saveConfig(geminiKeys, ftId, ftSec, outlookEmail, gemmaPath, medDb) }) { Text("Tout Sauver (coffre chiffré)") }
+            Button(onClick = { vm.saveConfig(geminiKeys, gemmaPath, medDb) }) { Text("Tout Sauver (coffre chiffré)") }
             OutlinedButton(onClick = { vm.refreshZeroTokenMultiKeyTest() }) { Text("Test Clés (0-Token)") }
             OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text("Purger RAM") }
         }
@@ -292,13 +279,5 @@ fun SettingsScreen(vm: LayaViewModel) {
             Text(logs.takeLast(2500), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
         }
 
-        HorizontalDivider()
-        Text("Corpus Carrière Évolutif (Isolé de la Recherche)", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { corpusPicker.launch(arrayOf("*/*")) }) { Text("Importer CV/Corpus") }
-            OutlinedButton(onClick = { csvPicker.launch(arrayOf("*/*")) }) { Text("Importer CSV suivi") }
-        }
-        OutlinedTextField(corpus, { corpus = it }, Modifier.fillMaxWidth().height(170.dp), label = { Text("Corpus Carrière actif") })
-        Button(onClick = { vm.saveCareerCorpus(corpus) }) { Text("Sauvegarder Corpus") }
     }
 }

@@ -49,7 +49,7 @@ object SkillCatalogSeeder {
             SkillEntity("conn_rest_json", "Connecteur REST API JSON [MCP_ONLY]", "Connecteurs & MCP", "MODE DÉTECTÉ : MCP_ONLY — Appelle une URL JSON publique et structure la réponse.", "api|rest|json|http|connecteur", defaultArg = "https://api.github.com/zen", isDynamic = true, workflowJson = """{"mode":"MCP_ONLY","steps":[{"type":"HTTP_GET","target":"{{input}}"},{"type":"LLM_TRANSFORM","promptTemplate":"Formate et explique cette réponse API :\n{{prev}}"}]}"""),
             SkillEntity("conn_memory_fts", "Connecteur Mémoire Cognitive FTS5 [MCP_ONLY]", "Connecteurs & MCP", "MODE DÉTECTÉ : MCP_ONLY — Interroge Memoire/laya_memory_fts.db par mots-clés FTS5 + BM25.", "memoire|souvenir|fts5|connecteur", isDynamic = true, offlineCapable = true, workflowJson = """{"mode":"MCP_ONLY","steps":[{"type":"SQLITE_READ","target":"memory","promptTemplate":"{{input}}"}]}""")
             ,
-            s("math_calc", "Calculateur Scientifique (0-Token)", "Données & Analytics", "Calculs algébriques, trigo, binaire/hexa, stats et conversions d'unités ingénieur (dBm, bar, Mbps) en 0 token.", "calcul|math|convert|sqrt|dbm|hex|stats", native = true, offline = true),
+            s("math_calc", "Calculateur Scientifique (0-Token)", "Données & Analytics", "Calculs algébriques, trigo, binaire/hexa, stats et conversions d'unités ingénieur (dBm, bar, Mbps) en 0 token.", "calcul|calcule|calculer|math|convert|sqrt|dbm|hex|stats", native = true, offline = true),
             s("laya_files", "Gestionnaire Fichiers (Sandbox LayaOmni)", "Android & Système", "Liste, cherche, lit, modifie, renomme et exporte en PDF des fichiers strictement dans Download/LayaOmni/.", "fichier|dossier|renommer|chercher|layaomni|pdf", native = true, offline = true),
             s("agent_chain", "Chaîneur Multi-Outils (Max 3 étapes)", "Méta-Skills & IA", "Décompose et enchaîne 2 à 3 outils/connecteurs puis synthétise ou exporte le résultat en PDF.", "chainer|enchainer|multi etapes|workflow|puis exporte", native = true),
             s("zip_extractor", "Dézippeur & Archiveur Natif (0-Token)", "Android & Système", "Décompresse tout .zip partagé/sélectionné dans Unzipped/, compresse des dossiers et injecte les docs dans l'IA.", "zip|dezipper|dézipper|archive|extraire|compresser", native = true, offline = true),
@@ -60,9 +60,6 @@ object SkillCatalogSeeder {
         if (dao.count() >= 200) return
         val catalog = listOf(
             // === 12 SKILLS NATIFS KOTLIN ===
-            s("job_radar", "Job Radar Multi-Sources", "Carrière & Emploi", "Scanne HelloWork, Free-Work, Arbeitnow et France Travail avec scoring pondéré.", "job|radar|offre|emploi|recrutement|mission", native = true),
-            s("imap_sync", "Synchro Outlook IMAP & Brouillons", "Carrière & Emploi", "Scanne Outlook (OAuth2), classe accusés/refus/entretiens et génère 3 réponses.", "outlook|imap|mail|recruteur|suivi", native = true),
-            s("voice_briefing", "Briefing Vocal Emploi", "Carrière & Emploi", "Lit à voix haute ton bilan candidatures et entretiens via TTS Android.", "briefing|vocal|voix|resume audio", native = true, offline = true),
             s("science_research", "Labo Recherche 6 Bases (Isolé)", "Science & Veille", "Traduit, moissonne arXiv/OpenAlex/HAL/Zenodo/S2/CyberLeninka et exporte PDF (isolé du CV).", "arxiv|openalex|hal|zenodo|science", native = true),
             s("medical_fts_lookup", "Encyclopédie Médicale Hors-Ligne", "Santé Documentaire", "Interroge medical_fts.db (maladies ou symptômes) et synthétise localement.", "medecin|symptome|maladie|diagnostic", native = true, offline = true),
             s("web_scrape", "Extracteur Web Propre", "Web & Extraction", "Télécharge une URL et extrait le texte principal sans pub ni HTML.", "scrape|url|page web|article|html", native = true),
@@ -189,10 +186,6 @@ object SkillCatalogSeeder {
             s("tone_adapter", "Adaptateur de Registre", "Rédaction & Contenu", "Passe d'un texte technique à exécutif CODIR, client ou vulgarisé.", "vulgariser|executif|adapter ton"),
 
             // === CARRIÈRE, VENTE & RELATION (14) ===
-            s("cv_ats_diff", "Comparateur ATS Offre vs CV", "Carrière & Emploi", "Compare mots-clés exacts d'une offre avec ton corpus carrière.", "ats|mots-cles|matching cv"),
-            s("recruiter_reply", "Stratège Réponse Recruteur", "Carrière & Emploi", "Rédige 3 réponses : directe, négo TJM/salaire, angle technique.", "recruteur|negociation|tjm|salaire"),
-            s("interview_coach", "Simulateur d'Entretien", "Carrière & Emploi", "Questions techniques/management + feedback méthode STAR.", "entretien|simulation|star"),
-            s("linkedin_opt", "Optimiseur Profil LinkedIn", "Carrière & Emploi", "Titre, À propos et mots-clés recruteurs alignés sur ton corpus.", "profil linkedin|visibilite recruteur"),
             s("negotiation_prep", "Préparateur Négociation", "Carrière, Vente & CRM", "BATNA, seuils, concessions et réponses aux objections.", "negociation|batna|objections"),
             s("lead_research", "Qualification Prospects B2B", "Carrière, Vente & CRM", "Analyse enjeux, décideurs et angles d'approche B2B.", "prospect|lead|b2b"),
             s("outreach_seq", "Messages d'Approche Ciblés", "Carrière, Vente & CRM", "E-mails et InMails personnalisés sans spam.", "prospection|inmail|approche"),

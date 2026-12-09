@@ -5,8 +5,6 @@ import com.bennoura.laya.core.db.CognitiveMemoryVault
 import com.bennoura.laya.core.db.OfflineVaultReader
 import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.StorageGuard
-import com.bennoura.laya.skills.career.CareerApplicationGenerator
-import com.bennoura.laya.skills.career.JobRadarEngine
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 
@@ -20,8 +18,6 @@ data class SkillContext(
     val aiRouter: UnifiedAiRouter,
     val http: OkHttpClient,
     val storageGuard: StorageGuard,
-    val jobRadar: JobRadarEngine,
-    val appGenerator: CareerApplicationGenerator,
     val vault: SecretVault? = null,
     val memoryVault: CognitiveMemoryVault? = null,
     val offlineReader: OfflineVaultReader? = null

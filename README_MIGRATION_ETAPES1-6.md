@@ -1,13 +1,16 @@
 # LayaOmni — Migration Étapes 1 à 6 (+ auto-restauration)
 
-Date : 2026-12-09. Archive : projet complet patché (Étapes 1 à 6).
+Date : 2026-12-09. Archive : projet complet patché (Étapes 1 à 6),
++ ajustement du matcher algorithmique + **extraction du module
+Emploi / Carrière / Outlook IMAP** (voir §7, base Room v5).
 Build : via GitHub Actions (`gradle assembleDebug`). **Le build Gradle complet
 n'a pas été exécuté dans l'environnement de préparation (pas de JDK / Android SDK).**
-Vérifications faites ici : références croisées (aucune méthode manquante),
-`defaults.json` valide (34 clés), équilibre accolades/parenthèses des fichiers
-réécrits, suppression de WorkManager / `JobRadarWorker`, suppression des
-plafonds fixes (5 images, paliers RAM/SoC), aucun fichier `.py` / `.sh` dans
-l'archive (100 % Kotlin natif).
+Vérifications faites ici : références croisées (aucune méthode manquante,
+aucune référence aux symboles supprimés), `defaults.json` valide (34 clés),
+équilibre accolades/parenthèses des fichiers réécrits, suppression de
+WorkManager / `JobRadarWorker`, suppression des plafonds fixes (5 images,
+paliers RAM/SoC), aucun fichier `.py` / `.sh` dans l'archive
+(100 % Kotlin natif).
 
 ---
 
@@ -18,7 +21,7 @@ jamais effacé.** L'effacement sécurisé ne s'applique qu'aux fichiers déposé
 temporairement dans `Download/LayaOmni/Keys/` ou `Download/LayaOmni/config_laya.txt`.
 
 `core/storage/BackupRestore.kt`, déclenché à chaque démarrage (dans
-`AppContainer`, avant l'import emploi) et à chaque reprise avec permission
+`AppContainer`) et à chaque reprise avec permission
 (dans `LayaViewModel.refreshOnResume()`) — idempotent, donc sans risque
 à chaque lancement :
 
@@ -26,11 +29,7 @@ temporairement dans `Download/LayaOmni/Keys/` ou `Download/LayaOmni/config_laya.
    `Download/LayaOmni/Memoire/medical_fts.db` manque, copie. Le chemin par
    défaut est désormais `Download/LayaOmni/Memoire/medical_fts.db`
    (`defaults.json` → `medicalDbPath`).
-2. **Emploi / Carrière** : `Corpus_Carriere_Consolide_Ali_Bennoura.txt` et
-   `suivi_candidatures.csv` copiés vers `Download/LayaOmni/Emploi/` s'ils
-   manquent, puis l'import `LegacyImporter` existant est déclenché
-   (il cherchait déjà ces noms de fichiers).
-3. **Clés API & Config** : `SecretVault.importFromBackupDir()` lit
+2. **Clés API & Config** : `SecretVault.importFromBackupDir()` lit
    `config_laya.txt` et `Keys/` de la sauvegarde, chiffre les clés dans le
    coffre **sans jamais écraser une clé existante** (les multi-clés HF et
    Gemini sont fusionnées par union, sans doublon ; les paramètres non
@@ -40,6 +39,10 @@ temporairement dans `Download/LayaOmni/Keys/` ou `Download/LayaOmni/config_laya.
    `Agnes.txt`, `groq.txt`, `openrouter.txt`, `hf.txt`, `horde.txt`,
    `pollinations.txt`, `cf.txt`, `fal.txt`, `segmind.txt` sont importés
    comme avant.
+
+> **Extraction du module Emploi (§7)** : le corpus carrière et
+> `suivi_candidatures.csv` ne sont **plus** restaurés — ils appartiennent
+> à l'application Emploi séparée. La sauvegarde reste en lecture seule.
 
 Une réinstallation à neuf est donc immédiatement prête ; un élément supprimé
 ensuite est restauré au lancement suivant.
@@ -88,6 +91,9 @@ ensuite est restauré au lancement suivant.
   migrations Room, **sauvegarde préalable** dans `Memoire/backups/`
   (5 dernières conservées). `deleteTrace()` consigne `[SUPPRIMÉ]` dans
   `memoire_journal.md`.
+- **Base version 5** depuis l'extraction du module Emploi (§7) :
+  `MIGRATION_4_5` supprime les tables `jobs`, `career_profile` et
+  `mail_events` ainsi que les 7 compétences du module dans `skills`.
 
 ---
 
@@ -125,8 +131,8 @@ ensuite est restauré au lancement suivant.
   de `app/build.gradle.kts`, `WorkManager` retiré de `LayaApplication`.
   Aucune autre programmation en arrière-plan n'existe dans le code
   (vérifié : pas d'`AlarmManager`, `JobScheduler`, service de premier plan
-  ni `WorkRequest`). `JobRadarEngine.scanAndStore()` reste disponible —
-  il ne s'exécute que sur demande explicite, dans une session active.
+  ni `WorkRequest`). (Depuis l'extraction §7, `JobRadarEngine` lui-même
+  est supprimé avec le module Emploi.)
 
 ## 6. Étape 6 — Orchestration algorithmique & architecture robot
 
@@ -137,11 +143,19 @@ ensuite est restauré au lancement suivant.
 2. **Correspondance sur le catalogue validé** — nouveau
    `core/ai/AlgorithmicSkillMatcher.kt` (0 token, 0 réseau) : score
    déterministe sur identifiant (+10), mots-clés (+6), nom (+3), domaine
-   (+2), épinglé (+2). Dispatch uniquement si score >= 8, déclencheur fort
+   (+2), épinglé (+2). Dispatch si score >= 6, déclencheur fort
    (identifiant ou mot-clé) et marge >= 3 sur le deuxième score — sinon le
    cloud arbitre. Seules les compétences **validées** sont éligibles
    (natives, catalogue livré, manifeste de production APPROVED, héritage
    pré-Étape 3) ; une compétence en staging ne peut jamais être dispatchée.
+   *Ajustement du 2026-12-09 (test de routage)* : le seuil était 8 alors
+   qu'un mot-clé exact vaut 6, donc « calcule 42 * 18 » partait vers
+   Gemini Cloud. Le seuil est désormais **6 avec mot-clé exact et marge
+   >= 3**, et un mot-clé de 4 lettres ou plus correspond aussi par préfixe
+   (« calcule » déclenche « calcul », « mathématiques » déclenche « math » ;
+   les mots-clés courts restent exacts). Le catalogue ajoute
+   `calcule|calculer` aux mots-clés de `math_calc` pour les installations
+   neuves — la tolérance morphologique couvre les bases existantes.
 3. **Cloud (Gemini Decision)** — `UnifiedAiRouter.classifyWithChosenOrchestrator`,
    inchangé, mais désormais appelé uniquement si les deux étapes locales
    n'ont rien trouvé (le routeur vérifie le matcher avant l'orchestrateur,
@@ -168,23 +182,79 @@ ensuite est restauré au lancement suivant.
 
 ---
 
-## Fichiers modifiés / créés (Étapes 1-6)
+## 7. Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09)
+
+Le module est déporté dans une application Android séparée. Retrait propre,
+sans perte pour les autres données :
+
+**Fichiers supprimés :** `skills/career/JobRadarEngine.kt`,
+`skills/career/CareerApplicationGenerator.kt`,
+`skills/outlook/OutlookImapEngine.kt`, `core/storage/LegacyImporter.kt`
+(100 % emploi : corpus + CSV + jobs), `ui/screens/CareerScreen.kt`,
+et les dossiers `skills/career/` et `skills/outlook/`.
+
+**Base Room v4 → v5** : `MIGRATION_4_5` (`LayaDatabase.kt`) fait
+`DROP TABLE IF EXISTS jobs / career_profile / mail_events` (les index
+partent avec) et `DELETE FROM skills` pour les 7 compétences du module
+(`job_radar`, `imap_sync`, `voice_briefing`, `cv_ats_diff`,
+`recruiter_reply`, `interview_coach`, `linkedin_opt`). Les autres tables
+(`science_reports`, `saved_chats`, `ai_quota_state`, `skills`) ne sont
+jamais touchées ; `fallbackToDestructiveMigration()` reste interdit.
+Entités `JobEntity`, `CareerProfileEntity`, `MailEventEntity` (+ `JobStatus`)
+et DAO `JobDao`, `CareerProfileDao`, `MailEventDao` supprimés.
+
+**Câblage retiré :** onglet Emploi de `MainActivity` (Laya / Science /
+Médical / Système), skills natifs `JobRadarNativeSkill`,
+`ImapSyncNativeSkill`, `VoiceBriefingNativeSkill` (briefing vocal des
+candidatures), champs `jobRadar` / `appGenerator` de `SkillContext`,
+fonctions emploi/Outlook du `LayaViewModel` (radar, PDF CV/LM, finalisation,
+authentification Outlook, import corpus/CSV, `saveConfig` simplifié),
+section Corpus + champs France Travail / Outlook de `SettingsScreen`,
+clés `FT_CLIENT_ID`, `FT_CLIENT_SECRET`, `OUTLOOK_EMAIL`,
+`OUTLOOK_REFRESH_TOKEN` dans `SecretVault` (leurs valeurs chiffrées déjà
+présentes restent inertes dans le coffre, jamais lues), dossiers
+`Emploi/` dans `StorageGuard` (`deleteApplicationArtifacts` supprimé
+aussi — il touchait `filesDir/applications/`), restauration corpus/CSV
+dans `BackupRestore`.
+
+**Non effacé :** le dossier `Download/LayaOmni/Emploi/` existant sur le
+téléphone n'est pas supprimé — il appartient désormais à l'application
+Emploi séparée. Les compétences génériques « Vente & CRM » du catalogue
+(`negotiation_prep`, `lead_research`, `crm_hygiene`, `rfp_responder`,
+`support_draft`, `voc_analyzer`, `pricing_model`, `ecommerce_merch`,
+`churn_retention`, `outreach_seq`) sont conservées : ce sont des skills
+de rédaction/vente indépendants des tables emploi.
+
+**À la première ouverture après mise à jour :** la sauvegarde préalable
+dans `Memoire/backups/` (Étape 4) contient encore la base v4 avec les
+tables emploi — la migration ne s'applique qu'à l'ouverture par Room,
+et la sauvegarde permet un retour en arrière manuel si besoin.
+
+---
+
+## Fichiers modifiés / créés (Étapes 1-6 + extraction)
 
 **Créés :** `core/security/SsrfUrlValidator.kt`, `skills/core/SkillStaging.kt`,
 `core/storage/BackupRestore.kt`, `core/ai/AlgorithmicSkillMatcher.kt`,
 `core/robot/RobotContracts.kt`, `core/robot/android/AndroidRobotBody.kt`,
 `assets/laya/prompts/persona.md`, ce README.
 
-**Supprimés :** `workers/JobRadarWorker.kt` (et la dépendance WorkManager).
+**Supprimés :** `workers/JobRadarWorker.kt` (et la dépendance WorkManager),
+`skills/career/JobRadarEngine.kt`,
+`skills/career/CareerApplicationGenerator.kt`,
+`skills/outlook/OutlookImapEngine.kt`, `core/storage/LegacyImporter.kt`,
+`ui/screens/CareerScreen.kt`.
 
 **Modifiés :** `LayaApplication.kt`, `core/di/AppContainer.kt`,
 `core/security/SecretVault.kt`, `core/storage/StorageGuard.kt`,
-`core/storage/LayaSettings.kt`, `core/storage/LayaLogger.kt`,
-`core/db/LayaDatabase.kt`, `core/db/CognitiveMemoryVault.kt`,
-`core/hardware/HardwareProfiler.kt`, `core/ai/LocalGemmaEngine.kt`,
-`core/ai/UnifiedAiRouter.kt`, `skills/core/DynamicSkillFactory.kt`,
+`core/storage/BackupRestore.kt`, `core/storage/LayaSettings.kt`,
+`core/storage/LayaLogger.kt`, `core/db/LayaDatabase.kt`,
+`core/db/Entities.kt`, `core/db/Daos.kt`,
+`core/db/CognitiveMemoryVault.kt`, `core/hardware/HardwareProfiler.kt`,
+`core/ai/LocalGemmaEngine.kt`, `core/ai/UnifiedAiRouter.kt`,
+`core/ai/AlgorithmicSkillMatcher.kt`, `skills/core/DynamicSkillFactory.kt`,
 `skills/core/SkillContracts.kt`, `skills/core/SkillCatalogSeeder.kt`,
-`ui/LayaViewModel.kt`, `ui/screens/AssistantScreen.kt`,
-`ui/screens/SettingsScreen.kt`, `skills/outlook/OutlookImapEngine.kt`,
-`skills/nativeimpl/AdvancedUtilitySkills.kt`,
+`skills/nativeimpl/BuiltInNativeSkills.kt`, `ui/LayaViewModel.kt`,
+`ui/MainActivity.kt`, `ui/screens/AssistantScreen.kt`,
+`ui/screens/SettingsScreen.kt`, `skills/nativeimpl/AdvancedUtilitySkills.kt`,
 `assets/laya/config/defaults.json`, `app/build.gradle.kts`.

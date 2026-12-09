@@ -261,10 +261,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     /** Clés de `config_laya.txt` -> clés du coffre. */
     private val legacyConfigSecretKeys: Map<String, String> = mapOf(
         "GEMINI_KEYS" to "gemini_api_keys",
-        "FT_CLIENT_ID" to "ft_client_id",
-        "FT_CLIENT_SECRET" to "ft_client_secret",
-        "OUTLOOK_EMAIL" to "outlook_email",
-        "OUTLOOK_REFRESH_TOKEN" to "outlook_refresh_token",
         "GITHUB_PAT" to "github_pat",
         "HF_TOKENS" to "hf_tokens",
         "HORDE_KEY" to "horde_key",
@@ -542,14 +538,11 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getGeminiKeysRaw(): String = getSecret("gemini_api_keys") ?: getSecret("gemini_api_key").orEmpty()
     fun setGeminiKeysRaw(v: String) { putSecret("gemini_api_keys", v); persistNonSecretSettings() }
 
-    fun getFtClientId(): String = getSecret("ft_client_id").orEmpty()
-    fun setFtClientId(v: String) { putSecret("ft_client_id", v); persistNonSecretSettings() }
-    fun getFtClientSecret(): String = getSecret("ft_client_secret").orEmpty()
-    fun setFtClientSecret(v: String) { putSecret("ft_client_secret", v); persistNonSecretSettings() }
-    fun getOutlookEmail(): String = getSecret("outlook_email").orEmpty()
-    fun setOutlookEmail(v: String) { putSecret("outlook_email", v); persistNonSecretSettings() }
-    fun getOutlookRefreshToken(): String? = getSecret("outlook_refresh_token")
-    fun setOutlookRefreshToken(v: String) { putSecret("outlook_refresh_token", v); persistNonSecretSettings() }
+    // Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09) :
+    // FT_CLIENT_ID, FT_CLIENT_SECRET, OUTLOOK_EMAIL et
+    // OUTLOOK_REFRESH_TOKEN sont supprimés avec le module. Les secrets
+    // déjà chiffrés sous ces clés restent inertes dans le coffre et ne
+    // sont plus jamais lus.
     fun getGithubPat(): String = getSecret("github_pat").orEmpty()
     fun setGithubPat(v: String) { putSecret("github_pat", v); persistNonSecretSettings() }
 
