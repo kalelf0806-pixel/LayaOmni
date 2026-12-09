@@ -34,6 +34,9 @@ class TikTokStudioNativeSkill : NativeSkill {
         } else ""
 
         val baseTpl = ctx.storageGuard.readTikTokStudioPrompt()
+        if (baseTpl.isBlank()) {
+            return@withContext SkillResult.Error("Consigne TikTok Studio introuvable (System/prompts/tiktok_studio.md).")
+        }
         val researchPrompt = "$baseTpl\n\nSujet imposé : \"$topic\"\n$webSection"
 
         val aiRes = ctx.aiRouter.generate(

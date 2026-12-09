@@ -11,23 +11,27 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
+@Serializable
 enum class ProviderKind { GEMINI, OPENAI_COMPAT, LOCAL_LITERT }
+@Serializable
 enum class ModelNature { DECISION, TEXT_CHAT, IMAGE_GEN, TTS_AUDIO, MUSIC_AUDIO, LIVE_BIDI, VIDEO_GEN, EMBEDDING, SPECIALIZED }
 
+@Serializable
 data class DiscoveredModel(
     val id: String,
     val displayName: String,
@@ -43,6 +47,31 @@ data class DiscoveredModel(
     val nature: ModelNature = ModelNature.TEXT_CHAT,
     val supportsThinking: Boolean = false,
     val supportedMethods: List<String> = emptyList()
+)
+
+/**
+ * Document de découverte publié par Google pour une version de l'API :
+ * `version`, `baseUrl`, `servicePath` et les méthodes exposées
+ * (`resources.models.methods`, noms → chemins). C'est la SEULE source
+ * des versions et des chemins d'endpoints — rien n'est deviné.
+ */
+@Serializable
+data class ApiVersionDoc(
+    val version: String,
+    val discoveryRestUrl: String,
+    val baseUrl: String,
+    val servicePath: String,
+    val methods: Map<String, String> = emptyMap(),
+    /** `systemInstruction` déclaré dans `schemas.GenerateContentRequest` du doc (vrai pour v1/v1beta/v1alpha publiés). */
+    val supportsSystemInstruction: Boolean = true
+)
+
+/** Cache persistant (`Memoire/discovered_models.json`) : docs + modèles. */
+@Serializable
+data class DiscoveredModelsCache(
+    val updatedAtMs: Long,
+    val versions: List<ApiVersionDoc> = emptyList(),
+    val models: List<DiscoveredModel> = emptyList()
 )
 
 @Serializable
@@ -68,23 +97,51 @@ data class MarkovPairStats(
     }
 }
 
+/**
+ * Découverte des modèles à la source — ZÉRO version / modèle / serveur
+ * deviné : les sources vivent en config (`defaults.json` /
+ * `laya_settings.json`, lues via le coffre) et sont injectées ici.
+ * Aucune boucle de versions, aucun seed, aucune URL en dur.
+ * Hors-ligne, seuls les docs et modèles du cache persistant
+ * (`Memoire/discovered_models.json`) sont utilisés.
+ *
+ * Les valeurs par défaut vides signifient « source non configurée » :
+ * l'appel historique `DynamicModelDiscovery(http, storageGuard)` reste
+ * compilable mais ne découvre rien tant qu'AppContainer n'injecte pas
+ * les valeurs du coffre.
+ */
 class DynamicModelDiscovery(
     private val http: OkHttpClient,
-    private val storageGuard: StorageGuard? = null
+    private val storageGuard: StorageGuard? = null,
+    private val discoveryDirectoryUrl: String = "",
+    private val discoveryApiName: String = "",
+    private val discoveryDocUrls: List<String> = emptyList(),
+    private val discoveryMaxPages: Int = 0,
+    private val decisionsEndpointPath: String = ""
 ) {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private val versionRegex = Regex("""(\d+(?:\.\d+)?)""")
     private val probeClient = http.newBuilder().readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
 
     private val cacheByKey = ConcurrentHashMap<String, Pair<Long, List<DiscoveredModel>>>()
+    /** Dernier inventaire de modèles connu (toutes clés confondues), pour la sonde de version décisions. */
+    @Volatile private var lastDiscoveredModels: List<DiscoveredModel> = emptyList()
     private val openAiCache = ConcurrentHashMap<String, Pair<Long, List<DiscoveredModel>>>()
     @Volatile var liveAudioModels: List<String> = emptyList()
         private set
+    /** Versions réellement publiées dans un document de découverte fetché. */
     @Volatile var activeApiVersions: List<String> = emptyList()
         private set
-    @Volatile var decisionEndpointPathByVer: Map<String, String> = emptyMap()
-        private set
+    /** Documents de découverte par version (baseUrl, chemins des méthodes). */
+    @Volatile private var docByVersion: Map<String, ApiVersionDoc> = emptyMap()
     @Volatile private var lastVersionScanMs: Long = 0L
+    /**
+     * Orchestrateur choisi par l'utilisateur (`orchestratorModelId` des
+     * réglages) : ce modèle est traité comme DECISION même si ses
+     * méthodes découvertes ne listent pas `createDecision`. À poser par
+     * AppContainer depuis le coffre (`vault.getOrchestratorModelId()`).
+     */
+    @Volatile var orchestratorModelId: String = ""
 
     private val markovStats = ConcurrentHashMap<String, MarkovPairStats>()
     private val markovFile: File by lazy {
@@ -171,35 +228,236 @@ class DynamicModelDiscovery(
         }
     }
 
-    private val apiHost = "generativelanguage" + ".googleapis.com"
-    private val discHost = "www" + ".googleapis.com"
+    /**
+     * Rafraîchit les versions d'API réellement publiées (garde TTL 15 min).
+     * (1) L'annuaire configuré est interrogé : ses `items[]` publient les
+     * `discoveryRestUrl` des API. (2) Chaque document de découverte
+     * (URLs configurées + celles de l'annuaire) est fetché et parsé :
+     * `version`, `baseUrl`, `servicePath`, méthodes des modèles. Seules
+     * les versions présentes dans un document fetché sont conservées.
+     * Aucun seed, aucune boucle de versions devinées, aucune URL en dur.
+     * En échec total (hors-ligne), l'état précédent est conservé ; sans
+     * état, la liste reste vide (le cache persistant prend le relais
+     * dans `discoverAllModels`).
+     */
     suspend fun refreshActiveApiVersions(force: Boolean = false): List<String> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        if (!force && (now - lastVersionScanMs) < 900_000L && activeApiVersions.isNotEmpty() && decisionEndpointPathByVer.isNotEmpty()) return@withContext activeApiVersions
-        val discoveredVersions = linkedSetOf<String>()
-        fun parseDiscoveryDoc(body: String): Pair<String?, String?> = runCatching { val r = json.parseToJsonElement(body).jsonObject; val v = r["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }; val dp = r["resources"]?.jsonObject?.get("decisions")?.jsonObject?.get("methods")?.jsonObject?.get("create")?.jsonObject?.let { m -> m["flatPath"]?.jsonPrimitive?.content ?: m["path"]?.jsonPrimitive?.content }; v to dp }.getOrDefault(null to null)
-        runCatching { probeClient.newCall(Request.Builder().url("https://$apiHost/\$discovery/rest").build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } }.getOrNull()?.let { parseDiscoveryDoc(it).first?.let { v -> discoveredVersions += v } }
-        runCatching { probeClient.newCall(Request.Builder().url("https://$discHost/discovery/v1/apis").build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } }.getOrNull()?.let { dir -> runCatching { json.parseToJsonElement(dir).jsonObject["items"]?.jsonArray.orEmpty().forEach { el -> val o = el.jsonObject; if (o["name"]?.jsonPrimitive?.content == "generativelanguage") o["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let { discoveredVersions += it } } } }
-        val seedVers = (discoveredVersions + emptyList()).toList()
-        val foundMap = linkedMapOf<String, String?>()
-        suspend fun probeVersion(ver: String): Boolean { val body = runCatching { probeClient.newCall(Request.Builder().url("https://$apiHost/\$discovery/rest?version=$ver").build()).execute().use { if (it.isSuccessful) it.body?.string() else null } }.getOrNull() ?: return false; var (_, dp) = parseDiscoveryDoc(body); if (dp.isNullOrBlank()) { val code = runCatching { probeClient.newCall(Request.Builder().url("https://$apiHost/$ver/decisions").post("{}".toRequestBody("application/json".toMediaType())).build()).execute().use { it.code } }.getOrDefault(404); if (code != 404) dp = "$ver/decisions" }; foundMap[ver] = dp?.trimStart('/'); return true }
-        coroutineScope { seedVers.map { ver -> async { ver to probeVersion(ver) } }.awaitAll() }
-        var major = 1; while (major <= 40) { val cands = listOf("v$major", "v${major}beta", "v${major}alpha"); val hits = coroutineScope { cands.map { c -> async { probeVersion(c) } }.awaitAll() }; if (hits.none { it }) break; major++ }
-        if (foundMap.isNotEmpty()) { activeApiVersions = foundMap.keys.toList(); decisionEndpointPathByVer = foundMap.mapNotNull { (v, p) -> p?.let { v to it } }.toMap(); lastVersionScanMs = now }
+        if (!force && (now - lastVersionScanMs) < 900_000L && activeApiVersions.isNotEmpty()) {
+            return@withContext activeApiVersions
+        }
+        val directoryUrls = fetchDirectoryDocUrls()
+        val docUrls = (discoveryDocUrls + directoryUrls).distinct().filter { it.isNotBlank() }
+        val docs = coroutineScope {
+            docUrls.map { url -> async { fetchDiscoveryDoc(url)?.let { parseDiscoveryDoc(it, url) } } }.awaitAll()
+        }.filterNotNull()
+        if (docs.isNotEmpty()) {
+            docByVersion = docs.associateBy { it.version }
+            activeApiVersions = docs.map { it.version }
+            lastVersionScanMs = now
+        }
         activeApiVersions
     }
-    fun decisionUrlFor(ver: String): String { val path = decisionEndpointPathByVer[ver] ?: decisionEndpointPathByVer.values.firstOrNull() ?: "$ver/decisions"; return "https://$apiHost/$path" }
+
+    /**
+     * Annuaire configuré : `GET {annuaire}?name={api}&preferred=false`
+     * (`preferred=false` retourne TOUTES les versions actives, pas
+     * seulement la préférée) — collecte les `discoveryRestUrl` des
+     * `items[]` portant le nom configuré. L'annuaire ne publie pas
+     * toujours l'API (cas actuel) : liste vide alors, les documents
+     * configurés prennent le relais. L'étape annuaire n'est jamais
+     * sautée : si l'API y est publiée un jour, elle est ramassée ici.
+     */
+    private fun fetchDirectoryDocUrls(): List<String> {
+        if (discoveryDirectoryUrl.isBlank() || discoveryApiName.isBlank()) return emptyList()
+        val url = "$discoveryDirectoryUrl?name=${URLEncoder.encode(discoveryApiName, "UTF-8")}&preferred=false"
+        val body = runCatching {
+            probeClient.newCall(Request.Builder().url(url).build()).execute().use {
+                if (it.isSuccessful) it.body?.string() else null
+            }
+        }.getOrNull() ?: return emptyList()
+        return runCatching {
+            json.parseToJsonElement(body).jsonObject["items"]?.jsonArray.orEmpty().mapNotNull { el ->
+                val o = el.jsonObject
+                if (o["name"]?.jsonPrimitive?.content == discoveryApiName) {
+                    o["discoveryRestUrl"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                } else null
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** Un document de découverte brut (`$discovery/rest?version=…`). */
+    private fun fetchDiscoveryDoc(url: String): String? = runCatching {
+        probeClient.newCall(Request.Builder().url(url).build()).execute().use {
+            if (it.isSuccessful) it.body?.string() else null
+        }
+    }.getOrNull()
+
+    /**
+     * Parse un document de découverte : `version`, `baseUrl`,
+     * `servicePath` et les méthodes exposées (`resources.models.methods`,
+     * noms → chemins). La ressource `decisions` (méthode `create`) est
+     * lue si un jour publiée — aujourd'hui l'endpoint de décision vient
+     * de la config (`decisionsEndpointPath`), pas du document.
+     */
+    private fun parseDiscoveryDoc(body: String, sourceUrl: String): ApiVersionDoc? = runCatching {
+        val root = json.parseToJsonElement(body).jsonObject
+        val version = root["version"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: return null
+        val baseUrl = root["baseUrl"]?.jsonPrimitive?.content.orEmpty()
+        val servicePath = root["servicePath"]?.jsonPrimitive?.content.orEmpty()
+        val methods = mutableMapOf<String, String>()
+        root["resources"]?.jsonObject?.get("models")?.jsonObject?.get("methods")?.jsonObject?.forEach { (name, el) ->
+            val m = el.jsonObject
+            val path = m["path"]?.jsonPrimitive?.contentOrNull
+                ?: m["flatPath"]?.jsonPrimitive?.contentOrNull
+            if (!path.isNullOrBlank()) methods[name] = path
+        }
+        root["resources"]?.jsonObject?.get("decisions")?.jsonObject?.get("methods")?.jsonObject
+            ?.get("create")?.jsonObject?.let { m ->
+                val path = m["path"]?.jsonPrimitive?.contentOrNull
+                    ?: m["flatPath"]?.jsonPrimitive?.contentOrNull
+                if (!path.isNullOrBlank()) methods["createDecision"] = path
+            }
+        // `systemInstruction` : lu dans le schéma de la requête du doc,
+        // jamais deviné depuis le nom de version. Absent du schéma =
+        // on suppose le champ supporté (c'est le cas publié).
+        val supportsSystemInstruction = root["schemas"]?.jsonObject
+            ?.get("GenerateContentRequest")?.jsonObject
+            ?.get("properties")?.jsonObject
+            ?.containsKey("systemInstruction") ?: true
+        ApiVersionDoc(version, sourceUrl, baseUrl, servicePath, methods, supportsSystemInstruction)
+    }.getOrNull()
+
+    /** Chemin de méthode du doc pour une version, "" si inconnu. */
+    fun methodPathFor(ver: String, method: String): String =
+        docByVersion[ver]?.methods?.get(method).orEmpty()
+
+    /** Vrai si le doc de la version déclare `systemInstruction` (défaut vrai si doc inconnu). */
+    fun supportsSystemInstruction(ver: String): Boolean =
+        docByVersion[ver]?.supportsSystemInstruction ?: true
+
+    /**
+     * URL complète d'une méthode modèle : `baseUrl` du doc + chemin,
+     * `{+model}` / `{model}` substitué par `models/<id>`. "" si la
+     * version ou la méthode est inconnue (appelant : abandonner).
+     */
+    fun modelMethodUrl(ver: String, method: String, modelId: String): String {
+        val doc = docByVersion[ver] ?: return ""
+        val template = doc.methods[method] ?: return ""
+        val base = doc.baseUrl.trimEnd('/')
+        if (base.isBlank()) return ""
+        val path = template
+            .replace("{+model}", "models/$modelId")
+            .replace("{model}", modelId)
+            .trimStart('/')
+        return "$base/$path"
+    }
+
+    /** `baseUrl` du doc pour une version, "" si inconnue. */
+    fun apiBaseUrl(ver: String): String = docByVersion[ver]?.baseUrl.orEmpty()
+
+    /** Hôte extrait du `baseUrl` du doc, "" si inconnu (WebSocket Live). */
+    fun wsHostFor(ver: String): String {
+        val base = apiBaseUrl(ver)
+        if (base.isBlank()) return ""
+        val afterScheme = base.substringAfter("://", "")
+        if (afterScheme.isBlank() || afterScheme == base) return ""
+        return afterScheme.substringBefore('/').substringBefore(':').trim()
+    }
+
+    /**
+     * URL de l'endpoint de décision structurée officiel (Beta) :
+     * chemin `create` de la ressource `decisions` du doc s'il est
+     * publié un jour, sinon `baseUrl` du doc + chemin configuré
+     * (`decisionsEndpointPath`, référence officielle, modèle dans le
+     * corps). Aucun chemin `decisions:createDecision` n'est jamais
+     * fabriqué. "" si la version est inconnue ou aucun chemin.
+     */
+    fun decisionUrlFor(ver: String): String {
+        val base = apiBaseUrl(ver).trimEnd('/')
+        if (base.isBlank()) return ""
+        val docPath = docByVersion[ver]?.methods?.get("createDecision")?.trim()?.trimStart('/')
+            ?.takeIf { it.isNotBlank() && '{' !in it }
+        val path = docPath ?: decisionsEndpointPath.trim().trimStart('/')
+        if (path.isBlank()) return ""
+        return "$base/$path"
+    }
+
+    /**
+     * Sonde de version pour l'endpoint décisions (test live) : la
+     * version dont la liste de modèles expose le modèle décisionnel —
+     * d'abord l'`orchestratorModelId` configuré, sinon n'importe quel
+     * modèle classé DECISION via `supportedGenerationMethods`. "" si
+     * aucun modèle décisionnel n'est connu : l'appelant utilise alors
+     * la version du modèle choisi, le chemin config restant le repli.
+     */
+    fun decisionVersion(): String {
+        val known = lastDiscoveredModels
+        if (orchestratorModelId.isNotBlank()) {
+            known.firstOrNull { it.id.equals(orchestratorModelId, ignoreCase = true) }?.let { return it.apiVersion }
+        }
+        return known.firstOrNull { it.nature == ModelNature.DECISION }?.apiVersion.orEmpty()
+    }
+
+    /** URL décisions via la sonde de version, sinon première version active. "" si aucune version connue. */
+    fun decisionUrl(): String {
+        val ver = decisionVersion().ifBlank { activeApiVersions.firstOrNull().orEmpty() }
+        return if (ver.isBlank()) "" else decisionUrlFor(ver)
+    }
+
+    private fun persistedCacheFile(): File {
+        val dir = storageGuard?.memoireDir ?: File("/storage/emulated/0/Download/LayaOmni/Memoire").apply { mkdirs() }
+        return File(dir, "discovered_models.json")
+    }
+
+    /** Lit le cache persistant (docs + modèles) ; null si absent/illisible. */
+    private fun loadPersistedCache(): DiscoveredModelsCache? = runCatching {
+        val f = persistedCacheFile()
+        if (!f.exists()) return null
+        json.decodeFromString<DiscoveredModelsCache>(f.readText(Charsets.UTF_8))
+    }.getOrNull()?.also { cache ->
+        if (cache.versions.isNotEmpty()) {
+            docByVersion = cache.versions.associateBy { it.version }
+            if (activeApiVersions.isEmpty()) activeApiVersions = cache.versions.map { it.version }
+        }
+    }
+
+    /** Persiste docs + modèles découverts (source hors-ligne). */
+    private fun persistCache(models: List<DiscoveredModel>) {
+        runCatching {
+            val cache = DiscoveredModelsCache(
+                updatedAtMs = System.currentTimeMillis(),
+                versions = activeApiVersions.mapNotNull { docByVersion[it] },
+                models = models
+            )
+            val f = persistedCacheFile()
+            f.parentFile?.mkdirs()
+            f.writeText(json.encodeToString(cache), Charsets.UTF_8)
+        }
+    }
+
+    /**
+     * Nature d'un modèle, décidée par les méthodes exposées dans
+     * `models.list` (données de l'API) — jamais par le nom de la version.
+     * DECISION si et seulement si `createDecision` est listée, ou si le
+     * modèle est l'orchestrateur choisi par l'utilisateur.
+     * TTS_AUDIO / MUSIC_AUDIO : l'API n'expose aucun drapeau méthode pour
+     * l'audio parlé ou musical ; la classification s'appuie alors sur les
+     * métadonnées de capacité publiées par l'API (description / id du
+     * modèle) — pas sur une détection d'intention dans la demande.
+     */
     private fun classifyNature(id: String, desc: String, methods: List<String>): ModelNature {
+        if (orchestratorModelId.isNotBlank() && id.equals(orchestratorModelId, ignoreCase = true)) {
+            return ModelNature.DECISION
+        }
         val low = "$id $desc".lowercase()
         return when {
             "createDecision" in methods -> ModelNature.DECISION
             "embedContent" in methods && "generateContent" !in methods -> ModelNature.EMBEDDING
             "bidiGenerateContent" in methods && "generateContent" !in methods -> ModelNature.LIVE_BIDI
+            "predictLongRunning" in methods -> ModelNature.VIDEO_GEN
+            "generateImages" in methods -> ModelNature.IMAGE_GEN
             "-tts" in id.lowercase() || "text-to-speech" in low -> ModelNature.TTS_AUDIO
             "lyria" in id.lowercase() -> ModelNature.MUSIC_AUDIO
-            "veo" in id.lowercase() || "predictLongRunning" in methods -> ModelNature.VIDEO_GEN
-            "-image" in id.lowercase() || "imagen" in id.lowercase() || "nano-banana" in id.lowercase() -> ModelNature.IMAGE_GEN
-            Regex("(embedding|aqa|robotics|computer-use|customtools|antigravity|deep-research|transcribe)", RegexOption.IGNORE_CASE).containsMatchIn(id) -> ModelNature.SPECIALIZED
             "generateContent" in methods -> ModelNature.TEXT_CHAT
             else -> ModelNature.SPECIALIZED
         }
@@ -219,6 +477,17 @@ class DynamicModelDiscovery(
             }
         }
 
+    /**
+     * Liste tous les modèles via le chemin `list` de chaque document de
+     * découverte (`baseUrl` + chemin, `pageSize=50`, suivi de
+     * `nextPageToken` jusqu'à épuisement — arrêt sur token vide ou
+     * répété, plafond `discoveryMaxPages` de la config). Le résultat est
+     * persisté dans `Memoire/discovered_models.json`. Hors-ligne (aucune
+     * version documentée ou listage en échec), seuls les modèles du
+     * cache persistant sont lus ; sans cache : liste vide, aucun seed.
+     * Quotas initiaux : illimités — ils sont APPRIS dynamiquement dès
+     * qu'un HTTP 429 renvoie QuotaFailure / RetryInfo (routeur).
+     */
     suspend fun discoverAllModels(
         apiKey: String,
         forceRefresh: Boolean = false
@@ -231,60 +500,102 @@ class DynamicModelDiscovery(
         }
 
         val versionsToScan = refreshActiveApiVersions(force = forceRefresh)
-        val versionBodies = coroutineScope { versionsToScan.map { ver -> async { val pages = mutableListOf<String>(); var pt: String? = null; do { val u = "https://$apiHost/$ver/models?pageSize=200" + (if (!pt.isNullOrBlank()) "&pageToken=$pt" else ""); val b = runCatching { http.newCall(Request.Builder().url(u).addHeader("x-goog-api-key", apiKey.trim()).build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } }.getOrNull() ?: break; pages += b; pt = runCatching { json.parseToJsonElement(b).jsonObject["nextPageToken"]?.jsonPrimitive?.contentOrNull }.getOrNull()?.takeIf { it.isNotBlank() } } while (pt != null); ver to pages } }.awaitAll() }
-        val byId = linkedMapOf<String, DiscoveredModel>()
-        val foundLive = linkedSetOf<String>()
+        val discovered = if (versionsToScan.isEmpty()) {
+            loadPersistedCache()?.models.orEmpty()
+        } else {
+            val listed = listModelsForVersions(apiKey, versionsToScan)
+            if (listed.isEmpty()) loadPersistedCache()?.models.orEmpty() else listed
+        }
+        if (discovered.isNotEmpty()) {
+            cacheByKey[apiKey] = now to discovered
+            lastDiscoveredModels = discovered
+        }
+        discovered
+    }
 
-        for ((ver, bodies) in versionBodies) for (body in bodies) {
-            if (body.isBlank()) continue
-            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: continue
-            for (el in root["models"]?.jsonArray.orEmpty()) {
-                val obj = el.jsonObject
-                val methods = obj["supportedGenerationMethods"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
-                val id = obj["name"]?.jsonPrimitive?.content?.removePrefix("models/")?.trim().orEmpty()
-                if (id.isBlank()) continue
-                if ("bidiGenerateContent" in methods) foundLive += id
-
-                val disp = obj["displayName"]?.jsonPrimitive?.content.orEmpty()
-                val desc = obj["description"]?.jsonPrimitive?.content.orEmpty()
-                val inTok = obj["inputTokenLimit"]?.jsonPrimitive?.intOrNull ?: 0
-                val outTok = obj["outputTokenLimit"]?.jsonPrimitive?.intOrNull ?: 0
-                val thinking = obj["thinking"]?.jsonPrimitive?.booleanOrNull == true
-                val nature = classifyNature(id, desc, methods)
-
-                if (nature == ModelNature.TEXT_CHAT && (inTok < 8_000 || outTok < 2_048)) continue
-
-                val existing = byId[id]
-                val betterVer = existing == null || (existing.apiVersion == "v1alpha" && ver != "v1alpha")
-                if (betterVer) {
-                    val low = id.lowercase()
-                    val isDecision = nature == ModelNature.DECISION
-                    val isLite = "lite" in low
-                    val isGemma = "gemma" in low
-                    val effectiveVer = if (isDecision && ver == "v1alpha") {
-                        versionsToScan.firstOrNull { it in decisionEndpointPathByVer } ?: ver
-                    } else ver
-                    byId[id] = DiscoveredModel(
-                        id = id,
-                        displayName = disp.ifBlank { id },
-                        provider = ProviderKind.GEMINI,
-                        apiVersion = effectiveVer,
-                        inputLimit = inTok,
-                        outputLimit = outTok.coerceAtMost(65_536),
-                        rpmLimit = Int.MAX_VALUE, tpmLimit = Int.MAX_VALUE, rpdLimit = Int.MAX_VALUE, minGapMs = 0L,
-                        dynamicScore = 0.0,
-                        nature = nature,
-                        supportsThinking = thinking,
-                        supportedMethods = methods
-                    )
+    /** Liste les modèles de chaque version documentée, page par page. */
+    private suspend fun listModelsForVersions(apiKey: String, versions: List<String>): List<DiscoveredModel> =
+        withContext(Dispatchers.IO) {
+            val byId = linkedMapOf<String, DiscoveredModel>()
+            val foundLive = linkedSetOf<String>()
+            for (ver in versions) {
+                val baseListUrl = modelMethodUrl(ver, "list", "")
+                if (baseListUrl.isBlank()) continue
+                var pageToken: String? = null
+                var pages = 0
+                val seenTokens = mutableSetOf<String>()
+                while (true) {
+                    if (discoveryMaxPages > 0 && pages >= discoveryMaxPages) break
+                    val url = buildString {
+                        append(baseListUrl)
+                        append(if ('?' in baseListUrl) "&" else "?")
+                        // pageSize=50 : le serveur pagine par 50 ; les modèles
+                        // de décision / preview / live sont souvent pages 2-3.
+                        append("pageSize=50")
+                        if (!pageToken.isNullOrBlank()) {
+                            append("&pageToken=")
+                            append(URLEncoder.encode(pageToken, "UTF-8"))
+                        }
+                    }
+                    val body = runCatching {
+                        http.newCall(
+                            Request.Builder().url(url).addHeader("x-goog-api-key", apiKey.trim()).build()
+                        ).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+                    }.getOrNull() ?: break
+                    pages++
+                    val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: break
+                    parseModelsPage(root, ver, byId, foundLive)
+                    val next = root["nextPageToken"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    if (next == null || next in seenTokens) break
+                    seenTokens += next
+                    pageToken = next
                 }
             }
+            if (foundLive.isNotEmpty()) liveAudioModels = foundLive.toList()
+            val discovered = byId.values.toList()
+            if (discovered.isNotEmpty()) persistCache(discovered)
+            discovered
         }
 
-        if (foundLive.isNotEmpty()) liveAudioModels = foundLive.toList()
-        val discovered = byId.values.toList()
-        if (discovered.isNotEmpty()) cacheByKey[apiKey] = now to discovered
-        discovered
+    /** Parse une page `models.list` ; premier document gagne (ordre config). */
+    private fun parseModelsPage(
+        root: JsonObject,
+        ver: String,
+        byId: MutableMap<String, DiscoveredModel>,
+        foundLive: MutableSet<String>
+    ) {
+        for (el in root["models"]?.jsonArray.orEmpty()) {
+            val obj = el.jsonObject
+            val methods = obj["supportedGenerationMethods"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+            val id = obj["name"]?.jsonPrimitive?.content?.removePrefix("models/")?.trim().orEmpty()
+            if (id.isBlank()) continue
+            if ("bidiGenerateContent" in methods) foundLive += id
+            val disp = obj["displayName"]?.jsonPrimitive?.content.orEmpty()
+            val desc = obj["description"]?.jsonPrimitive?.content.orEmpty()
+            val inTok = obj["inputTokenLimit"]?.jsonPrimitive?.intOrNull ?: 0
+            val outTok = obj["outputTokenLimit"]?.jsonPrimitive?.intOrNull ?: 0
+            val thinking = obj["thinking"]?.jsonPrimitive?.booleanOrNull == true
+            val nature = classifyNature(id, desc, methods)
+            if (nature == ModelNature.TEXT_CHAT && (inTok < 8_000 || outTok < 2_048)) continue
+            if (id !in byId) {
+                byId[id] = DiscoveredModel(
+                    id = id,
+                    displayName = disp.ifBlank { id },
+                    provider = ProviderKind.GEMINI,
+                    apiVersion = ver,
+                    inputLimit = inTok,
+                    outputLimit = outTok.coerceAtMost(65_536),
+                    rpmLimit = Int.MAX_VALUE,
+                    tpmLimit = Int.MAX_VALUE,
+                    rpdLimit = Int.MAX_VALUE,
+                    minGapMs = 0L,
+                    dynamicScore = 0.0,
+                    nature = nature,
+                    supportsThinking = thinking,
+                    supportedMethods = methods
+                )
+            }
+        }
     }
 
     suspend fun discoverGeminiModels(
@@ -346,10 +657,11 @@ class DynamicModelDiscovery(
                         val (url, pl) = when (spec.nature) {
                             ModelNature.DECISION -> decisionUrlFor(spec.apiVersion) to
                                 """{"model":"${spec.id}","input":"ok","questions":{"c":{"type":"choice","instructions":"Pick","criteria":{"A":"Simple","B":"Complex"}}}}"""
-                            ModelNature.IMAGE_GEN -> "https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent" to payloadImg
-                            ModelNature.TTS_AUDIO -> "https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent" to payloadTts
-                            else -> "https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent" to payloadText
+                            ModelNature.IMAGE_GEN -> modelMethodUrl(spec.apiVersion, "generateContent", spec.id) to payloadImg
+                            ModelNature.TTS_AUDIO -> modelMethodUrl(spec.apiVersion, "generateContent", spec.id) to payloadTts
+                            else -> modelMethodUrl(spec.apiVersion, "generateContent", spec.id) to payloadText
                         }
+                        if (url.isBlank()) return@async Triple(spec, keyNum, "—")
                         val rq = Request.Builder()
                             .url(url)
                             .addHeader("x-goog-api-key", apiKey)
@@ -546,8 +858,7 @@ class DynamicModelDiscovery(
             }
             val latestBonus = if (isLatestAlias) 1.5 else 0.0
             val previewPen = if ("preview" in low || "exp" in low) -0.4 else 0.0
-            val v1b = if (m.apiVersion == "v1beta") 0.1 else 0.0
-            m.copy(dynamicScore = markov + tier + verNum + latestBonus + previewPen + v1b)
+            m.copy(dynamicScore = markov + tier + verNum + latestBonus + previewPen)
         }.sortedByDescending { it.dynamicScore }
     }
 }

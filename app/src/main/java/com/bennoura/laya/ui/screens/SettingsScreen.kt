@@ -142,8 +142,6 @@ fun SettingsScreen(vm: LayaViewModel) {
             Text("${hw.modelName} | SoC: ${hw.socModel} (${hw.boardPlatform}) | ${hw.cpuCores} cœurs", style = MaterialTheme.typography.labelLarge)
             Text("RAM libre: ${hw.availRamMb}/${hw.totalRamMb} Mo | ${hw.thermalStatusLabel}", style = MaterialTheme.typography.bodySmall)
             Text("OpenCL GPU: ${if (hw.hasOpenCl) "OK" else "Non"} | CDSP NPU: ${if (hw.hasCdspRpc) "OK" else "Non"} | Libs QNN: ${hw.installedNpuLibs.size}", style = MaterialTheme.typography.bodySmall)
-            if (hw.cameras.isNotEmpty()) Text("Caméras (" + hw.cameras.size + ") : " + hw.cameras.joinToString(" • ") { "${it.role} ${it.megapixels}Mpx" }, style = MaterialTheme.typography.bodySmall)
-            if (hw.sensors.isNotEmpty()) Text("Capteurs physiques : " + hw.sensors.size + " embarqués (boussole, accéléromètre, gyro...)", style = MaterialTheme.typography.bodySmall)
             Text(hw.adviceSummary, style = MaterialTheme.typography.bodySmall)
             // `hw` est une propriété déléguée (collectAsState) : le
             // compilateur ne peut pas smart-caster `hw.suggestedNpuFolder`

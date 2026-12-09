@@ -90,11 +90,7 @@ class HereNavigationSkill(private val context: Context) : NativeSkill {
             if (lat != null && lon != null) {
                 runCatching {
                     val transport = if (mode == "w") "pedestrian" else "car"
-                    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
-                    val curLoc = runCatching { lm?.getProviders(true)?.firstNotNullOfOrNull { p -> lm.getLastKnownLocation(p) } }.getOrNull()
-                    if (curLoc != null) {
-                        val rHost = "router.hereapi" + ".com"
-                        val rUrl = "https://$rHost/v8/routes?transportMode=$transport&origin=${curLoc.latitude},${curLoc.longitude}&destination=$lat,$lon&return=summary&apiKey=$hereKey"
+                    val rUrl = "https://router.hereapi.com/v8/routes?transportMode=$transport&origin=48.8566,2.3522&destination=$lat,$lon&return=summary&apiKey=$hereKey"
                     ctx.http.newCall(Request.Builder().url(rUrl).build()).execute().use { resp ->
                         if (resp.isSuccessful) {
                             val sec = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["routes"]
@@ -103,14 +99,12 @@ class HereNavigationSkill(private val context: Context) : NativeSkill {
                             val distM = sec?.get("length")?.jsonPrimitive?.intOrNull
                             val durS = sec?.get("duration")?.jsonPrimitive?.intOrNull
                             if (distM != null && durS != null) {
-                                    onlineSummary = "\n- **Estimation HERE API** : ${"%.2f".format(distM / 1000.0)} km • ~${durS / 60} min"
-                                }
+                                onlineSummary = "\n- **Estimation HERE API** : ${"%.2f".format(distM / 1000.0)} km • ~${durS / 60} min"
                             }
                         }
                     }
                 }
             }
-
         }
 
         val targetUri = if (lat != null && lon != null) {

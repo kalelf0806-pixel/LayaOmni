@@ -25,8 +25,10 @@ object SkillCatalogSeeder {
     }
 
     suspend fun seedIfEmpty(dao: SkillDao, storageGuard: com.bennoura.laya.core.storage.StorageGuard?) {
-        if (storageGuard != null) writeToolsDirectoryMarkdown(dao, storageGuard)
         seedCatalog(dao)
+        // Annuaire vivant : écrit APRÈS le peuplement, sinon il est vide
+        // au premier lancement (la table est encore vide avant le seed).
+        if (storageGuard != null) writeToolsDirectoryMarkdown(dao, storageGuard)
         // Manifeste APPROVED pour les connecteurs livrés, quand le stockage est prêt.
         if (storageGuard != null) {
             val staging = SkillStagingStore(storageGuard)
@@ -54,6 +56,7 @@ object SkillCatalogSeeder {
             ,
             s("math_calc", "Calculateur Scientifique (0-Token)", "Données & Analytics", "Calculs algébriques, trigo, binaire/hexa, stats et conversions d'unités ingénieur (dBm, bar, Mbps) en 0 token.", native = true, offline = true),
             s("laya_files", "Gestionnaire Fichiers (Sandbox LayaOmni)", "Android & Système", "Liste, cherche, lit, modifie, renomme et exporte en PDF des fichiers strictement dans Download/LayaOmni/.", native = true, offline = true),
+            s("device_sensors", "Capteurs & Caméras (0-Token)", "Android & Système", "Boussole, accéléromètre, baromètre, lumière ambiante et objectifs caméra détectés (50 Mpx, Macro) en 0 token.", native = true, offline = true),
             s("agent_chain", "Chaîneur Multi-Outils (Max 3 étapes)", "Méta-Skills & IA", "Décompose et enchaîne 2 à 3 outils/connecteurs puis synthétise ou exporte le résultat en PDF.", native = true),
             s("memory_update", "Mémoire Auto-Éditable — Mise à jour", "Méta-Skills & IA", "Met à jour le contenu d'une trace mémoire obsolète, en langage naturel, avec journalisation de la modification.", native = true, offline = true),
             s("memory_save", "Mémoire Auto-Éditable — Enregistrement", "Méta-Skills & IA", "Enregistre un fait durable en mémoire en langage naturel (domaine, entités, contenu), avec journalisation.", native = true, offline = true),
@@ -61,7 +64,7 @@ object SkillCatalogSeeder {
             s("zip_extractor", "Dézippeur & Archiveur Natif (0-Token)", "Android & Système", "Décompresse tout .zip partagé/sélectionné dans Unzipped/, compresse des dossiers et injecte les docs dans l'IA.", native = true, offline = true),
             s("agri_farm", "Moteur Agricole & Saisonnier Dynamique", "Vie Quotidienne", "Calculs astronomiques hors-ligne + fiches culturales apprises via Web/IA et stockées en mémoire éditable.", native = true, offline = true),
             s("here_navigation", "Navigation Hybride HERE WeGo", "Vie Quotidienne", "Lance HERE WeGo hors-ligne (marche/robot ou voiture) vers GPS, parcelle en mémoire ou adresse.", native = true, offline = true),
-            s("tiktok_studio", "Studio TikTok Studio TikTok & Documentaire (Enquête + Aoede + Images) Documentaire", "Rédaction & Contenu", "Enquête journalistique approfondie, script documentaire, synthèse vocale et visuels des moments forts.", native = true)
+            s("tiktok_studio", "Studio TikTok & Documentaire (Enquête + Aoede + Images)", "Rédaction & Contenu", "Enquête journalistique approfondie, script calibré 7800 tokens, audio Aoede et visuels des moments forts.", native = true)
         ))
         if (dao.count() >= 200) return
         val catalog = listOf(
@@ -288,6 +291,13 @@ object SkillCatalogSeeder {
         dao.insertIgnore(catalog)
     }
 
+    /**
+     * Annuaire vivant des outils : Markdown régénéré à chaque seed,
+     * listant les skills natifs/dynamiques APPROUVÉS et exécutables.
+     * Écrit dans `Memoire/annuaire_outils.md`, injecté ensuite dans le
+     * system prompt de Laya. Appelé APRÈS `seedCatalog` pour ne pas
+     * photographier une table encore vide.
+     */
     suspend fun writeToolsDirectoryMarkdown(dao: SkillDao, storageGuard: com.bennoura.laya.core.storage.StorageGuard) {
         if (!storageGuard.isStorageReady) return
         val staging = SkillStagingStore(storageGuard)
@@ -306,6 +316,6 @@ object SkillCatalogSeeder {
                 append("\n")
             }
         }
-        runCatching { java.io.File(storageGuard.memoireDir, "annuaire_outils.md").writeText(md, Charsets.UTF_8) }
+        runCatching { storageGuard.toolsDirectoryFile.writeText(md, Charsets.UTF_8) }
     }
 }

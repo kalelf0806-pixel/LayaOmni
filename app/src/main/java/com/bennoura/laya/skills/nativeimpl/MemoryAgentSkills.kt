@@ -43,7 +43,7 @@ class MemoryUpdateNativeSkill(private val memoryAgent: MemoryAgent) : NativeSkil
         else "\nTraces existantes (rowId — domaine — contenu) :\n" + traces.joinToString("\n") {
             "#${it.rowId} [${it.domaine}] ${it.contenu.take(160)}"
         } + "\nChoisis le rowId de la trace à modifier dans cette liste."
-        val prompt = "Identifie la trace mémoire à mettre à jour et son nouveau contenu. JSON strict sur une seule ligne : {\"rowId\": 0, \"newContent\": \"...\"}$tracesBlock\nDemande : $q"
+        val prompt = "Identifie la trace mémoire à mettre à jour et son nouveau contenu. JSON strict sur une seule ligne : {\"rowId\": 0, \"newContent\": \"...\"}$tracesBlock\nDemande : ${q.take(800)}"
         val raw = ctx.aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0, allowLocalFallback = true)
             .getOrNull()?.text.orEmpty()
         val s = raw.indexOf('{')
@@ -75,7 +75,7 @@ class MemorySaveNativeSkill(private val memoryAgent: MemoryAgent) : NativeSkill 
                 "Dis-moi en langage naturel ce qu'il faut retenir (par exemple : retiens que je préfère le thé au café, ou que mon nouveau poste est développeur Android)."
             )
         }
-        val prompt = "Extrais ce qu'il faut mémoriser de cette demande. JSON strict sur une seule ligne : {\"domaine\": \"...\", \"entites\": \"...\", \"contenu\": \"...\"}\nDemande : $q"
+        val prompt = "Extrais ce qu'il faut mémoriser de cette demande. JSON strict sur une seule ligne : {\"domaine\": \"...\", \"entites\": \"...\", \"contenu\": \"...\"}\nDemande : ${q.take(800)}"
         val raw = ctx.aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0, allowLocalFallback = true)
             .getOrNull()?.text.orEmpty()
         val s = raw.indexOf('{')

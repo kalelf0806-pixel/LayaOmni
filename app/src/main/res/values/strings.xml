@@ -56,6 +56,8 @@
     <string name="assistant_engine">Moteur : %1$s</string>
     <string name="assistant_dictation">Dictée</string>
     <string name="assistant_dictation_listening">Écoute…</string>
+    <string name="assistant_live_start">● Live</string>
+    <string name="assistant_live_stop">■ Stop Live</string>
     <string name="assistant_web">Web</string>
     <string name="assistant_send">Envoyer</string>
     <string name="assistant_input_hint">Demande en langage naturel…</string>

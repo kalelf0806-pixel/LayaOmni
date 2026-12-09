@@ -23,11 +23,17 @@ import java.io.StringReader
 import java.net.URLEncoder
 
 @Serializable
+data class FunnelOption(
+    val id: String = "",
+    val label: String = ""
+)
+
+@Serializable
 data class FunnelQuestion(
     val id: String = "",
     val level: String = "MACRO",
     val question: String = "",
-    val options: List<String> = emptyList(),
+    val options: List<FunnelOption> = emptyList(),
     val allowMultiple: Boolean = false
 )
 

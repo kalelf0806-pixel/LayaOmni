@@ -2,8 +2,8 @@ package com.bennoura.laya.core.db
 
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
-import com.bennoura.laya.core.storage.StorageGuard
 import com.bennoura.laya.core.storage.LayaLogger
+import com.bennoura.laya.core.storage.StorageGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -28,14 +28,52 @@ data class MemoryTrace(
 
 class CognitiveMemoryVault(
     private val storageGuard: StorageGuard,
-    private val db: LayaDatabase? = null,
     private val logger: LayaLogger? = null,
     var embedder: (suspend (String) -> FloatArray?)? = null
 ) {
     private val driver = BundledSQLiteDriver()
-    private fun dbFile(): File = File(storageGuard.memoireDir, "cognitive_memory.db")
+
+    // ZÉRO stop-words en dur : la protection FTS5 se fait par quoting
+    // des termes (chaque token devient "\"tok\"*"), jamais par une liste.
+
+    private fun dbFile(): File {
+        ensureLegacyDbMigrated()
+        return File(storageGuard.memoireDir, "laya_memory_fts.db")
+    }
     private fun journalFile(): File = File(storageGuard.memoireDir, "memoire_journal.md")
-    private val stopWords = setOf("les", "des", "une", "dans", "pour", "avec", "sans", "sur", "par", "est", "sont", "que", "qui", "quoi", "quel", "quelle", "comment", "pourquoi", "mais", "donc", "car", "this", "that", "with", "from", "have", "what")
+    private fun embeddingsFile(): File = File(storageGuard.memoireDir, "embeddings.jsonl")
+
+    @Volatile
+    private var legacyDbMigrationDone = false
+
+    /**
+     * Migration unique (fusion) : une refonte avait renommé la base
+     * `laya_memory_fts.db` en `cognitive_memory.db`. Le nom historique
+     * est conservé ; si seul le fichier renommé existe, il est renommé
+     * vers l'historique (repli copie + suppression). Si les deux
+     * existent, l'historique est conservé et le renommé est ignoré.
+     * Exécutée au premier accès à la base, une seule fois.
+     */
+    private fun ensureLegacyDbMigrated() {
+        if (legacyDbMigrationDone) return
+        legacyDbMigrationDone = true
+        val historic = File(storageGuard.memoireDir, "laya_memory_fts.db")
+        val renamed = File(storageGuard.memoireDir, "cognitive_memory.db")
+        if (!renamed.exists()) return
+        if (historic.exists()) {
+            logger?.info("MemoryVault", "cognitive_memory.db présent mais ignoré : l'historique laya_memory_fts.db est conservé")
+            return
+        }
+        val ok = runCatching {
+            if (!renamed.renameTo(historic)) {
+                renamed.copyTo(historic, overwrite = false)
+                renamed.delete()
+            }
+        }.isSuccess
+        if (ok) logger?.info("MemoryVault", "cognitive_memory.db renommé vers laya_memory_fts.db")
+        else logger?.error("MemoryVault", "Échec du renommage de cognitive_memory.db vers laya_memory_fts.db")
+    }
+
     private fun ensureSchema(conn: SQLiteConnection) {
         conn.prepare(
             """
@@ -71,6 +109,7 @@ class CognitiveMemoryVault(
             val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.FRANCE).format(Date())
             val cleanStatut = statut.trim().uppercase().ifBlank { "ACTIF" }
             val cleanVal = valence.coerceIn(1, 5)
+            var insertedRowId = 0L
             driver.open(dbFile().absolutePath).use { conn ->
                 ensureSchema(conn)
                 conn.prepare(
@@ -91,9 +130,14 @@ class CognitiveMemoryVault(
                     st.bindText(10, contenu.trim())
                     st.step()
                 }
+                // Vrai rowId : lu sur LA MÊME connexion, juste après l'INSERT.
+                conn.prepare("SELECT last_insert_rowid()").use { st ->
+                    if (st.step()) insertedRowId = st.getLong(0)
+                }
             }
-            val trace = MemoryTrace(0L, id, nowStr, domaine, entites, motsCles, liensAssoc, cleanStatut, cleanVal, sourceRef, contenu)
+            val trace = MemoryTrace(insertedRowId, id, nowStr, domaine, entites, motsCles, liensAssoc, cleanStatut, cleanVal, sourceRef, contenu)
             appendToJournal(trace)
+            appendEmbedding(trace)
             trace
         }
     }
@@ -101,11 +145,15 @@ class CognitiveMemoryVault(
     suspend fun recallRelevant(query: String, limit: Int = 3, maxChars: Int = 900): List<MemoryTrace> = withContext(Dispatchers.IO) {
         val file = dbFile()
         if (!file.exists()) return@withContext emptyList()
+        // ZÉRO stop-words : chaque token est protégé par quoting FTS5
+        // ("\"tok\"*") — les mots réservés (and/or/not...) et la
+        // ponctuation ne peuvent plus casser ni détourner le MATCH.
         val tokens = query.trim().lowercase()
             .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
             .trim()
             .split(Regex("\\s+"))
-            .filter { it.length >= 3 && it !in stopWords }
+            .map { it.replace("\"", "") }
+            .filter { it.length >= 3 }
             .distinct()
             .take(8)
         if (tokens.isEmpty()) return@withContext emptyList()
@@ -113,8 +161,8 @@ class CognitiveMemoryVault(
         runCatching {
             driver.open(file.absolutePath).use { conn ->
                 ensureSchema(conn)
-                val ftsAnd = tokens.joinToString(" AND ") { "$it*" }
-                val ftsOr = tokens.joinToString(" OR ") { "$it*" }
+                val ftsAnd = tokens.joinToString(" AND ") { "\"$it\"*" }
+                val ftsOr = tokens.joinToString(" OR ") { "\"$it\"*" }
                 val out = linkedMapOf<Long, MemoryTrace>()
 
                 val sql = """
@@ -153,10 +201,29 @@ class CognitiveMemoryVault(
                     }
                 }
 
+                // Rappel hybride FTS + embeddings — formule documentée :
+                //   score final = score FTS normalisé + similarité cosinus
+                //   score FTS normalisé = 1 - position / nombre de candidats
+                //     (1er candidat FTS = 1.0, dernier -> 0)
+                //   cosinus dans [-1, 1] ; sans embedder ou sans vecteur
+                //   stocké, repli FTS pur (cosinus = 0), sans erreur.
+                val ranked: List<MemoryTrace> = runCatching {
+                    val qVec = embedder?.invoke(query.trim())
+                    if (qVec == null) out.values.toList() else {
+                        val stored = loadEmbeddingVectors()
+                        val total = out.size.coerceAtLeast(1)
+                        out.values.mapIndexed { idx, tr ->
+                            val cos = stored[tr.traceId]?.let { cosine(qVec, it) } ?: 0.0
+                            val fts = 1.0 - idx.toDouble() / total
+                            tr to (fts + cos)
+                        }.sortedByDescending { it.second }.map { it.first }
+                    }
+                }.getOrDefault(out.values.toList())
+
                 // Respect strict de la fenetre maximale de caracteres
                 val selected = mutableListOf<MemoryTrace>()
                 var used = 0
-                for (tr in out.values) {
+                for (tr in ranked) {
                     val cost = tr.contenu.length + tr.domaine.length + tr.entites.length + 40
                     if (maxChars == Int.MAX_VALUE || selected.isEmpty() || used + cost <= maxChars) {
                         selected += tr
@@ -165,6 +232,8 @@ class CognitiveMemoryVault(
                 }
                 selected
             }
+        }.onFailure {
+            logger?.error("MemoryVault", "Rappel mémoire impossible", it)
         }.getOrDefault(emptyList())
     }
 
@@ -354,7 +423,8 @@ class CognitiveMemoryVault(
     // ZÉRO mot-clé (2026-12-09) : `isExplicitRecallQuery` est supprimé.
     // Le besoin de mémoire (NEEDS_MEMORY) est décidé par le sens de la
     // phrase, en Passe 1 sémantique (Gemma Decision / Gemini Decision).
-    // Le rappel lui-même reste une recherche FTS5/BM25 sur le contenu.
+    // Le rappel lui-même reste une recherche FTS5/BM25 sur le contenu,
+    // re-classée par similarité cosinus quand un `embedder` est fourni.
 
     fun formatForPrompt(traces: List<MemoryTrace>, maxChars: Int): String {
         if (traces.isEmpty()) return ""
@@ -376,6 +446,73 @@ class CognitiveMemoryVault(
             val badge = if (t.statut == "ABANDONNÉ") "[STATUT : OPTION ABANDONNÉE]" else "[ACTIF]"
             val entry = "- **${t.createdAt}** $badge `[${t.domaine}]` **Entités**: ${t.entites} | **Mots-clés**: ${t.motsCles} | **Liens**: ${t.liensAssoc} | **Source**: ${t.sourceRef}\n  > ${t.contenu}\n\n"
             jf.appendText(entry, Charsets.UTF_8)
+        }.onFailure {
+            logger?.error("MemoryVault", "Écriture du journal mémoire impossible", it)
         }
+    }
+
+    /**
+     * Persistance des embeddings (rappel hybride) : une ligne JSON par
+     * trace dans `Memoire/embeddings.jsonl`, en ajout seul — le fichier
+     * n'est jamais réécrit. Best-effort : un échec ne fait jamais
+     * échouer la trace.
+     */
+    private suspend fun appendEmbedding(trace: MemoryTrace) {
+        val embed = embedder ?: return
+        runCatching {
+            val vec = embed(trace.contenu.trim()) ?: return
+            if (vec.isEmpty() || vec.any { it.isNaN() || it.isInfinite() }) return
+            val json = buildString {
+                append("{\"traceId\": \"")
+                append(trace.traceId)
+                append("\", \"vector\": [")
+                append(vec.joinToString(","))
+                append("]}")
+            }
+            val f = embeddingsFile()
+            if (!f.exists()) f.parentFile?.mkdirs()
+            f.appendText("$json\n", Charsets.UTF_8)
+        }.onFailure {
+            logger?.error("MemoryVault", "Persistance de l'embedding impossible pour la trace ${trace.traceId}", it)
+        }
+    }
+
+    /** Similarité cosinus entre deux vecteurs ; 0.0 si tailles différentes ou norme nulle. */
+    private fun cosine(a: FloatArray, b: FloatArray): Double {
+        if (a.size != b.size || a.isEmpty()) return 0.0
+        var dot = 0.0
+        var na = 0.0
+        var nb = 0.0
+        for (i in a.indices) {
+            val x = a[i].toDouble()
+            val y = b[i].toDouble()
+            dot += x * y
+            na += x * x
+            nb += y * y
+        }
+        if (na == 0.0 || nb == 0.0) return 0.0
+        return dot / (kotlin.math.sqrt(na) * kotlin.math.sqrt(nb))
+    }
+
+    /** Charge les vecteurs persistés (`Memoire/embeddings.jsonl`) : traceId → vecteur. Best-effort. */
+    private fun loadEmbeddingVectors(): Map<String, FloatArray> {
+        val f = embeddingsFile()
+        if (!f.exists()) return emptyMap()
+        return runCatching {
+            buildMap {
+                f.readLines(Charsets.UTF_8).forEach { line ->
+                    if (line.isBlank()) return@forEach
+                    runCatching {
+                        val obj = org.json.JSONObject(line)
+                        val tid = obj.optString("traceId")
+                        val arr = obj.optJSONArray("vector") ?: return@runCatching
+                        val vec = FloatArray(arr.length()) { i -> arr.optDouble(i).toFloat() }
+                        if (tid.isNotBlank() && vec.isNotEmpty()) put(tid, vec)
+                    }
+                }
+            }
+        }.onFailure {
+            logger?.error("MemoryVault", "Lecture de Memoire/embeddings.jsonl impossible", it)
+        }.getOrDefault(emptyMap())
     }
 }

@@ -3,7 +3,7 @@
   "saveMemoryThreshold": 0.78,
   "webThreshold": 0.65,
   "filesThreshold": 0.65,
-  "memoryRecallThreshold": 0.60,
+  "memoryRecallThreshold": 0.6,
   "questions": {
     "nature": {
       "type": "choice",

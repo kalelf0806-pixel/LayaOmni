@@ -9,6 +9,16 @@
     "en.wikipedia.org",
     "api.open-meteo.com"
   ],
+  "decisionsEndpointPath": "v1alpha/decisions",
+  "liveBidiServicePath": "ws/google.ai.generativelanguage.{version}.GenerativeService.BidiGenerateContent",
+  "discoveryApiName": "generativelanguage",
+  "discoveryDirectoryUrl": "https://www.googleapis.com/discovery/v1/apis",
+  "discoveryDocUrls": [
+    "https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta",
+    "https://generativelanguage.googleapis.com/$discovery/rest?version=v1",
+    "https://generativelanguage.googleapis.com/$discovery/rest?version=v1alpha"
+  ],
+  "discoveryMaxPages": 100,
   "execMode": "CLOUD_AUTO",
   "gemmaModelPath": "/storage/emulated/0/Download/IA_Pirate/models/Google/Gemma-4/litertlm/gemma-4-E4B-it-gpu.litertlm",
   "groqBaseUrl": "https://api.groq.com/openai/v1",

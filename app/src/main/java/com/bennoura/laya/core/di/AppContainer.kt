@@ -87,16 +87,16 @@ class AppContainer(context: Context) {
         }.getOrDefault(false)
     }
     val offlineReader = OfflineVaultReader()
-    val discovery = DynamicModelDiscovery(httpClient, storageGuard)
+    val discovery = DynamicModelDiscovery(httpClient, storageGuard, vault.getDiscoveryDirectoryUrl(), vault.getDiscoveryApiName(), vault.getDiscoveryDocUrls(), vault.getDiscoveryMaxPages(), vault.getDecisionsEndpointPath()).apply { orchestratorModelId = vault.getOrchestratorModelId() }
     val hardwareProfiler = HardwareProfiler(appContext, httpClient, storageGuard, vault.getNpuSocFolders())
     val localGemma = LocalGemmaEngine(appContext, vault, hardwareProfiler, logger, storageGuard)
     // Décision sémantique en 2 passes (2026-12-09) : Gemma Decision locale
     // (Passe 1) et Gemini Decision cloud — zéro mot-clé, zéro matcher.
     val localDecision = LocalGemmaDecision(localGemma, db.skillDao(), storageGuard)
     val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma, logger, localDecision, storageGuard)
-    val liveDuplex = com.bennoura.laya.core.ai.LiveDuplexClient(httpClient, discovery, vault, storageGuard)
+    val liveDuplex = LiveDuplexClient(httpClient, discovery, vault, storageGuard)
     // ÉTAPE 6 — corps Plug-and-Play : le cerveau ne parle qu'aux contrats.
-    val robotBody: RobotBody = AndroidRobotBody(voiceEngine, wavRecorder, storageGuard, hardwareProfiler)
+    val robotBody: RobotBody = AndroidRobotBody(voiceEngine, wavRecorder, storageGuard)
     val pdfRenderer = NativePdfRenderer(appContext)
     // Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09) :
     // LegacyImporter, JobRadarEngine, CareerApplicationGenerator et
@@ -139,6 +139,7 @@ class AppContainer(context: Context) {
         WeatherNativeSkill(),
         StorageCleanerNativeSkill(localGemma, voiceEngine),
         DeviceHealthNativeSkill(appContext),
+        DeviceSensorsNativeSkill(hardwareProfiler),
         GeminiQuotaDiagNativeSkill(vault, discovery),
         MathCalcNativeSkill(),
         MemoryUpdateNativeSkill(memoryAgent),
@@ -156,6 +157,8 @@ class AppContainer(context: Context) {
     val skillContext = SkillContext(aiRouter, httpClient, storageGuard, vault, cognitiveMemory, offlineReader)
 
     init {
+        // Rappel hybride mémoire : l'embedder délègue au routeur.
+        cognitiveMemory.embedder = { text -> aiRouter.embedText(text) }
         // CORRECTIF DÉMARRAGE : le démarrage en arrière-plan ne doit jamais
         // faire crasher l'application — chaque étape est isolée.
         appScope.launch {

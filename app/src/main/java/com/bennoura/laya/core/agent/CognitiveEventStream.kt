@@ -107,8 +107,6 @@ class CognitiveEventStream(private val storageGuard: StorageGuard? = null) {
      *  pour un futur corps robotique ou pour rejouer un raisonnement. */
     fun replay(): List<CognitiveEvent> = events()
 
-    fun clearSteps() { synchronized(lock) { steps.clear() } }
-
     fun clear() {
         synchronized(lock) { events.clear(); steps.clear() }
     }

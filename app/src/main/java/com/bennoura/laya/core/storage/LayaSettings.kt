@@ -74,7 +74,21 @@ data class LayaSettings(
     // Style visuel : suffixes de prompt par style décidé en Passe 1
     // (clés = noms de VisualStyle). Externalisé : aucun fragment de
     // prompt anglais en dur dans le routeur d'images.
-    val imageStyleSuffixes: Map<String, String> = emptyMap()
+    val imageStyleSuffixes: Map<String, String> = emptyMap(),
+    // Découverte des modèles à la source (zéro version/serveur deviné) :
+    // l'annuaire et les documents de découverte Google sont lus depuis
+    // la config, jamais codés en dur dans le Kotlin. Valeurs vides =
+    // source non configurée (le routeur n'utilise alors que le cache).
+    val discoveryDirectoryUrl: String = "",
+    val discoveryApiName: String = "",
+    val discoveryDocUrls: List<String> = emptyList(),
+    val discoveryMaxPages: Int = 0,
+    // Chemin de l'endpoint de décision structurée officiel (Beta) :
+    // baseUrl du doc + ce chemin (chemin configuré, jamais en dur).
+    val decisionsEndpointPath: String = "",
+    // Chemin du service Live bidirectionnel (`{version}` substitué à
+    // l'exécution) : hôte via la découverte, chemin via la config.
+    val liveBidiServicePath: String = ""
 )
 
 class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard) {
@@ -163,7 +177,13 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
             allowHttpForSkills = boolVal("allowHttpForSkills", base.allowHttpForSkills),
             allowPrivateNetworkForSkills = boolVal("allowPrivateNetworkForSkills", base.allowPrivateNetworkForSkills),
             npuSocFolders = strMap("npuSocFolders"),
-            imageStyleSuffixes = strMap("imageStyleSuffixes")
+            imageStyleSuffixes = strMap("imageStyleSuffixes"),
+            discoveryDirectoryUrl = str("discoveryDirectoryUrl", base.discoveryDirectoryUrl),
+            discoveryApiName = str("discoveryApiName", base.discoveryApiName),
+            discoveryDocUrls = strList("discoveryDocUrls").ifEmpty { base.discoveryDocUrls },
+            discoveryMaxPages = intVal("discoveryMaxPages", base.discoveryMaxPages),
+            decisionsEndpointPath = str("decisionsEndpointPath", base.decisionsEndpointPath),
+            liveBidiServicePath = str("liveBidiServicePath", base.liveBidiServicePath)
         )
     }
 
@@ -203,6 +223,12 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
         put("allowPrivateNetworkForSkills", s.allowPrivateNetworkForSkills)
         put("npuSocFolders", JSONObject(s.npuSocFolders))
         put("imageStyleSuffixes", JSONObject(s.imageStyleSuffixes))
+        put("discoveryDirectoryUrl", s.discoveryDirectoryUrl)
+        put("discoveryApiName", s.discoveryApiName)
+        put("discoveryDocUrls", JSONArray(s.discoveryDocUrls))
+        put("discoveryMaxPages", s.discoveryMaxPages)
+        put("decisionsEndpointPath", s.decisionsEndpointPath)
+        put("liveBidiServicePath", s.liveBidiServicePath)
     }
 
     /** Valeurs par défaut lues depuis l'asset. Jamais de valeurs codées en dur ici. */

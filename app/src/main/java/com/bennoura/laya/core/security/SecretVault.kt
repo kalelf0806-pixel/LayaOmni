@@ -635,6 +635,43 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
             ?: runCatching { settingsStore.assetDefaults().imageStyleSuffixes[styleName.uppercase().trim()] }.getOrNull()
             ?: ""
 
+    // ------------------------------------------------------------------
+    // Découverte des modèles à la source — sources lues dans
+    // `defaults.json` / `laya_settings.json`, jamais codées en dur.
+    // Repli sur les défauts de l'asset quand le réglage est vide.
+    // ------------------------------------------------------------------
+
+    /** URL de l'annuaire des API Google (`discovery/v1/apis`). */
+    fun getDiscoveryDirectoryUrl(): String =
+        settings().discoveryDirectoryUrl.takeIf { it.isNotBlank() }
+            ?: settingsStore.assetDefaults().discoveryDirectoryUrl
+
+    /** Nom de l'API à chercher dans l'annuaire (défaut en config). */
+    fun getDiscoveryApiName(): String =
+        settings().discoveryApiName.takeIf { it.isNotBlank() }
+            ?: settingsStore.assetDefaults().discoveryApiName
+
+    /** URLs des documents de découverte (`$discovery/rest?version=…`). */
+    fun getDiscoveryDocUrls(): List<String> {
+        val urls = settings().discoveryDocUrls.map { it.trim() }.filter { it.isNotBlank() }
+        return urls.ifEmpty { settingsStore.assetDefaults().discoveryDocUrls }
+    }
+
+    /** Plafond de pages suivies via `nextPageToken` (0 = sans plafond). */
+    fun getDiscoveryMaxPages(): Int =
+        settings().discoveryMaxPages.takeIf { it > 0 }
+            ?: settingsStore.assetDefaults().discoveryMaxPages
+
+    /** Chemin de l'endpoint de décision structurée officiel (Beta). */
+    fun getDecisionsEndpointPath(): String =
+        settings().decisionsEndpointPath.takeIf { it.isNotBlank() }
+            ?: settingsStore.assetDefaults().decisionsEndpointPath
+
+    /** Chemin du service Live bidirectionnel (`{version}` à substituer). */
+    fun getLiveBidiServicePath(): String =
+        settings().liveBidiServicePath.takeIf { it.isNotBlank() }
+            ?: settingsStore.assetDefaults().liveBidiServicePath
+
     fun setImageEnginesOrder(csv: String) {
         settingsStore.update {
             it.copy(imageEnginesOrder = csv.split(",").map { e -> e.trim() }.filter { e -> e.isNotBlank() })

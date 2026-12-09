@@ -317,6 +317,11 @@ class HardwareProfiler(
         }
     }
 
+    private fun getSysProp(key: String): String = runCatching {
+        val c = Class.forName("android.os.SystemProperties")
+        c.getMethod("get", String::class.java, String::class.java).invoke(null, key, "") as String
+    }.getOrDefault("")
+
     fun discoverCameras(): List<CameraLensSpec> = runCatching {
         val cm = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return@runCatching emptyList()
         val allIds = linkedSetOf<String>()
@@ -376,9 +381,4 @@ class HardwareProfiler(
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ sm.unregisterListener(listener); if (cont.isActive) cont.resume(out) }, 450L)
         }
     } ?: emptyMap()
-
-    private fun getSysProp(key: String): String = runCatching {
-        val c = Class.forName("android.os.SystemProperties")
-        c.getMethod("get", String::class.java, String::class.java).invoke(null, key, "") as String
-    }.getOrDefault("")
 }

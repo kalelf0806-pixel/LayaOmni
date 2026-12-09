@@ -92,7 +92,7 @@ class LocalGemmaEngine(
                     runCatching { activeConversation?.close() }
                     activeConversation = null
                     val convCfg = ConversationConfig(
-                        systemInstruction = if (systemInstruction.isNotBlank()) Contents.of(systemInstruction.take(systemReserveTokens * 2)) else null,
+                        systemInstruction = if (systemInstruction.isNotBlank()) Contents.of(systemInstruction.take(400)) else null,
                         samplerConfig = SamplerConfig(topK = cfg.topK, topP = cfg.topP.toDouble(), temperature = cfg.temperature.toDouble())
                     )
                     eng.createConversation(convCfg).also {

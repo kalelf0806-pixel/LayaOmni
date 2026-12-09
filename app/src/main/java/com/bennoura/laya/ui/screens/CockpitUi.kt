@@ -137,7 +137,7 @@ fun CockpitCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier,
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = containerColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -156,7 +156,7 @@ fun StatusBadge(text: String, tone: CockpitTone, modifier: Modifier = Modifier) 
         CockpitTone.IDLE -> scheme.surfaceVariant to scheme.onSurfaceVariant
     }
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier,
         shape = RoundedCornerShape(12.dp),
         color = bg,
         contentColor = fg
@@ -502,56 +502,5 @@ fun CapitalizationCard(candidate: CapitalizationCandidate, vm: LayaViewModel, mo
                 Text(stringResource(R.string.cockpit_capitalization_dismiss))
             }
         }
-    }
-}
-
-@Composable
-fun CompactThinkingChip(steps: List<CognitiveStep>) {
-    if (steps.isEmpty()) return
-    var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = !open }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-        Text(if (open) "▾ Masquer réflexion (${steps.size})" else "▸ Réflexion du cerveau (${steps.size})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-    }
-    if (open) { Column(Modifier.padding(start = 6.dp, bottom = 4.dp)) { steps.forEach { CognitiveStepRow(it) } } }
-}
-
-fun extractArtifactBlock(text: String): Pair<String, String>? {
-    val anyChar = "[" + "\\s" + "\\S" + "]"
-    val rx = Regex("```(html|svg)\\s*\\n(" + anyChar + "*?)\\n```", RegexOption.IGNORE_CASE)
-    val m = rx.find(text) ?: return null
-    val lang = m.groupValues[1].lowercase()
-    val body = m.groupValues[2].trim()
-    return if (body.isNotBlank()) lang to body else null
-}
-
-@Composable
-fun ArtifactCanvasCard(lang: String, code: String) {
-    var open by remember { mutableStateOf(true) }
-    TextButton(
-        onClick = { open = !open },
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-    ) {
-        Text(
-            if (open) "▾ Masquer Canvas (${lang.uppercase()})" else "▸ Ouvrir Canvas (${lang.uppercase()})",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.secondary
-        )
-    }
-    if (open) {
-        val htmlDoc = if (lang == "svg") "<!doctype html><html><body style='margin:0;background:#000;display:flex;justify-content:center;align-items:center;'>$code</body></html>" else code
-        androidx.compose.ui.viewinterop.AndroidView(
-            factory = { ctx ->
-                android.webkit.WebView(ctx).apply {
-                    settings.javaScriptEnabled = (lang == "html")
-                    settings.allowFileAccess = false
-                    settings.allowContentAccess = false
-                    settings.blockNetworkLoads = true
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    loadDataWithBaseURL(null, htmlDoc, "text/html", "UTF-8", null)
-                }
-            },
-            update = { it.loadDataWithBaseURL(null, htmlDoc, "text/html", "UTF-8", null) },
-            modifier = Modifier.fillMaxWidth().height(260.dp).padding(vertical = 4.dp)
-        )
     }
 }

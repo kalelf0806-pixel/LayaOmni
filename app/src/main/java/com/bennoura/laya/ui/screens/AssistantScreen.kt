@@ -120,6 +120,7 @@ fun AssistantScreen(vm: LayaViewModel) {
     val skillFunnel by vm.skillFunnel.collectAsState()
     val recVoice by vm.isRecordingVoice.collectAsState()
     val isDictating by vm.isDictating.collectAsState()
+    val isLive by vm.isLive.collectAsState()
     val capitalizationCandidates by vm.capitalizationCandidates.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -147,6 +148,9 @@ fun AssistantScreen(vm: LayaViewModel) {
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.toggleVoicePushToTalk()
     }
+    val livePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.startLive()
+    }
 
     LaunchedEffect(chat.size) {
         if (chat.isNotEmpty()) listState.animateScrollToItem(chat.lastIndex)
@@ -158,6 +162,7 @@ fun AssistantScreen(vm: LayaViewModel) {
     Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
         TelemetryBar(vm)
         Spacer(Modifier.height(6.dp))
+        ThinkingCard(vm)
 
         capitalizationCandidates.forEach { candidate ->
             Spacer(Modifier.height(6.dp))
@@ -199,6 +204,17 @@ fun AssistantScreen(vm: LayaViewModel) {
                     },
                     leadingIcon = { Icon(Icons.Default.RecordVoiceOver, null, Modifier.size(16.dp)) },
                     label = { Text(if (isDictating) stringResource(R.string.assistant_dictation_listening) else stringResource(R.string.assistant_dictation)) }
+                )
+            }
+            item {
+                FilterChip(
+                    selected = isLive,
+                    onClick = {
+                        if (isLive) vm.stopLive()
+                        else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLive()
+                        else livePerm.launch(Manifest.permission.RECORD_AUDIO)
+                    },
+                    label = { Text(if (isLive) stringResource(R.string.assistant_live_stop) else stringResource(R.string.assistant_live_start)) }
                 )
             }
         }
@@ -268,9 +284,6 @@ fun AssistantScreen(vm: LayaViewModel) {
                             }
                         }
                         if (item.meta.isNotBlank()) Text(stringResource(R.string.assistant_engine, item.meta), style = MaterialTheme.typography.labelSmall)
-                            val art = remember(item.body) { extractArtifactBlock(item.body) }
-                            if (!item.isUser && art != null) { ArtifactCanvasCard(art.first, art.second) }
-                        if (!item.isUser) { CompactThinkingChip(item.thinkingSteps) }
                         Spacer(Modifier.height(4.dp))
 
                         if (editingIdx == index) {
@@ -402,12 +415,12 @@ fun AssistantScreen(vm: LayaViewModel) {
                             )
                             q.options.forEach { opt ->
                                 val curList = selectedMap[q.id].orEmpty()
-                                val chosen = opt in curList
+                                val chosen = opt.id in curList
                                 val toggleOpt = {
                                     selectedMap[q.id] = if (q.allowMultiple) {
-                                        if (chosen) curList - opt else curList + opt
+                                        if (chosen) curList - opt.id else curList + opt.id
                                     } else {
-                                        if (chosen) emptyList() else listOf(opt)
+                                        if (chosen) emptyList() else listOf(opt.id)
                                     }
                                 }
                                 Row(
@@ -417,7 +430,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                                     if (q.allowMultiple) Checkbox(checked = chosen, onCheckedChange = { toggleOpt() }, modifier = Modifier.size(28.dp))
                                     else RadioButton(selected = chosen, onClick = { toggleOpt() }, modifier = Modifier.size(28.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(opt, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    Text(opt.label.ifBlank { opt.id }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                                 }
                             }
                             OutlinedTextField(
@@ -434,12 +447,15 @@ fun AssistantScreen(vm: LayaViewModel) {
                 Button(
                     onClick = {
                         val summary = funnel.questions.joinToString("\n") { q ->
-                            val picks = selectedMap[q.id].orEmpty().joinToString(", ")
+                            val picks = selectedMap[q.id].orEmpty().mapNotNull { selId ->
+                                q.options.firstOrNull { o -> o.id == selId }?.let { o -> o.label.ifBlank { o.id } }
+                            }.joinToString(", ")
                             val note = customNotes[q.id]?.trim().orEmpty()
                             val ans = listOf(picks, note).filter { it.isNotBlank() }.joinToString(" — ")
                             "- ${q.question} => $ans"
                         }
-                        vm.submitSkillFunnelAnswers(summary)
+                        val selectedIds = funnel.questions.flatMap { q -> selectedMap[q.id].orEmpty() }.toSet()
+                        vm.submitSkillFunnelAnswers(summary, selectedIds)
                     },
                     enabled = !busy && unansweredCount == 0,
                     modifier = Modifier.fillMaxWidth()

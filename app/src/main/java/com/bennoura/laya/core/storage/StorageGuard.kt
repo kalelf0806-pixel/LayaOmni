@@ -146,6 +146,9 @@ class StorageGuard(context: Context) {
     val scienceMedicalDir: File get() = File(scienceDir, "Medical").also { if (isStorageReady) it.mkdirs() }
     val skillsDir: File get() = dir("Skills")
     val memoireDir: File get() = dir("Memoire")
+
+    /** Annuaire vivant des outils (fichier généré par le seeder, pas un asset). */
+    val toolsDirectoryFile: File get() = File(memoireDir, "annuaire_outils.md")
     val unzippedDir: File get() = dir("Unzipped")
 
     /**
@@ -388,13 +391,70 @@ class StorageGuard(context: Context) {
         }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
     }
 
-    val decisionSchemaFile: File get() = File(File(systemDir, "prompts"), "decision_schema.json").apply { if (isStorageReady && !exists()) { parentFile?.mkdirs(); runCatching { appContext.assets.open("laya/prompts/decision_schema.json").use { i -> outputStream().use { o -> i.copyTo(o) } } } } }
-    fun readDecisionSchemaJson(): String = runCatching { decisionSchemaFile }.getOrNull()?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }?.takeIf { it.isNotBlank() } ?: runCatching { appContext.assets.open("laya/prompts/decision_schema.json").use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    fun readVisualTranslatePrompt(): String { val f = File(File(systemDir, "prompts"), "visual_translate.md"); if (isStorageReady && !f.exists()) { f.parentFile?.mkdirs(); runCatching { appContext.assets.open("laya/prompts/visual_translate.md").use { i -> f.outputStream().use { o -> i.copyTo(o) } } } }; return f.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }?.takeIf { it.isNotBlank() } ?: runCatching { appContext.assets.open("laya/prompts/visual_translate.md").use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull().orEmpty() }
-    fun readTikTokStudioPrompt(): String { val f = File(File(systemDir, "prompts"), "tiktok_studio.md"); if (isStorageReady && !f.exists()) { f.parentFile?.mkdirs(); runCatching { appContext.assets.open("laya/prompts/tiktok_studio.md").use { i -> f.outputStream().use { o -> i.copyTo(o) } } } }; return f.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }?.takeIf { it.isNotBlank() } ?: runCatching { appContext.assets.open("laya/prompts/tiktok_studio.md").use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull().orEmpty() }
-    fun readClarificationFunnelPrompt(): String { val f = File(File(systemDir, "prompts"), "clarification_funnel.md"); if (isStorageReady && !f.exists()) { f.parentFile?.mkdirs(); runCatching { appContext.assets.open("laya/prompts/clarification_funnel.md").use { i -> f.outputStream().use { o -> i.copyTo(o) } } } }; return f.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }?.takeIf { it.isNotBlank() } ?: runCatching { appContext.assets.open("laya/prompts/clarification_funnel.md").use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull().orEmpty() }
-    fun readSkillFactoryPrompt(): String { val f = File(File(systemDir, "prompts"), "skill_factory.md"); if (isStorageReady && !f.exists()) { f.parentFile?.mkdirs(); runCatching { appContext.assets.open("laya/prompts/skill_factory.md").use { i -> f.outputStream().use { o -> i.copyTo(o) } } } }; return f.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }?.takeIf { it.isNotBlank() } ?: runCatching { appContext.assets.open("laya/prompts/skill_factory.md").use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull().orEmpty() }
-    fun readSkillFunnelPrompt(): String { val f = File(File(systemDir, "prompts"), "skill_funnel.md"); if (isStorageReady && !f.exists()) { f.parentFile?.mkdirs(); runCatching { appContext.assets.open("laya/prompts/skill_funnel.md").use { i -> f.outputStream().use { o -> i.copyTo(o) } } } }; return f.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }?.takeIf { it.isNotBlank() } ?: runCatching { appContext.assets.open("laya/prompts/skill_funnel.md").use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull().orEmpty() }
+    /**
+     * Helper commun de lecture stricte d'un prompt / schéma externalisé :
+     * fichier modifiable à chaud (`System/prompts/<nom>`) d'abord (copié
+     * depuis l'asset à la première lecture si absent), sinon l'asset
+     * livré. Zéro texte de repli en dur : "" si ni le fichier ni
+     * l'asset ne sont lisibles.
+     */
+    private fun readExternalPrompt(fileName: String): String {
+        val file = File(File(systemDir, "prompts"), fileName).apply {
+            if (isStorageReady && !exists()) {
+                parentFile?.mkdirs()
+                runCatching {
+                    appContext.assets.open("laya/prompts/$fileName").use { input ->
+                        outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+        }
+        val fromFile = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        if (fromFile != null) return fromFile
+        return runCatching {
+            appContext.assets.open("laya/prompts/$fileName").use { it.readBytes().toString(Charsets.UTF_8) }
+        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
+    }
+
+    /** Schéma de décision externalisé (`System/prompts/decision_schema.json`). */
+    val decisionSchemaFile: File get() = File(File(systemDir, "prompts"), "decision_schema.json").apply {
+        if (isStorageReady && !exists()) {
+            parentFile?.mkdirs()
+            runCatching {
+                appContext.assets.open("laya/prompts/decision_schema.json").use { input ->
+                    outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        }
+    }
+
+    /** Lecture stricte du schéma de décision externalisé. */
+    fun readDecisionSchemaJson(): String = readExternalPrompt("decision_schema.json")
+
+    /** Lecture stricte du prompt de traduction visuelle. */
+    fun readVisualTranslatePrompt(): String = readExternalPrompt("visual_translate.md")
+
+    /** Lecture stricte du prompt TikTok Studio. */
+    fun readTikTokStudioPrompt(): String = readExternalPrompt("tiktok_studio.md")
+
+    /** Lecture stricte du prompt de l'entonnoir de clarification. */
+    fun readClarificationFunnelPrompt(): String = readExternalPrompt("clarification_funnel.md")
+
+    /** Lecture stricte du prompt de la fabrique de skills. */
+    fun readSkillFactoryPrompt(): String = readExternalPrompt("skill_factory.md")
+
+    /** Lecture stricte du prompt de l'entonnoir Macro → Micro. */
+    fun readSkillFunnelPrompt(): String = readExternalPrompt("skill_funnel.md")
+
+    /**
+     * Lecture de l'annuaire vivant des outils : fichier généré par le
+     * seeder, donc PAS de repli asset. "" s'il n'existe pas encore.
+     */
+    fun readToolsDirectory(): String =
+        runCatching { toolsDirectoryFile }.getOrNull()
+            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
+            ?.takeIf { it.isNotBlank() }.orEmpty()
 
     // ------------------------------------------------------------------
     // Effacement sécurisé (Étape 1, correctif démarrage)

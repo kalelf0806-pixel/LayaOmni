@@ -49,8 +49,7 @@ data class ChatEntry(
     val audioPath: String? = null,
     val webContext: String? = null,
     val filePathToOpen: String? = null,
-    val videoPath: String? = null,
-    val thinkingSteps: List<CognitiveStep> = emptyList()
+    val videoPath: String? = null
 )
 
 data class PendingAttachment(
@@ -92,7 +91,6 @@ data class RobotStatus(
 
 private enum class FunnelMode { FORGE_TOOL, CLARIFY_REQUEST }
 
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class LayaViewModel(private val c: AppContainer, private val appContext: Context) : ViewModel() {
     // Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09) :
     // les flux jobs, historyJobs, mailDrafts et careerProfile sont supprimés.
@@ -155,6 +153,10 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val isRecordingVoice: StateFlow<Boolean> = _isRecordingVoice.asStateFlow()
     private val _isDictating = MutableStateFlow(false)
     val isDictating: StateFlow<Boolean> = _isDictating.asStateFlow()
+    private val _isLive = MutableStateFlow(false)
+    val isLive: StateFlow<Boolean> = _isLive.asStateFlow()
+    private val _liveStatus = MutableStateFlow("")
+    val liveStatus: StateFlow<String> = _liveStatus.asStateFlow()
     private val _progressText = MutableStateFlow<String?>(null)
     val progressText: StateFlow<String?> = _progressText.asStateFlow()
     private val _statusMessage = MutableStateFlow<String?>(null)
@@ -250,6 +252,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _medicalAiExplanation = MutableStateFlow<String?>(null)
     val medicalAiExplanation: StateFlow<String?> = _medicalAiExplanation.asStateFlow()
     private var activeTaskJob: Job? = null
+    private var forgeJob: Job? = null
     private var pendingCameraFile: File? = null
 
     init {
@@ -302,6 +305,8 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun emergencyStopAll() {
         activeTaskJob?.cancel(); activeTaskJob = null
+        forgeJob?.cancel(); forgeJob = null
+        stopLive()
         c.httpClient.dispatcher.cancelAll()
         if (_isRecordingVoice.value) { c.wavRecorder.stop(); _isRecordingVoice.value = false }
         if (_isDictating.value) { c.speechHelper.stop(); _isDictating.value = false }
@@ -644,10 +649,10 @@ $transcript"""
         activeTaskJob?.cancel()
         activeTaskJob = viewModelScope.launch {
             _busy.value = true
+            try {
             // Bus d'événements cognitifs : perception consignée, puis
             // décision / actions / observations au fil du tour.
             val turnActions = mutableListOf<String>()
-            c.eventStream.clearSteps()
             c.eventStream.record(CognitivePhase.PERCEPTION, "user_message", "Demande reçue", query.take(200))
             val perceptionStep = c.eventStream.beginStep(CognitivePhase.PERCEPTION, "Demande reçue", query.take(100))
             refreshCognitiveFlows()
@@ -675,13 +680,13 @@ $transcript"""
                     _progressText.value = "Suite (${curSkill.name})..."
                     val res = c.aiRouter.generate(effectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = _webSearchEnabled.value)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, thinkingSteps = c.eventStream.currentSteps())).takeLast(40) }; if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900)) }
+                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed)).takeLast(40) }; if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900)) }
                         .onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur (${curSkill.name})", e.message ?: "Échec IA")).takeLast(40) } }
                 } else {
                     _progressText.value = "Exécution : ${curSkill.name}..."
                     val res = c.skillRegistry.executeSkillById(curSkill.id, effectivePrompt, c.skillContext)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                    val reply = when (res) { is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty(), thinkingSteps = c.eventStream.currentSteps()); is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}"); is SkillResult.Error -> ChatEntry(false, "Erreur (${curSkill.name})", res.message) }
+                    val reply = when (res) { is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty()); is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}"); is SkillResult.Error -> ChatEntry(false, "Erreur (${curSkill.name})", res.message) }
                     _chat.update { (it + reply).takeLast(40) }
                 }
             } else {
@@ -723,21 +728,13 @@ $transcript"""
                         c.eventStream.finishStep(decisionStep, StepState.SKIPPED, "Aucune décision (pièces jointes ou échec)")
                         refreshCognitiveFlows()
                     }
-                    if (decision?.shouldSaveMemory == true && query.isNotBlank()) {
-                        val memStep = c.eventStream.beginStep(CognitivePhase.MEMORY, "Mémorisation automatique", query.take(80))
-                        refreshCognitiveFlows()
-                        runCatching { c.skillRegistry.executeSkillById("memory_save", query, c.skillContext) }
-                            .onSuccess { c.eventStream.finishStep(memStep, StepState.DONE); refreshMemoryTraces() }
-                            .onFailure { c.eventStream.failStep(memStep, it.message ?: "Échec") }
-                        refreshCognitiveFlows()
-                    }
                     if (decision?.needsClarification == true) {
-                        _progressText.value = null; _busy.value = false
+                        _progressText.value = null
                         startClarificationFunnel(query)
                         return@launch
                     }
                     if (decision?.skillId == "__CREATE_TOOL__") {
-                        _progressText.value = null; _busy.value = false
+                        _progressText.value = null
                         createDynamicSkill(query)
                         return@launch
                     }
@@ -763,7 +760,7 @@ $transcript"""
                         refreshCognitiveFlows()
                         _progressText.value = null
                         val sRes = outcome.result
-                        val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Natif", thinkingSteps = c.eventStream.currentSteps()); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur (${decision.skillId})", sRes.message) }
+                        val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Natif"); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur (${decision.skillId})", sRes.message) }
                         _chat.update { (it + reply).takeLast(40) }
                     } else if (decision?.nature == ModelNature.IMAGE_GEN && decision.imageCount > 1) {
                         // Génération de N images : la quantité vient de la
@@ -781,14 +778,10 @@ $transcript"""
                             // Le sujet et le style viennent de la décision
                             // (cleanArg + visualStyle) : aucun préfixe
                             // « Génère une image : » ajouté ici.
-                            val r = c.aiRouter.generate(
-                                prompt = imgSubject, mode = AiMode.FAST_ECONOMY, allowLocalFallback = false,
-                                onProgress = { _progressText.value = "Image $i/$imgCount : $it" },
-                                decision = SemanticDecision(ModelNature.IMAGE_GEN, "SIMPLE", null, imgSubject, 1, visualStyle = decision.visualStyle)
-                            )
+                            val r = c.aiRouter.generate(imgSubject, mode = AiMode.FAST_ECONOMY, enableOrchestrator = false, decision = decision)
                             r.onSuccess { res ->
                                 turnActions += "Image $i/$imgCount"
-                                _chat.update { (it + ChatEntry(false, "Image $i/$imgCount", res.text, res.modelUsed, imagePath = res.generatedImagePath, thinkingSteps = c.eventStream.currentSteps())).takeLast(40) }
+                                _chat.update { (it + ChatEntry(false, "Image $i/$imgCount", res.text, res.modelUsed, imagePath = res.generatedImagePath)).takeLast(40) }
                             }.onFailure { e ->
                                 _chat.update { (it + ChatEntry(false, "Erreur image $i/$imgCount", e.message ?: "Échec")).takeLast(40) }
                             }
@@ -807,7 +800,8 @@ $transcript"""
                         val sysBase = buildString {
                             append(personaText); append("\nDate du jour : ${LocalDate.now()}.")
                             append("\nRÈGLE FICHIERS : Tu disposes d'un accès complet (lecture, recherche find *nom*, création, modification, renommage, suppression) dans Download/LayaOmni/ via laya_files.")
-                            if (routable.isNotEmpty()) append("\nOUTILS ACTIFS : " + routable.joinToString(", ") { "${it.id} (${it.name})" })
+                            val toolsDirectory = c.storageGuard.readToolsDirectory()
+                            if (toolsDirectory.isNotBlank()) append("\n\n## Outils disponibles (annuaire vivant)\n").append(toolsDirectory)
                             if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
                         }
                         _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
@@ -821,7 +815,7 @@ $transcript"""
                             refreshCognitiveFlows()
                             turnActions += "Génération (${r.modelUsed})"
                             if (r.needsClarification) {
-                                _progressText.value = null; _busy.value = false
+                                _progressText.value = null
                                 startClarificationFunnel(query)
                                 return@launch
                             } else if (!r.preSkillId.isNullOrBlank()) {
@@ -829,10 +823,10 @@ $transcript"""
                                 val toolOut = when (val sRes = c.skillRegistry.executeSkillById(r.preSkillId, r.cleanArg ?: query, c.skillContext)) { is SkillResult.Markdown -> sRes.content; is SkillResult.Files -> "${sRes.message}\n${sRes.paths.joinToString("\n")}"; is SkillResult.Error -> sRes.message }
                                 val finalRes = c.aiRouter.generate("=== RÉSULTAT ${r.preSkillId} ===\n$toolOut\n\nDemande : $query", sysBase, AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, keepLocalConversation = true, enableOrchestrator = false)
                                 _progressText.value = null
-                                finalRes.onSuccess { fr -> _chat.update { (it + ChatEntry(false, "Laya", fr.text, "${r.modelUsed} → ${r.preSkillId}", thinkingSteps = c.eventStream.currentSteps())).takeLast(40) } }
+                                finalRes.onSuccess { fr -> _chat.update { (it + ChatEntry(false, "Laya", fr.text, "${r.modelUsed} → ${r.preSkillId}")).takeLast(40) } }
                                     .onFailure { _chat.update { (it + ChatEntry(false, "Laya (${r.preSkillId})", toolOut, r.modelUsed)).takeLast(40) } }
                             } else if (r.skillDispatchId == "__CREATE_TOOL__") {
-                                _progressText.value = null; _busy.value = false
+                                _progressText.value = null
                                 createDynamicSkill(query)
                                 return@launch
                             } else if (r.skillDispatchId == "__MODIFY_TOOL__") {
@@ -846,12 +840,12 @@ $transcript"""
                                 _progressText.value = "Skill routé → ${r.skillDispatchId}..."
                                 val sRes = c.skillRegistry.executeSkillById(r.skillDispatchId, r.cleanArg ?: query, c.skillContext)
                                 _progressText.value = null
-                                val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, "${r.modelUsed} → ${sRes.modelUsed ?: "Natif"}", thinkingSteps = c.eventStream.currentSteps()); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", r.modelUsed, filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur (${r.skillDispatchId})", sRes.message) }
+                                val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, "${r.modelUsed} → ${sRes.modelUsed ?: "Natif"}"); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", r.modelUsed, filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur (${r.skillDispatchId})", sRes.message) }
                                 _chat.update { (it + reply).takeLast(40) }
                             } else {
                                 _progressText.value = null
-                                val finalMsg = ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath, thinkingSteps = c.eventStream.currentSteps())
-                                _chat.update { cur -> if (streamAdded) (cur.dropLast(1) + finalMsg) else (cur + finalMsg).takeLast(40) }
+                                val finalMsg = ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath)
+                                _chat.update { cur -> if (streamAdded) (cur.dropLast(1) + finalMsg).takeLast(40) else (cur + finalMsg).takeLast(40) }
                                 if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900))
                             }
                         }.onFailure { e -> c.eventStream.failStep(actionStep, e.message ?: "Échec IA"); refreshCognitiveFlows(); _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) } }
@@ -864,7 +858,8 @@ $transcript"""
                 c.capitalizer.propose(query, turnActions.toList())
             }
             refreshCognitiveFlows()
-            _hwReport.value = c.hardwareProfiler.inspect(); _busy.value = false
+            _hwReport.value = c.hardwareProfiler.inspect()
+            } finally { _busy.value = false }
         }
     }
 
@@ -908,7 +903,7 @@ $transcript"""
             )
         )
         viewModelScope.launch {
-            val prompt = "${c.storageGuard.readClarificationFunnelPrompt()}\nDemande ambiguë : $query"
+            val prompt = "${c.storageGuard.readClarificationFunnelPrompt()}\nDemande ambiguë : ${query.take(1000)}"
             val raw = c.aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, temperature = 0.0, allowLocalFallback = true)
                 .getOrNull()?.text.orEmpty()
             val s = raw.indexOf('{')
@@ -925,7 +920,7 @@ $transcript"""
         }
     }
 
-    fun submitSkillFunnelAnswers(answersSummary: String) {
+    fun submitSkillFunnelAnswers(answersSummary: String, selectedOptionIds: Set<String> = emptySet()) {
         if (_busy.value) return
         funnelHistory += "Réponses utilisateur :\n$answersSummary"
         _chat.update { (it + ChatEntry(true, "Toi (Précision)", answersSummary)).takeLast(40) }
@@ -933,7 +928,7 @@ $transcript"""
             _skillFunnel.value = null
             val merged = "$funnelOriginalQuery\n\nPrécisions choisies :\n$answersSummary"
             funnelHistory.clear()
-            if ("Créer un nouvel outil" in answersSummary) createDynamicSkill(merged)
+            if ("create_tool" in selectedOptionIds) createDynamicSkill(merged)
             else sendChatMessage(merged, bypassClarification = true)
             return
         }
@@ -950,7 +945,8 @@ $transcript"""
             sendChatMessage(merged, bypassClarification = true)
             return
         }
-        activeTaskJob = viewModelScope.launch {
+        forgeJob?.cancel()
+        forgeJob = viewModelScope.launch {
             _busy.value = true; _progressText.value = "Forge de l'outil..."
             c.dynamicFactory.createSkillFromIntent(funnelHistory.joinToString("\n\n")).onSuccess { sk ->
                 funnelHistory.clear(); refreshStagedSkills()
@@ -962,8 +958,28 @@ $transcript"""
 
     fun cancelSkillFunnel() { _skillFunnel.value = null; funnelHistory.clear() }
 
+    /** Live Duplex : conversation vocale continue avec Gemini (Bidi). */
+    fun startLive() {
+        if (_isLive.value) return
+        viewModelScope.launch {
+            _liveStatus.value = "Connexion Live..."
+            c.liveDuplex.start(
+                onStatus = { _liveStatus.value = it; _isLive.value = c.liveDuplex.sessionOpen.get() },
+                onTranscript = { t -> _chat.update { (it + ChatEntry(false, "Laya (Live)", t)).takeLast(40) } }
+            )
+            _isLive.value = c.liveDuplex.sessionOpen.get()
+        }
+    }
+
+    fun stopLive() {
+        c.liveDuplex.stop()
+        _isLive.value = false
+        _liveStatus.value = ""
+    }
+
     private fun advanceSkillFunnel() {
-        activeTaskJob = viewModelScope.launch {
+        forgeJob?.cancel()
+        forgeJob = viewModelScope.launch {
             _busy.value = true; _progressText.value = "Analyse en entonnoir (Macro -> Micro)..."
             val res = c.dynamicFactory.evaluateSkillFunnelStep(funnelHistory.joinToString("\n\n"))
             res.onSuccess { step ->
@@ -983,7 +999,7 @@ $transcript"""
     }
 
     fun syncSkillsFromDisk() { viewModelScope.launch { val cnt = c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills(); _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "$cnt skill(s) mis en staging (approbation requise)." } }
-    fun deleteDynamicSkill(id: String) { viewModelScope.launch { c.db.skillDao().deleteDynamicSkill(id); SkillStagingStore(c.storageGuard).deleteProduction(id); com.bennoura.laya.skills.core.SkillCatalogSeeder.writeToolsDirectoryMarkdown(c.db.skillDao(), c.storageGuard) } }
+    fun deleteDynamicSkill(id: String) { viewModelScope.launch { c.db.skillDao().deleteDynamicSkill(id); SkillStagingStore(c.storageGuard).deleteProduction(id) } }
 
     // Étape 3 — approbation explicite des compétences en staging.
     fun refreshStagedSkills() { viewModelScope.launch { _stagedSkills.value = c.dynamicFactory.listStagedSkills() } }

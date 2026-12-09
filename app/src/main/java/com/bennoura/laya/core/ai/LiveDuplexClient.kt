@@ -28,19 +28,24 @@ class LiveDuplexClient(
 
     @SuppressLint("MissingPermission")
     suspend fun start(onStatus: (String) -> Unit, onTranscript: (String) -> Unit): Boolean = withContext(Dispatchers.IO) {
-        if (sessionOpen.get()) return@withContext true
-        val key = vault.getGeminiApiKeys().firstOrNull() ?: run { onStatus("Aucune clé Gemini"); return@withContext false }
+        // Garde de démarrage atomique : un seul démarrage à la fois.
+        if (!sessionOpen.compareAndSet(false, true)) return@withContext true
+        val key = vault.getGeminiApiKeys().firstOrNull() ?: run { sessionOpen.set(false); onStatus("Aucune clé Gemini"); return@withContext false }
         val spec = discovery.discoverAllModels(key).firstOrNull { "bidiGenerateContent" in it.supportedMethods }
-            ?: run { onStatus("Aucun modèle Live découvert"); return@withContext false }
-        val wsHost = "generativelanguage." + "googleapis.com"
-        val url = "wss://$wsHost/ws/google.ai.generativelanguage.${spec.apiVersion}.GenerativeService.BidiGenerateContent?key=$key"
+            ?: run { sessionOpen.set(false); onStatus("Aucun modèle Live découvert"); return@withContext false }
+        // Hôte dérivé de la découverte, jamais en dur ; chemin du
+        // service Live via la config (`{version}` substitué) ; clé API
+        // dans l'en-tête HTTP x-goog-api-key, jamais dans l'URL.
+        val bidiPath = vault.getLiveBidiServicePath().replace("{version}", spec.apiVersion)
+        if (bidiPath.isBlank()) { sessionOpen.set(false); onStatus("Chemin Live non configuré"); return@withContext false }
+        val url = "wss://${discovery.wsHostFor(spec.apiVersion)}/$bidiPath"
         val outBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setSampleRate(24000).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setBufferSizeInBytes(outBuf.coerceAtLeast(4096)).build().apply { play() }
 
-        ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+        ws = http.newWebSocket(Request.Builder().url(url).header("x-goog-api-key", key).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 sessionOpen.set(true)
                 val persona = runCatching { storageGuard.personaFile.readText(Charsets.UTF_8) }.getOrDefault("").take((spec.inputLimit * 2).coerceAtLeast(512))
