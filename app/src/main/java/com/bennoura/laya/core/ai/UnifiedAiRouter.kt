@@ -397,13 +397,24 @@ class UnifiedAiRouter(
                 put("model", "agnes-video-2.5-flash")
                 put("mode", "text")
                 put("size", "720P")
+                put("aspect_ratio", "9:16")
                 put("seconds", "5")
                 put("n", 1)
                 put("prompt", cleanPrompt.take(500))
             }.toString()
             val rq = Request.Builder().url(createUrl).header("Authorization", "Bearer $agKey")
                 .post(payload.toRequestBody("application/json".toMediaType())).build()
-            val raw = callClient.newCall(rq).execute().use { if (!it.isSuccessful) error("Agnès HTTP ${it.code}: ${it.body?.string()?.take(120)}"); it.body?.string().orEmpty() }
+            var raw = ""
+            for (tryIdx in 1..6) {
+                val (cCode, cBody) = callClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() }
+                if (cCode in 200..299) { raw = cBody; break }
+                if (cCode == 503 && "video_queue_full" in cBody && tryIdx < 6) {
+                    onProgress?.invoke("File GPU Agnès pleine (tentative $tryIdx/6)...")
+                    delay(5_000L)
+                    continue
+                }
+                error("Agnès HTTP $cCode: ${cBody.take(120)}")
+            }
             val root = json.parseToJsonElement(raw).jsonObject
             var vUrl = Regex("""https://[^"'\s]+\.(?:mp4|webm|mov)[^"'\s]*""").find(raw)?.value
                 ?: root["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
