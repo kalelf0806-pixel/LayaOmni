@@ -686,7 +686,7 @@ class UnifiedAiRouter(
                 val w = (lastPollinationsCallMs + 5_500L - System.currentTimeMillis()).coerceAtLeast(0L)
                 if (w > 0L) delay(w); lastPollinationsCallMs = System.currentTimeMillis()
                 onProgress?.invoke("Pollinations ($pm)...")
-                val url = "https://image." + "pollinations.ai/prompt/${URLEncoder.encode(prompt.take(350), "UTF-8")}?model=$pm&width=768&height=768&seed=${sd % 999999}&nologo=true&private=true"
+                val url = "https://gen." + "pollinations.ai/image/${URLEncoder.encode(prompt.take(350), "UTF-8")}?model=flux&width=768&height=768&seed=${sd % 999999}&nologo=true"
                 runCatching {
                     callClient.newCall(Request.Builder().url(url).header("User-Agent", "LayaOmni/1.0").apply { vault.getPollinationsKey().takeIf { it.isNotBlank() }?.let { header("Authorization", "Bearer $it") } }.build()).execute().use { r ->
                         if (!r.isSuccessful) error("HTTP ${r.code}")
@@ -766,7 +766,9 @@ class UnifiedAiRouter(
 
     private suspend fun generateViaHfInference(promptText: String): Result<File> = runCatching {
         val tok = vault.getHfTokens().firstOrNull() ?: error("HF_TOKENS absent")
-        val b = callClient.newCall(Request.Builder().url("https://router.huggingface." + "co/hf-inference/models/black-forest-labs/FLUX.1-schnell").header("Authorization", "Bearer $tok").post(buildJsonObject { put("inputs", promptText) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("HF API ${it.code}"); it.body?.bytes() ?: error("HF vide") }
+        val raw = callClient.newCall(Request.Builder().url("https://router.huggingface." + "co/nscale/v1/images/generations").header("Authorization", "Bearer $tok").post(buildJsonObject { put("model", "black-forest-labs/FLUX.1-schnell"); put("prompt", promptText); put("response_format", "b64_json") }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("HF API ${it.code}"); it.body?.string().orEmpty() }
+        val b64 = json.parseToJsonElement(raw).jsonObject["data"]?.jsonArray?.firstOrNull()?.jsonObject?.get("b64_json")?.jsonPrimitive?.contentOrNull ?: error("HF b64 absent")
+        val b = Base64.decode(b64, Base64.DEFAULT)
         if (b.size < 1500) error("HF petit")
         File(vault.imagesDir(), "img_${System.currentTimeMillis()}_hfapi.jpg").apply { writeBytes(b) }
     }
