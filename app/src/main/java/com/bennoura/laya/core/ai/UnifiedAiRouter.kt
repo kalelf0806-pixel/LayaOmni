@@ -59,7 +59,9 @@ class UnifiedAiRouter(
     private val quotaDao: AiQuotaDao,
     private val discovery: DynamicModelDiscovery,
     private val localGemma: LocalGemmaEngine,
-    private val logger: LayaLogger? = null
+    private val logger: LayaLogger? = null,
+    /** ÉTAPE 6 — moteur algorithmique local (0 token), vérifié AVANT le cloud. */
+    private val algorithmicMatcher: AlgorithmicSkillMatcher? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val pacificZone = ZoneId.of("America/Los_Angeles")
@@ -124,6 +126,24 @@ class UnifiedAiRouter(
             else -> ModelNature.TEXT_CHAT
         }
         var effectivePreferQuality = (mode == AiMode.HIGH_QUALITY)
+
+        // ÉTAPE 6 — PIPELINE ALGORITHMIQUE D'ABORD : avant tout appel au
+        // modèle décisionnel Cloud (Gemini Decision), le moteur local
+        // vérifie si une compétence VALIDÉE (APPROVED) répond à la
+        // demande. S'il trouve une correspondance nette, on dispatche
+        // directement, sans dépenser un seul token cloud. Le cloud
+        // n'arbitre que si la capacité locale manque réellement.
+        if (enableOrchestrator && routableTools.isNotEmpty() && routedNature == ModelNature.TEXT_CHAT && !jsonOutput && mode == AiMode.FAST_ECONOMY && hintQ.isNotBlank()) {
+            val algoMatch = runCatching {
+                algorithmicMatcher?.match(hintQ, vault.getPinnedSkillIds())
+            }.getOrNull()
+            if (algoMatch != null) {
+                onProgress?.invoke("Décision algorithmique locale → ${algoMatch.skillId} (0 token)...")
+                return@withContext Result.success(
+                    RouterResponse("", "Algorithmic Local (0-Token)", skillDispatchId = algoMatch.skillId)
+                )
+            }
+        }
 
         val chosenOrchestrator = vault.getOrchestratorModelId()
         var preferHighRpd = false

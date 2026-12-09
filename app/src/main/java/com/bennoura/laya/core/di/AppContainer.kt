@@ -3,6 +3,8 @@ package com.bennoura.laya.core.di
 import android.content.Context
 import com.bennoura.laya.core.ai.*
 import com.bennoura.laya.core.db.*
+import com.bennoura.laya.core.robot.RobotBody
+import com.bennoura.laya.core.robot.android.AndroidRobotBody
 import com.bennoura.laya.core.hardware.HardwareProfiler
 import com.bennoura.laya.core.pdf.NativePdfRenderer
 import com.bennoura.laya.core.security.SecretVault
@@ -38,15 +40,20 @@ class AppContainer(context: Context) {
     val storageGuard = StorageGuard(appContext)
     val logger = LayaLogger(storageGuard)
     val vault = SecretVault(appContext, storageGuard)
+    val backupRestore = BackupRestore(storageGuard, vault)
     val voiceEngine = VoiceBriefingEngine(appContext)
     val speechHelper = SpeechListenHelper(appContext)
     val wavRecorder = WavAudioRecorder(appContext)
     val db = LayaDatabase.build(appContext, storageGuard)
     val offlineReader = OfflineVaultReader()
     val discovery = DynamicModelDiscovery(httpClient, storageGuard)
-    val hardwareProfiler = HardwareProfiler(appContext, httpClient)
-    val localGemma = LocalGemmaEngine(appContext, vault, hardwareProfiler, logger)
-    val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma, logger)
+    val hardwareProfiler = HardwareProfiler(appContext, httpClient, storageGuard, vault.getNpuSocFolders())
+    val localGemma = LocalGemmaEngine(appContext, vault, hardwareProfiler, logger, storageGuard)
+    // ÉTAPE 6 — décision algorithmique locale, vérifiée avant le cloud.
+    val skillMatcher = AlgorithmicSkillMatcher(db.skillDao(), storageGuard)
+    val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma, logger, skillMatcher)
+    // ÉTAPE 6 — corps Plug-and-Play : le cerveau ne parle qu'aux contrats.
+    val robotBody: RobotBody = AndroidRobotBody(voiceEngine, wavRecorder, storageGuard)
     val pdfRenderer = NativePdfRenderer(appContext)
     val legacyImporter = LegacyImporter(appContext, pdfRenderer, db.careerProfileDao(), db.jobDao())
     val jobRadarEngine = JobRadarEngine(httpClient, db.jobDao(), vault)
@@ -92,6 +99,9 @@ class AppContainer(context: Context) {
         // faire crasher l'application — chaque étape est isolée.
         appScope.launch {
             runCatching { storageGuard.cleanOrphanedTempFiles() }
+            // Auto-restauration (lecture seule) AVANT l'import emploi :
+            // base médicale, corpus, suivi CSV et clés de la sauvegarde.
+            runCatching { backupRestore.restoreIfNeeded() }
             runCatching { SkillCatalogSeeder.seedIfEmpty(db.skillDao(), storageGuard) }
             runCatching { dynamicFactory.syncSkillsFromDisk() }
             runCatching { legacyImporter.autoImportFromEmploiDirIfNeeded(storageGuard.emploiDir) }

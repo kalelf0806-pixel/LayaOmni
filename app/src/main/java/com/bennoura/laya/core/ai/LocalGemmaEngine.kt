@@ -3,12 +3,12 @@ package com.bennoura.laya.core.ai
 import android.content.Context
 import android.os.Build
 import android.os.Environment
-import android.os.PowerManager
 import com.bennoura.laya.core.hardware.HardwareProfiler
 import com.bennoura.laya.core.security.LocalBackendChoice
 import com.bennoura.laya.core.security.LocalLlmConfig
 import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.LayaLogger
+import com.bennoura.laya.core.storage.StorageGuard
 import com.google.ai.edge.litertlm.*
 import kotlinx.coroutines.*
 import java.io.File
@@ -22,7 +22,8 @@ class LocalGemmaEngine(
     context: Context,
     private val vault: SecretVault,
     private val profiler: HardwareProfiler,
-    private val logger: LayaLogger
+    private val logger: LayaLogger,
+    private val storageGuard: StorageGuard? = null
 ) {
     private val appContext = context.applicationContext
     private val singleDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
@@ -52,18 +53,29 @@ class LocalGemmaEngine(
         }
 
         val cfg = vault.getLocalLlmConfig()
-        val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
-        val isHot = pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+        // ÉTAPE 5 — capacité 100 % dynamique : aucune limite fixe.
+        // Tokens, images et budget prompt sont calculés à partir de la
+        // RAM libre, des cœurs, du niveau thermique, de la taille du
+        // modèle et du backend actif (voir HardwareProfiler).
+        val capacity = profiler.computeCapacity(modelPath, cfg.backend, cfg)
+        val isHot = capacity.thermalDerate < 0.5f
 
         val imgCount = attachments.count { it.kind == AttachmentKind.IMAGE }
-        val maxLocalImages = ((cfg.maxNumTokens - 512) / 260).coerceAtLeast(0).coerceAtMost(5)
+        val maxLocalImages = capacity.maxImages
         if (imgCount > maxLocalImages) {
             return@withContext Result.failure(
-                IllegalStateException("Mode Local (${cfg.maxNumTokens} tokens Système) limité à $maxLocalImages image(s) max ($imgCount envoyée(s)). Passe en mode Cloud ou réduis le nombre d'images.")
+                IllegalStateException("Mode Local (${capacity.reason}) limité à $maxLocalImages image(s) max ($imgCount envoyée(s)). Passe en mode Cloud ou réduis le nombre d'images.")
             )
         }
-        val mediaTokensEst = attachments.size * 260
-        val safeChars = minOf(cfg.maxPromptChars, ((cfg.maxNumTokens - 350 - mediaTokensEst).coerceAtLeast(256)) * 2)
+        // Gemma-3 : l'encodeur vision produit 256 tokens par image
+        // (constante d'architecture du modèle, pas un plafond arbitraire).
+        val mediaTokensEst = attachments.size * 256
+        // Réserve système = 25 % du budget tokens ; prompt = 2 car./token.
+        val systemReserveTokens = capacity.maxTokens / 4
+        val safeChars = minOf(
+            capacity.maxPromptChars,
+            ((capacity.maxTokens - systemReserveTokens - mediaTokensEst).coerceAtLeast(256)) * 2
+        )
 
         for (attempt in 1..2) {
             val res = runCatching {
@@ -108,7 +120,7 @@ class LocalGemmaEngine(
                 val reply = if (keepConversation && imgCount == 0) conv.sendMessage(Contents.of(parts)).toString().trim()
                 else conv.use { it.sendMessage(Contents.of(parts)).toString().trim() }
 
-                if (isHot) unloadInternal() else scheduleAutoUnload(cfg.autoUnloadSec)
+                if (isHot) unloadInternal() else scheduleAutoUnload(capacity.autoUnloadSec)
                 LocalGenerationResult(reply.ifBlank { error("Réponse vide du modèle local.") }, backendLabel, isHot)
             }
 
@@ -133,8 +145,12 @@ class LocalGemmaEngine(
     }
 
     private fun ensureLoaded(modelPath: String, cfg: LocalLlmConfig, needVision: Boolean): Pair<Engine, String> {
-        val sig = "$modelPath|${cfg.backend}|${cfg.maxNumTokens}|v=$needVision"
-        if (engine != null && (loadedSignature == sig || (!needVision && loadedSignature?.startsWith("$modelPath|${cfg.backend}|${cfg.maxNumTokens}|") == true))) {
+        // ÉTAPE 5 — la signature suit la capacité dynamique : si la RAM
+        // ou la température change, le moteur est rechargé avec le bon
+        // budget de tokens et d'images.
+        val capacity = profiler.computeCapacity(modelPath, cfg.backend, cfg)
+        val sig = "$modelPath|${cfg.backend}|${capacity.maxTokens}|img=${capacity.maxImages}|v=$needVision"
+        if (engine != null && (loadedSignature == sig || (!needVision && loadedSignature?.startsWith("$modelPath|${cfg.backend}|${capacity.maxTokens}|") == true))) {
             if (!needVision || loadedHasVision) return engine!! to activeBackendLabel
         }
         unloadInternal()
@@ -155,19 +171,27 @@ class LocalGemmaEngine(
             }
         }
 
+        // Cache LiteRT : dossier du modèle si inscriptible, sinon le
+        // dossier Temp de Download/LayaOmni (cache transitoire du moteur,
+        // pas des données utilisateur). Le cacheDir Android n'est plus
+        // qu'un dernier repli si le stockage n'est pas prêt.
         val modelDir = File(modelPath).parentFile
-        val cachePath = if (modelDir != null && modelDir.canWrite()) modelDir.absolutePath else appContext.cacheDir.absolutePath
+        val cachePath = when {
+            modelDir != null && modelDir.canWrite() -> modelDir.absolutePath
+            storageGuard?.isStorageReady == true -> storageGuard.tempDir.absolutePath
+            else -> appContext.cacheDir.absolutePath
+        }
 
         for ((backend, label) in candidates) {
-            // 1. Vision GPU + Audio CPU + maxNumImages = 5
+            // 1. Vision GPU + Audio CPU + maxNumImages dynamique
             val mmGpu = Engine(
                 EngineConfig(
                     modelPath = modelPath,
                     backend = backend,
                     visionBackend = Backend.GPU(),
                     audioBackend = Backend.CPU(),
-                    maxNumTokens = cfg.maxNumTokens,
-                    maxNumImages = 5,
+                    maxNumTokens = capacity.maxTokens,
+                    maxNumImages = capacity.maxImages,
                     cacheDir = cachePath
                 )
             )
@@ -176,15 +200,15 @@ class LocalGemmaEngine(
                 return mmGpu to activeBackendLabel
             }
 
-            // 2. Vision CPU + Audio CPU + maxNumImages = 5 (plus fiable quand le decoder prend deja la VRAM GPU)
+            // 2. Vision CPU + Audio CPU + maxNumImages dynamique (plus fiable quand le decoder prend deja la VRAM GPU)
             val mmCpu = Engine(
                 EngineConfig(
                     modelPath = modelPath,
                     backend = backend,
                     visionBackend = Backend.CPU(),
                     audioBackend = Backend.CPU(),
-                    maxNumTokens = cfg.maxNumTokens,
-                    maxNumImages = 5,
+                    maxNumTokens = capacity.maxTokens,
+                    maxNumImages = capacity.maxImages,
                     cacheDir = cachePath
                 )
             )
@@ -195,7 +219,7 @@ class LocalGemmaEngine(
 
             // 3. Repli Texte seul uniquement si l'utilisateur n'envoie pas d'image
             if (!needVision) {
-                val textOnly = Engine(EngineConfig(modelPath = modelPath, backend = backend, maxNumTokens = cfg.maxNumTokens, cacheDir = cachePath))
+                val textOnly = Engine(EngineConfig(modelPath = modelPath, backend = backend, maxNumTokens = capacity.maxTokens, cacheDir = cachePath))
                 if (runCatching { textOnly.initialize() }.isSuccess) {
                     engine = textOnly; loadedSignature = sig; loadedHasVision = false; activeBackendLabel = label
                     return textOnly to label

@@ -67,7 +67,10 @@ data class LayaSettings(
     // Étape 3 — anti-SSRF : domaines autorisés pour les workflows dynamiques.
     val allowedSkillHosts: List<String> = emptyList(),
     val allowHttpForSkills: Boolean = false,
-    val allowPrivateNetworkForSkills: Boolean = false
+    val allowPrivateNetworkForSkills: Boolean = false,
+    // Étape 5 — correspondance SoC -> dossier de binaires NPU (QNN).
+    // Table de compatibilité des binaires, pas un palier de capacité.
+    val npuSocFolders: Map<String, String> = emptyMap()
 )
 
 class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard) {
@@ -109,6 +112,17 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
             val arr: JSONArray = obj.optJSONArray(key) ?: return emptyList()
             return (0 until arr.length()).mapNotNull { i -> arr.optString(i, "").takeIf { it.isNotBlank() } }
         }
+        fun strMap(key: String): Map<String, String> {
+            val o: JSONObject = obj.optJSONObject(key) ?: return emptyMap()
+            val out = mutableMapOf<String, String>()
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = o.optString(k, "")
+                if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+            }
+            return out
+        }
         val base = LayaSettings()
         return LayaSettings(
             groqBaseUrl = str("groqBaseUrl", base.groqBaseUrl),
@@ -143,7 +157,8 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
             llmMaxUnloadSec = intVal("llmMaxUnloadSec", base.llmMaxUnloadSec),
             allowedSkillHosts = strList("allowedSkillHosts"),
             allowHttpForSkills = boolVal("allowHttpForSkills", base.allowHttpForSkills),
-            allowPrivateNetworkForSkills = boolVal("allowPrivateNetworkForSkills", base.allowPrivateNetworkForSkills)
+            allowPrivateNetworkForSkills = boolVal("allowPrivateNetworkForSkills", base.allowPrivateNetworkForSkills),
+            npuSocFolders = strMap("npuSocFolders")
         )
     }
 
@@ -181,6 +196,7 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
         put("allowedSkillHosts", JSONArray(s.allowedSkillHosts))
         put("allowHttpForSkills", s.allowHttpForSkills)
         put("allowPrivateNetworkForSkills", s.allowPrivateNetworkForSkills)
+        put("npuSocFolders", JSONObject(s.npuSocFolders))
     }
 
     /** Valeurs par défaut lues depuis l'asset. Jamais de valeurs codées en dur ici. */

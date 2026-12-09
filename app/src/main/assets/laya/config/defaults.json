@@ -41,8 +41,20 @@
   "llmTemperature": 0.2,
   "llmTopK": 40,
   "llmTopP": 0.95,
-  "medicalDbPath": "/storage/emulated/0/Download/BDDs/medical_fts.db",
+  "medicalDbPath": "/storage/emulated/0/Download/LayaOmni/Memoire/medical_fts.db",
   "memoryEnabled": false,
+  "npuSocFolders": {
+    "KALAMA": "sm8550",
+    "LAHAINA": "sm8350",
+    "PINEAPPLE": "sm8650",
+    "SM8350": "sm8350",
+    "SM8450": "sm8450",
+    "SM8475": "sm8450",
+    "SM8550": "sm8550",
+    "SM8650": "sm8650",
+    "SM8750": "sm8650",
+    "TARO": "sm8450"
+  },
   "openRouterBaseUrl": "https://openrouter.ai/api/v1",
   "orchestratorModelId": "",
   "pinnedSkillIds": [

@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.PowerManager
 import com.bennoura.laya.core.security.LocalBackendChoice
 import com.bennoura.laya.core.security.LocalLlmConfig
+import com.bennoura.laya.core.storage.StorageGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -16,6 +17,43 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+
+/**
+ * Capacité d'inférence locale calculée dynamiquement — ÉTAPE 5.
+ *
+ * AUCUN palier fixe (plus de `when { availMb < 3500 -> 768 ... }`, plus
+ * de liste de SoC « chauds ») : chaque limite est une fonction des
+ * métriques mesurées au moment de l'appel :
+ * - RAM libre ([ActivityManager.MemoryInfo.availMem]),
+ * - nombre de cœurs ([Runtime.availableProcessors]),
+ * - niveau thermique ([PowerManager.currentThermalStatus], 0..5),
+ * - taille du fichier modèle (poids quantifiés ≈ empreinte mémoire),
+ * - backend actif et configuration demandée (plafonds utilisateur).
+ *
+ * Modèle de calcul (documenté, pas arbitraire) :
+ * - `thermalDerate = 1 - 0.18 * thermalLevel`, borné à [0.1, 1.0] :
+ *   chaque cran thermique Android réduit la capacité de 18 %.
+ * - Cache KV : on estime ~2 octets par Mo de poids + 2 Ko de plancher
+ *   par token (le cache KV croît avec la taille du modèle) ; le budget
+ *   KV est 40 % de la RAM libre.
+ * - Vision : chaque image coûte ~10 % de la taille du modèle (encodeur
+ *   vision) + 32 Mo de tenseurs ; le budget vision est 30 % de la RAM
+ *   libre. Le nombre d'images n'est donc plus plafonné à 5 : il suit
+ *   la RAM, le modèle et la température.
+ * - `autoUnloadSec` : le délai de déchargement se raccourcit avec la
+ *   chaleur (déchargement plus tôt quand le téléphone chauffe).
+ */
+data class DynamicCapacity(
+    val maxTokens: Int,
+    val maxPromptChars: Int,
+    val maxImages: Int,
+    val autoUnloadSec: Int,
+    val thermalDerate: Float,
+    val kvBytesPerToken: Long,
+    val ramBudgetMb: Long,
+    val backend: LocalBackendChoice,
+    val reason: String
+)
 
 data class HardwareReport(
     val modelName: String,
@@ -32,23 +70,113 @@ data class HardwareReport(
     val installedNpuLibs: List<String>,
     val hasQualcommDispatchLib: Boolean,
     val recommendedConfig: LocalLlmConfig,
+    val capacity: DynamicCapacity,
     val adviceSummary: String
 )
 
-class HardwareProfiler(context: Context, private val http: OkHttpClient) {
+class HardwareProfiler(
+    context: Context,
+    private val http: OkHttpClient,
+    private val storageGuard: StorageGuard? = null,
+    private val npuSocFolders: Map<String, String> = emptyMap()
+) {
     private val appContext = context.applicationContext
     private val json = Json { ignoreUnknownKeys = true }
-    val npuLibsDir: File = File(appContext.filesDir, "npu_libs").apply { mkdirs() }
+
+    /**
+     * Binaires NPU (QNN) — ÉTAPE 5 : stockés dans
+     * `Download/LayaOmni/System/npu_libs/` quand le stockage est prêt.
+     * Le repli `filesDir` ne sert que si aucun StorageGuard n'est fourni
+     * (construction hors conteneur) ; dans l'application, c'est toujours
+     * le dossier Download qui est utilisé.
+     */
+    val npuLibsDir: File = if (storageGuard != null) {
+        File(storageGuard.systemDir, "npu_libs")
+    } else {
+        File(appContext.filesDir, "npu_libs")
+    }
+
+    private fun memoryInfo(): ActivityManager.MemoryInfo {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        return ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+    }
+
+    private fun thermalLevel(): Int {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.currentThermalStatus
+    }
+
+    fun thermalDerate(level: Int): Float = (1.0f - 0.18f * level).coerceIn(0.1f, 1.0f)
+
+    /**
+     * Calcule la capacité d'inférence pour un modèle et une configuration
+     * donnés, à partir des métriques réelles mesurées maintenant.
+     * `modelPath = null` : capacité générique (sans poids de modèle).
+     */
+    fun computeCapacity(
+        modelPath: String?,
+        backend: LocalBackendChoice,
+        configured: LocalLlmConfig
+    ): DynamicCapacity {
+        val mi = memoryInfo()
+        val availMb = mi.availMem / 1_048_576L
+        val totalMb = mi.totalMem / 1_048_576L
+        val cores = Runtime.getRuntime().availableProcessors()
+        val thermal = thermalLevel()
+        val derate = thermalDerate(thermal)
+
+        val modelSizeBytes = modelPath?.let { File(it) }
+            ?.takeIf { it.exists() && it.isFile }?.length() ?: 0L
+        val modelSizeMb = modelSizeBytes / 1_048_576L
+
+        // Cache KV : ~2 octets par Mo de poids + 2 Ko de plancher par token.
+        val kvBytesPerToken = (modelSizeMb * 2L + 2048L).coerceAtLeast(2048L)
+        // Budget KV : 40 % de la RAM libre.
+        val ramBudgetMb = (availMb * 0.40).toLong()
+        val maxTokensByRam = ((ramBudgetMb * 1_048_576L) / kvBytesPerToken).toInt()
+        val maxTokens = (minOf(configured.maxNumTokens, maxTokensByRam) * derate)
+            .toInt().coerceAtLeast(256)
+
+        // Prompt : 2 caractères par token en moyenne (estimation prudente
+        // pour le français), borné par le plafond utilisateur.
+        val maxPromptChars = minOf(configured.maxPromptChars, maxTokens * 2).coerceAtLeast(512)
+
+        // Vision : 10 % de la taille du modèle + 32 Mo par image,
+        // budget vision = 30 % de la RAM libre.
+        val perImageBytes = (modelSizeBytes / 10L) + 32L * 1_048_576L
+        val visionBudgetBytes = (availMb * 1_048_576L * 0.30).toLong()
+        val maxImages = ((visionBudgetBytes / perImageBytes).toInt() * derate)
+            .toInt().coerceAtLeast(0)
+
+        // Déchargement : plus tôt quand ça chauffe (délai × derate).
+        val autoUnloadSec = (configured.autoUnloadSec * derate).toInt().coerceAtLeast(15)
+
+        val reason = buildString {
+            append("RAM libre $availMb Mo / $totalMb Mo, $cores cœurs, ")
+            append("thermique $thermal (derate ${"%.2f".format(derate)}), ")
+            append("modèle ${modelSizeMb} Mo, backend $backend -> ")
+            append("$maxTokens tokens, $maxImages image(s), $maxPromptChars car. prompt, ")
+            append("déchargement ${autoUnloadSec}s.")
+        }
+        return DynamicCapacity(
+            maxTokens = maxTokens,
+            maxPromptChars = maxPromptChars,
+            maxImages = maxImages,
+            autoUnloadSec = autoUnloadSec,
+            thermalDerate = derate,
+            kvBytesPerToken = kvBytesPerToken,
+            ramBudgetMb = ramBudgetMb,
+            backend = backend,
+            reason = reason
+        )
+    }
 
     fun inspect(): HardwareReport {
-        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val mi = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val mi = memoryInfo()
         val totalMb = mi.totalMem / 1_048_576L
         val availMb = mi.availMem / 1_048_576L
-
-        val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
-        val thermalLevel = pm.currentThermalStatus
-        val thermalLabel = when (thermalLevel) {
+        val thermal = thermalLevel()
+        val thermalLabel = when (thermal) {
             PowerManager.THERMAL_STATUS_NONE -> "Normal (Frais)"
             PowerManager.THERMAL_STATUS_LIGHT -> "Tiède (Léger)"
             PowerManager.THERMAL_STATUS_MODERATE -> "Chaud (Modéré)"
@@ -64,13 +192,11 @@ class HardwareProfiler(context: Context, private val http: OkHttpClient) {
         val hasOpenCl = File("/vendor/lib64/libOpenCL.so").exists() || File("/system/vendor/lib64/libOpenCL.so").exists()
         val hasCdsp = File("/vendor/lib64/libcdsprpc.so").exists() || File("/system/vendor/lib64/libcdsprpc.so").exists()
 
-        val suggestedFolder = when {
-            "SM8350" in socUpper || "LAHAINA" in socUpper -> "sm8350"
-            "SM8450" in socUpper || "SM8475" in socUpper || "TARO" in socUpper -> "sm8450"
-            "SM8550" in socUpper || "KALAMA" in socUpper -> "sm8550"
-            "SM8650" in socUpper || "SM8750" in socUpper || "PINEAPPLE" in socUpper -> "sm8650"
-            else -> null
-        }
+        // Dossier de binaires NPU : table de compatibilité externalisée
+        // dans defaults.json / laya_settings.json (npuSocFolders),
+        // pas un palier de capacité.
+        val suggestedFolder = npuSocFolders.entries
+            .firstOrNull { (key, _) -> key.uppercase() in socUpper }?.value
 
         val installed = npuLibsDir.listFiles()?.filter { it.isFile && it.extension == "so" }?.map { it.name }?.sorted().orEmpty()
         val hasDispatch = File(npuLibsDir, "libLiteRtDispatch_Qualcomm.so").exists() ||
@@ -84,29 +210,22 @@ class HardwareProfiler(context: Context, private val http: OkHttpClient) {
             else -> LocalBackendChoice.CPU
         }
 
-        // Calcul dynamique anti-crash RAM & anti-chauffe
-        val isHotSoc = "SM8350" in socUpper || "LAHAINA" in socUpper || "SM8450" in socUpper
-        val safeTokens = when {
-            availMb < 3500 -> 768
-            availMb < 5200 || isHotSoc -> 2048
-            availMb < 8000 -> 2048
-            else -> 4096
-        }
-        val safePromptChars = when {
-            availMb < 3500 -> 3000
-            availMb < 5200 || isHotSoc -> 4500
-            else -> 8000
-        }
-        val safeUnloadSec = if (isHotSoc || thermalLevel >= PowerManager.THERMAL_STATUS_MODERATE) 60 else 180
-
+        // Recommandation = capacité dynamique calculée maintenant, sans
+        // modèle (capacité générique), plafonnée par la configuration
+        // standard de l'application (LocalLlmConfig par défaut).
+        val capacity = computeCapacity(
+            modelPath = null,
+            backend = recBackend,
+            configured = LocalLlmConfig(backend = recBackend)
+        )
         val recCfg = LocalLlmConfig(
             backend = recBackend,
-            maxNumTokens = safeTokens,
-            maxPromptChars = safePromptChars,
+            maxNumTokens = capacity.maxTokens,
+            maxPromptChars = capacity.maxPromptChars,
             temperature = 0.2f,
             topK = 40,
             topP = 0.95f,
-            autoUnloadSec = safeUnloadSec
+            autoUnloadSec = capacity.autoUnloadSec
         )
 
         val advice = buildString {
@@ -115,9 +234,7 @@ class HardwareProfiler(context: Context, private val http: OkHttpClient) {
             if (!hasDispatch) {
                 append("NPU désactivé par sécurité (libLiteRtDispatch_Qualcomm.so manquante ; GPU OpenCL recommandé). ")
             }
-            if (isHotSoc) {
-                append("Snapdragon 888/8G1 détecté : contexte plafonné à $safeTokens tokens et déchargement ${safeUnloadSec}s pour éviter la chauffe et le swap.")
-            }
+            append(capacity.reason)
         }
 
         return HardwareReport(
@@ -130,11 +247,12 @@ class HardwareProfiler(context: Context, private val http: OkHttpClient) {
             hasOpenCl = hasOpenCl,
             hasCdspRpc = hasCdsp,
             thermalStatusLabel = thermalLabel,
-            thermalLevel = thermalLevel,
+            thermalLevel = thermal,
             suggestedNpuFolder = suggestedFolder,
             installedNpuLibs = installed,
             hasQualcommDispatchLib = hasDispatch,
             recommendedConfig = recCfg,
+            capacity = capacity,
             adviceSummary = advice
         )
     }

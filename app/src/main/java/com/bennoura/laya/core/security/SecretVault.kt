@@ -87,6 +87,10 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun isPrivateNetworkAllowedForSkills(): Boolean =
         runCatching { settingsStore.load().allowPrivateNetworkForSkills }.getOrDefault(false)
 
+    /** Correspondance SoC -> dossier de binaires NPU (Étape 5, externalisée). */
+    fun getNpuSocFolders(): Map<String, String> =
+        runCatching { settingsStore.load().npuSocFolders }.getOrDefault(emptyMap())
+
     // ------------------------------------------------------------------
     // Coffre chiffré (AndroidKeystore, AES-GCM) — seule source à l'exécution
     // ------------------------------------------------------------------
@@ -151,8 +155,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         Triple("segmind.txt", "segmind_key", false)
     )
 
-    private fun readImportKeyLines(fileName: String): List<String> = runCatching {
-        val dir = storageGuard.keysImportDir
+    private fun readKeyLinesFromDir(dir: File, fileName: String): List<String> = runCatching {
         val exact = File(dir, fileName)
         val target = if (exact.exists() && exact.canRead()) exact
         else dir.listFiles()?.firstOrNull { it.isFile && it.name.equals(fileName, ignoreCase = true) }
@@ -162,13 +165,29 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
             .filter { it.isNotBlank() && !it.startsWith("#") }
     }.getOrDefault(emptyList())
 
-    private fun importKeysFromKeysDir(): SecretImportReport {
+    /**
+     * Import des clés depuis un dossier `Keys/`.
+     *
+     * - `wipe = true` (par défaut) : les fichiers en clair sont effacés
+     *   après import — c'est le cas des fichiers déposés temporairement
+     *   dans `Download/LayaOmni/Keys/`.
+     * - `wipe = false` : lecture seule, rien n'est effacé — c'est le cas
+     *   de `Download/Sauvegarde_pour_Laya/Keys/` (auto-restauration).
+     * - `onlyIfAbsent = true` : une clé déjà présente dans le coffre
+     *   n'est jamais écrasée (la sauvegarde ne fait que combler les
+     *   manques) ; les clés multi-tokens (HF, Gemini) sont fusionnées
+     *   par union, sans doublon.
+     */
+    private fun importKeysFromKeysDir(
+        dir: File = storageGuard.keysImportDir,
+        wipe: Boolean = true,
+        onlyIfAbsent: Boolean = false
+    ): SecretImportReport {
         val imported = mutableListOf<String>()
         val wiped = mutableListOf<String>()
-        val dir = storageGuard.keysImportDir
         if (!dir.exists()) return SecretImportReport()
         for ((fileName, vaultKey, multi) in keyImportMap) {
-            val lines = readImportKeyLines(fileName)
+            val lines = readKeyLinesFromDir(dir, fileName)
             if (lines.isEmpty()) continue
             if (multi) {
                 val tokens = lines.flatMap { it.split(Regex("[,;\\s]+")) }
@@ -181,6 +200,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
                     imported += vaultKey
                 }
             } else {
+                if (onlyIfAbsent && hasSecret(vaultKey)) continue
                 val value = lines.firstOrNull().orEmpty()
                 if (value.isNotBlank()) {
                     // Un fichier déposé explicitement fait foi (rotation de clé).
@@ -188,12 +208,54 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
                     imported += vaultKey
                 }
             }
-            // Effacement sécurisé du fichier en clair, que l'import ait réussi ou non.
-            val target = File(dir, fileName).takeIf { it.exists() }
-                ?: dir.listFiles()?.firstOrNull { it.isFile && it.name.equals(fileName, ignoreCase = true) }
-            if (target != null && storageGuard.secureWipe(target)) wiped += target.name
+            if (wipe) {
+                // Effacement sécurisé du fichier en clair, que l'import ait réussi ou non.
+                val target = File(dir, fileName).takeIf { it.exists() }
+                    ?: dir.listFiles()?.firstOrNull { it.isFile && it.name.equals(fileName, ignoreCase = true) }
+                if (target != null && storageGuard.secureWipe(target)) wiped += target.name
+            }
         }
-        return SecretImportReport(importedKeys = imported, wipedFiles = wiped)
+        // Cas spécial Gemini : le fichier peut être sans extension (`Gemini`,
+        // `Gemini.txt`) ou un DOSSIER `Gemini/` contenant plusieurs clés.
+        val geminiKeys = collectGeminiKeys(dir)
+        if (geminiKeys.isNotEmpty()) {
+            val merged = (getSecret("gemini_api_keys").orEmpty()
+                .split(Regex("[,;\\r\\n\\s]+")).map { it.trim() }.filter { it.isNotBlank() } + geminiKeys)
+                .distinct()
+            putSecret("gemini_api_keys", merged.joinToString(","))
+            imported += "gemini_api_keys"
+            if (wipe) {
+                listOf("Gemini", "Gemini.txt").forEach { name ->
+                    val t = File(dir, name).takeIf { it.exists() }
+                        ?: dir.listFiles()?.firstOrNull { it.isFile && it.name.equals(name, ignoreCase = true) }
+                    if (t != null && storageGuard.secureWipe(t)) wiped += t.name
+                }
+                dir.listFiles()?.firstOrNull { it.isDirectory && it.name.equals("Gemini", ignoreCase = true) }
+                    ?.let { geminiDir ->
+                        geminiDir.listFiles()?.forEach { f ->
+                            if (f.isFile && storageGuard.secureWipe(f)) wiped += "Gemini/${f.name}"
+                        }
+                        runCatching { geminiDir.delete() }
+                    }
+            }
+        }
+        return SecretImportReport(importedKeys = imported.distinct(), wipedFiles = wiped)
+    }
+
+    /** Collecte les clés Gemini depuis un fichier `Gemini[.txt]` ou un dossier `Gemini/`. */
+    private fun collectGeminiKeys(dir: File): List<String> {
+        val keys = mutableListOf<String>()
+        fun addLines(lines: List<String>) {
+            keys += lines.flatMap { it.split(Regex("[,;\\s]+")) }.map { it.trim() }.filter { it.isNotBlank() }
+        }
+        addLines(readKeyLinesFromDir(dir, "Gemini"))
+        addLines(readKeyLinesFromDir(dir, "Gemini.txt"))
+        val geminiDir = dir.listFiles()?.firstOrNull { it.isDirectory && it.name.equals("Gemini", ignoreCase = true) }
+        geminiDir?.listFiles()?.filter { it.isFile }?.forEach { f ->
+            addLines(runCatching { f.readLines(Charsets.UTF_8) }.getOrDefault(emptyList())
+                .map { it.trim() }.filter { it.isNotBlank() && !it.startsWith("#") })
+        }
+        return keys.distinct()
     }
 
     /** Clés de `config_laya.txt` -> clés du coffre. */
@@ -218,8 +280,22 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         "AGNES_KEY" to "agnes_key"
     )
 
-    private fun importLegacyConfigTxt(): SecretImportReport {
-        val file = storageGuard.legacyConfigTxtFile
+    /**
+     * Import d'un `config_laya.txt`.
+     *
+     * - Par défaut : le fichier de `Download/LayaOmni/`, effacé après
+     *   migration (même en cas d'erreur de parsing partielle : les
+     *   valeurs déjà lues sont dans le coffre).
+     * - `wipe = false` + `onlyIfAbsent = true` : lecture seule de la
+     *   sauvegarde (`Sauvegarde_pour_Laya/config_laya.txt`), sans jamais
+     *   écraser une clé déjà dans le coffre ; les paramètres non secrets
+     *   ne sont appliqués que s'ils sont encore vides.
+     */
+    private fun importLegacyConfigTxt(
+        file: File = storageGuard.legacyConfigTxtFile,
+        wipe: Boolean = true,
+        onlyIfAbsent: Boolean = false
+    ): SecretImportReport {
         if (!file.exists() || !file.canRead()) return SecretImportReport()
         val importedKeys = mutableListOf<String>()
         val importedSettings = mutableListOf<String>()
@@ -230,51 +306,95 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
 
             for ((configKey, vaultKey) in legacyConfigSecretKeys) {
                 val value = map[configKey]?.takeIf { it.isNotBlank() } ?: continue
+                if (vaultKey == "hf_tokens") {
+                    // Tokens additifs : fusion par union, sans doublon.
+                    val merged = (getSecret(vaultKey).orEmpty()
+                        .split(Regex("[,;\\r\\n\\s]+")).map { it.trim() }.filter { it.isNotBlank() } +
+                        value.split(Regex("[,;\\s]+")).map { it.trim() }.filter { it.isNotBlank() })
+                        .distinct()
+                    if (merged.isNotEmpty()) {
+                        putSecret(vaultKey, merged.joinToString(","))
+                        importedKeys += vaultKey
+                    }
+                    continue
+                }
+                if (onlyIfAbsent && hasSecret(vaultKey)) continue
                 putSecret(vaultKey, value)
                 importedKeys += vaultKey
             }
             // AGNES_BASE_URL était stockée (à tort) comme secret : elle migre
             // vers les paramètres non secrets, puis le secret est supprimé.
             map["AGNES_BASE_URL"]?.takeIf { it.isNotBlank() }?.let { url ->
-                settingsStore.update { it.copy(agnesBaseUrl = url) }
-                importedSettings += "agnesBaseUrl"
+                if (!onlyIfAbsent || settingsStore.load().agnesBaseUrl.isBlank()) {
+                    settingsStore.update { it.copy(agnesBaseUrl = url) }
+                    importedSettings += "agnesBaseUrl"
+                }
                 deleteSecret("agnes_base_url")
             }
-            applyLegacySettingsMap(map, importedSettings)
+            applyLegacySettingsMap(map, importedSettings, onlyIfBlank = onlyIfAbsent)
         }
-        // Le fichier en clair est effacé après migration, même en cas d'erreur
-        // de parsing partielle : les valeurs déjà lues sont dans le coffre.
-        val wiped = if (storageGuard.secureWipe(file)) listOf(file.name) else emptyList()
+        val wiped = if (wipe && storageGuard.secureWipe(file)) listOf(file.name) else emptyList()
         return SecretImportReport(
-            importedKeys = importedKeys,
-            importedSettings = importedSettings,
+            importedKeys = importedKeys.distinct(),
+            importedSettings = importedSettings.distinct(),
             wipedFiles = wiped
         )
     }
 
-    /** Applique les clés non secrètes d'une carte `config_laya.txt` aux paramètres. */
-    private fun applyLegacySettingsMap(map: Map<String, String>, importedSettings: MutableList<String>) {
+    /**
+     * Auto-restauration (LECTURE SEULE) depuis un dossier de sauvegarde
+     * externe, typiquement `Download/Sauvegarde_pour_Laya/`.
+     * Les clés de `config_laya.txt` et de `Keys/` sont chiffrées dans le
+     * coffre sans jamais écraser une clé existante, et AUCUN fichier de
+     * la sauvegarde n'est modifié ni effacé.
+     */
+    fun importFromBackupDir(backupDir: File): SecretImportReport {
+        return runCatching {
+            val configReport = runCatching {
+                importLegacyConfigTxt(File(backupDir, "config_laya.txt"), wipe = false, onlyIfAbsent = true)
+            }.getOrDefault(SecretImportReport())
+            val keysReport = runCatching {
+                importKeysFromKeysDir(File(backupDir, "Keys"), wipe = false, onlyIfAbsent = true)
+            }.getOrDefault(SecretImportReport())
+            SecretImportReport(
+                importedKeys = (configReport.importedKeys + keysReport.importedKeys).distinct(),
+                importedSettings = configReport.importedSettings.distinct(),
+                wipedFiles = emptyList()
+            )
+        }.getOrDefault(SecretImportReport())
+    }
+
+    /** Applique les clés non secrètes d'une carte `config_laya.txt` aux paramètres.
+     *  Avec `onlyIfBlank = true` (restauration depuis sauvegarde), un
+     *  paramètre n'est complété que s'il est encore vide : la sauvegarde
+     *  ne remplace jamais un réglage existant. */
+    private fun applyLegacySettingsMap(map: Map<String, String>, importedSettings: MutableList<String>, onlyIfBlank: Boolean = false) {
         val current = settingsStore.load()
         var next = current
-        fun str(key: String, apply: (String) -> LayaSettings) {
+        fun str(key: String, currentValue: () -> String, apply: (String) -> LayaSettings) {
+            if (onlyIfBlank && currentValue().isNotBlank()) return
             map[key]?.takeIf { it.isNotBlank() }?.let { next = apply(it); importedSettings += key }
         }
-        str("GROQ_BASE_URL") { next.copy(groqBaseUrl = it) }
-        str("OPENROUTER_BASE_URL") { next.copy(openRouterBaseUrl = it) }
-        str("AGNES_VIDEO_MODEL") { next.copy(agnesVideoModel = it) }
-        str("IMAGE_ENGINES_ORDER") {
+        str("GROQ_BASE_URL", { next.groqBaseUrl }) { next.copy(groqBaseUrl = it) }
+        str("OPENROUTER_BASE_URL", { next.openRouterBaseUrl }) { next.copy(openRouterBaseUrl = it) }
+        str("AGNES_VIDEO_MODEL", { next.agnesVideoModel }) { next.copy(agnesVideoModel = it) }
+        str("IMAGE_ENGINES_ORDER", { next.imageEnginesOrder.joinToString(",") }) {
             next.copy(imageEnginesOrder = it.split(",").map { e -> e.trim() }.filter { e -> e.isNotBlank() })
         }
-        str("GEMMA_MODEL_PATH") { next.copy(gemmaModelPath = it) }
-        str("MEDICAL_DB_PATH") { next.copy(medicalDbPath = it) }
-        str("PINNED_SKILLS") {
+        str("GEMMA_MODEL_PATH", { next.gemmaModelPath }) { next.copy(gemmaModelPath = it) }
+        str("MEDICAL_DB_PATH", { next.medicalDbPath }) { next.copy(medicalDbPath = it) }
+        str("PINNED_SKILLS", { next.pinnedSkillIds.joinToString(",") }) {
             next.copy(pinnedSkillIds = it.split(",").map { e -> e.trim() }.filter { e -> e.isNotBlank() }.toSet())
         }
-        str("ORCHESTRATOR_MODEL") { next.copy(orchestratorModelId = it) }
-        str("TTS_VOICE") { next.copy(ttsVoiceName = it) }
-        str("EXEC_MODE") { next.copy(execMode = it) }
-        str("THEME_MODE") { next.copy(themeMode = it) }
-        str("LLM_BACKEND") { next.copy(llmBackend = it) }
+        str("ORCHESTRATOR_MODEL", { next.orchestratorModelId }) { next.copy(orchestratorModelId = it) }
+        str("TTS_VOICE", { next.ttsVoiceName }) { next.copy(ttsVoiceName = it) }
+        str("EXEC_MODE", { next.execMode }) { next.copy(execMode = it) }
+        str("THEME_MODE", { next.themeMode }) { next.copy(themeMode = it) }
+        str("LLM_BACKEND", { next.llmBackend }) { next.copy(llmBackend = it) }
+        if (onlyIfBlank) {
+            if (next != current) settingsStore.save(next)
+            return
+        }
         map["MEMORY_ENABLED"]?.toBooleanStrictOrNull()?.let { next = next.copy(memoryEnabled = it); importedSettings += "MEMORY_ENABLED" }
         map["LLM_MAX_TOKENS"]?.toIntOrNull()?.let { next = next.copy(llmMaxTokens = it); importedSettings += "LLM_MAX_TOKENS" }
         map["LLM_MAX_PROMPT"]?.toIntOrNull()?.let { next = next.copy(llmMaxPromptChars = it); importedSettings += "LLM_MAX_PROMPT" }

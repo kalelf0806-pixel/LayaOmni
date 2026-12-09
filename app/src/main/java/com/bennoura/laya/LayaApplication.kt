@@ -2,7 +2,6 @@ package com.bennoura.laya
 
 import android.app.Application
 import android.content.ComponentCallbacks2
-import androidx.work.WorkManager
 import com.bennoura.laya.core.di.AppContainer
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import java.io.File
@@ -65,8 +64,8 @@ class LayaApplication : Application() {
             runCatching { writeCrashBoot(Thread.currentThread(), t) }
             throw t
         }
-        // Aucune tache de fond quand l'application est fermee (0 RAM, 0 Data)
-        runCatching { WorkManager.getInstance(this).cancelAllWork() }
+        // ÉTAPE 5 — zéro tâche de fond : JobRadarWorker et WorkManager sont
+        // supprimés du projet ; rien ne tourne quand l'application est fermée.
     }
 
     override fun onTrimMemory(level: Int) {

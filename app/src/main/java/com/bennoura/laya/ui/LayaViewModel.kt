@@ -198,7 +198,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _memoryEnabled.value = c.vault.getMemoryEnabled()
             refreshMemoryTraces()
             refreshStagedSkills()
-            viewModelScope.launch { c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills(); c.legacyImporter.autoImportFromEmploiDirIfNeeded(c.storageGuard.emploiDir) }
+            viewModelScope.launch { c.backupRestore.restoreIfNeeded(); c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills(); c.legacyImporter.autoImportFromEmploiDirIfNeeded(c.storageGuard.emploiDir) }
             _outlookConnected.value = c.outlookImap.isConnected()
             if (changed) { c.vault.syncToConfigTxt(); _statusMessage.value = "Accès fichiers activé : Download/LayaOmni/ & Gemma 4 prêts !" }
         }
@@ -647,7 +647,7 @@ $transcript"""
                     _progressText.value = "Suite (${curSkill.name})..."
                     val res = c.aiRouter.generate(effectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = _webSearchEnabled.value)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed)).takeLast(40) }; if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900)) }
+                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed)).takeLast(40) }; if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900)) }
                         .onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur (${curSkill.name})", e.message ?: "Échec IA")).takeLast(40) } }
                 } else {
                     _progressText.value = "Exécution : ${curSkill.name}..."
@@ -657,7 +657,16 @@ $transcript"""
                     _chat.update { (it + reply).takeLast(40) }
                 }
             } else {
-                val localDec = if (atts.isEmpty()) evaluateLocalDecisionEngine(query) else null
+                // ÉTAPE 6 — pipeline algorithmique d'abord : 1) règles
+                // locales déterministes, 2) correspondance sur le catalogue
+                // des compétences VALIDÉES, 3) seulement ensuite le cloud
+                // (Gemini Decision) via aiRouter.generate.
+                val localDec = if (atts.isEmpty()) {
+                    evaluateLocalDecisionEngine(query) ?: runCatching {
+                        c.skillMatcher.match(query, _pinnedSkillIds.value)
+                            ?.let { LocalDecisionResult(it.skillId, query, false) }
+                    }.getOrNull()
+                } else null
                 if (localDec != null) {
                     val (sid, sArg, _) = localDec
                     _progressText.value = "Decision Offline → $sid..."
@@ -702,7 +711,7 @@ $transcript"""
                         } else {
                             _progressText.value = null
                             _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath)).takeLast(40) }
-                            if (autoSpeakReply) c.voiceEngine.speakFrench(r.text.take(900))
+                            if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900))
                         }
                     }.onFailure { e -> _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) } }
                 }
@@ -891,7 +900,7 @@ $transcript"""
     fun syncOutlookImap() { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; c.outlookImap.syncInboxAndDrafts().onSuccess { _statusMessage.value = it }; _busy.value = false } }
     fun archiveMailDraft(id: String) { viewModelScope.launch { c.db.mailEventDao().archive(id) } }
     fun speakBriefing() { viewModelScope.launch { c.skillRegistry.executeSkillById("voice_briefing", "", c.skillContext) } }
-    fun speakLastAnswer() { _chat.value.lastOrNull { !it.isUser }?.let { c.voiceEngine.speakFrench(it.body.take(1000)) } }
+    fun speakLastAnswer() { _chat.value.lastOrNull { !it.isUser }?.let { viewModelScope.launch { c.robotBody.speech.speak(it.body.take(1000)) } } }
     fun deleteScienceReport(report: ScienceReportEntity) { viewModelScope.launch(Dispatchers.IO) { File(report.markdownPath).delete(); report.pdfPath?.let { File(it).delete() }; c.db.scienceReportDao().deleteById(report.id) } }
     fun importCareerCorpus(uri: Uri) { viewModelScope.launch { _busy.value = true; c.legacyImporter.importCareerCorpusFromUri(uri).onSuccess { _statusMessage.value = "Corpus importé ($it car.)." }; _busy.value = false } }
     fun importCandidaturesCsv(uri: Uri) { viewModelScope.launch { _busy.value = true; c.legacyImporter.importCandidaturesCsvFromUri(uri).onSuccess { _statusMessage.value = "$it candidature(s) importée(s)." }; _busy.value = false } }

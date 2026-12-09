@@ -68,7 +68,6 @@ dependencies {
     implementation(libs.sqlite.bundled)
     ksp(libs.room.compiler)
 
-    implementation(libs.work.runtime.ktx)
     implementation(libs.okhttp)
     implementation(libs.jsoup)
     implementation(libs.kotlinx.serialization.json)
