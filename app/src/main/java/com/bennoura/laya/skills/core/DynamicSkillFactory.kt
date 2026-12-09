@@ -318,7 +318,6 @@ class DynamicSkillFactory(
             )
         }
         val prompt = "${storageGuard.readSkillFactoryPrompt()}\n\nDEMANDE UTILISATEUR : \"$userDescription\""
-""".trimIndent()
 
         val resp = aiRouter.generate(prompt, mode = AiMode.HIGH_QUALITY, jsonOutput = true, temperature = 0.15)
             .getOrElse { return@withContext Result.failure(it) }
@@ -383,7 +382,6 @@ class DynamicSkillFactory(
 
     suspend fun evaluateSkillFunnelStep(transcript: String): Result<SkillFunnelStepResult> = withContext(Dispatchers.IO) {
         val prompt = "${storageGuard.readSkillFunnelPrompt()}\n\nHISTORIQUE DU CADRAGE :\n$transcript"
-""".trimIndent()
         val resp = aiRouter.generate(prompt, mode = AiMode.HIGH_QUALITY, jsonOutput = true, temperature = 0.2)
             .getOrElse { return@withContext Result.failure(it) }
         val rawJson = resp.text.let { t -> val s = t.indexOf('{'); val e = t.lastIndexOf('}'); if (s >= 0 && e > s) t.substring(s, e + 1) else t }
