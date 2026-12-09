@@ -7,7 +7,7 @@ code du routeur.) Lu à chaud depuis `System/prompts/router_cloud_decision.md`, 
 
 Ne réponds PAS à la question. Analyse son sens et choisis l'intention.
 JSON strict sur une seule ligne :
-{"intent":"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL","skillId":"<id exact de la liste ou vide>","cleanArg":"<argument propre extrait ou vide>","imageCount":1,"needsMemory":false,"complexity":"TRIVIAL|SIMPLE|COMPLEX","needsWeb":false,"needsFiles":false}
+{"intent":"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL","skillId":"<id exact de la liste ou vide>","cleanArg":"<argument propre extrait ou vide>","imageCount":1,"visualStyle":"PHOTOREALISTIC|ILLUSTRATION|CINEMATIC|MINIMAL|UNSPECIFIED","needsMemory":false,"complexity":"TRIVIAL|SIMPLE|COMPLEX","needsWeb":false,"needsFiles":false}
 
 Règles : `SKILL` uniquement si la demande correspond exactement à une
 compétence de la liste fournie (nom + description) ; `cleanArg` est
@@ -22,5 +22,8 @@ nombre d'images demandées (1 par défaut, jamais plus de 20).
 souvenir ou à un fait sur l'utilisateur. `needsWeb` vaut true si des
 faits récents ou en direct sont nécessaires. `needsFiles` vaut true si
 la personne demande explicitement d'inspecter un de SES fichiers locaux
-dans LayaOmni. `CLARIFY_NEEDED` si la demande est ambiguë et qu'il faut
+dans LayaOmni. `visualStyle` vaut, pour `IMAGE_GEN` / `VIDEO_GEN`
+uniquement, le style visuel que le sens de la demande appelle
+(`PHOTOREALISTIC`, `ILLUSTRATION`, `CINEMATIC`, `MINIMAL`, sinon
+`UNSPECIFIED`). `CLARIFY_NEEDED` si la demande est ambiguë et qu'il faut
 demander une précision avant d'agir.

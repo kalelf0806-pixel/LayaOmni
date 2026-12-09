@@ -627,6 +627,14 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         return order.ifEmpty { settingsStore.assetDefaults().imageEnginesOrder }
     }
 
+    /** Suffixe de prompt image pour un style décidé en Passe 1.
+     *  Lu dans `defaults.json` / `laya_settings.json`
+     *  (`imageStyleSuffixes`) : aucun fragment anglais en dur ici. */
+    fun getImageStyleSuffix(styleName: String): String =
+        runCatching { settingsStore.load().imageStyleSuffixes[styleName.uppercase().trim()] }.getOrNull()
+            ?: runCatching { settingsStore.assetDefaults().imageStyleSuffixes[styleName.uppercase().trim()] }.getOrNull()
+            ?: ""
+
     fun setImageEnginesOrder(csv: String) {
         settingsStore.update {
             it.copy(imageEnginesOrder = csv.split(",").map { e -> e.trim() }.filter { e -> e.isNotBlank() })

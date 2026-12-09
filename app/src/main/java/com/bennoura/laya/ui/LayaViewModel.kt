@@ -11,6 +11,11 @@ import android.os.Environment
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.lifecycle.*
+import com.bennoura.laya.core.agent.CapitalizationCandidate
+import com.bennoura.laya.core.agent.CognitiveEvent
+import com.bennoura.laya.core.agent.CognitivePhase
+import com.bennoura.laya.core.agent.CognitiveStep
+import com.bennoura.laya.core.agent.StepState
 import com.bennoura.laya.core.ai.*
 import com.bennoura.laya.core.db.*
 import com.bennoura.laya.core.di.AppContainer
@@ -74,6 +79,14 @@ data class OrchestratorModelOption(
 data class QuotaDashboardState(
     val pacificDay: String, val nextResetEpochMs: Long, val nextResetParisLabel: String, val keys: List<QuotaKeySummary>,
     val liveAudioModels: List<String>, val mediaModelsSummary: String = "", val loading: Boolean = false
+)
+
+/** État des capteurs / actionneurs du corps (RobotBody) pour le cockpit. */
+data class RobotStatus(
+    val visionAvailable: Boolean,
+    val audioAvailable: Boolean,
+    val speechAvailable: Boolean,
+    val mobilityAvailable: Boolean
 )
 
 private enum class FunnelMode { FORGE_TOOL, CLARIFY_REQUEST }
@@ -146,6 +159,80 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val localModels: StateFlow<List<File>> = _localModels.asStateFlow()
     private val _debugLogs = MutableStateFlow(c.logger.readTail())
     val debugLogs: StateFlow<String> = _debugLogs.asStateFlow()
+    // Agent autonome — bus d'événements cognitifs (cockpit) et état du corps.
+    private val _cognitiveSteps = MutableStateFlow<List<CognitiveStep>>(emptyList())
+    val cognitiveSteps: StateFlow<List<CognitiveStep>> = _cognitiveSteps.asStateFlow()
+    private val _cognitiveEvents = MutableStateFlow<List<CognitiveEvent>>(emptyList())
+    val cognitiveEvents: StateFlow<List<CognitiveEvent>> = _cognitiveEvents.asStateFlow()
+    private val _capitalizationCandidates = MutableStateFlow<List<CapitalizationCandidate>>(emptyList())
+    val capitalizationCandidates: StateFlow<List<CapitalizationCandidate>> = _capitalizationCandidates.asStateFlow()
+    private val _robotStatus = MutableStateFlow(
+        RobotStatus(
+            c.robotBody.vision.isAvailable,
+            c.robotBody.audio.isAvailable,
+            c.robotBody.speech.isAvailable,
+            c.robotBody.mobility.isAvailable
+        )
+    )
+    val robotStatus: StateFlow<RobotStatus> = _robotStatus.asStateFlow()
+
+    private fun refreshCognitiveFlows() {
+        _cognitiveSteps.value = c.eventStream.currentSteps()
+        _cognitiveEvents.value = c.eventStream.events().takeLast(50)
+        _capitalizationCandidates.value = c.capitalizer.candidates()
+    }
+
+    /** Approbation explicite : forge le candidat en staging (jamais actif sans approbation staging). */
+    fun approveCapitalization(id: String) {
+        viewModelScope.launch {
+            c.capitalizer.approve(id)
+                .onSuccess { refreshStagedSkills(); refreshCognitiveFlows(); _statusMessage.value = "Candidat forgé en staging — approuve-le dans Outils pour l'activer." }
+                .onFailure { _statusMessage.value = "Forge impossible : ${it.message}" }
+        }
+    }
+
+    fun dismissCapitalization(id: String) {
+        c.capitalizer.dismiss(id)
+        refreshCognitiveFlows()
+    }
+
+    /** Primitives mémoire auto-éditable (Letta) exposées au cockpit. */
+    fun updateMemoryTrace(rowId: Long, newContent: String) {
+        if (newContent.isBlank()) return
+        viewModelScope.launch {
+            c.memoryAgent.memoryUpdate(rowId, newContent)
+            refreshMemoryTraces(); refreshCognitiveFlows()
+            _statusMessage.value = "Trace mise à jour (journalisée)."
+        }
+    }
+
+    fun archiveMemoryTrace(rowId: Long) {
+        viewModelScope.launch {
+            c.memoryAgent.memoryArchive(rowId)
+            refreshMemoryTraces(); refreshCognitiveFlows()
+            _statusMessage.value = "Trace archivée."
+        }
+    }
+
+    /** Compaction mémoire : budget calculé depuis la fenêtre de prompt
+     *  dynamique (capacité matérielle), pas une limite arbitraire. */
+    fun consolidateMemory() {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            _progressText.value = "Compaction mémoire..."
+            val cap = c.hardwareProfiler.computeCapacity(
+                c.vault.getLocalModelPath().takeIf { it.isNotBlank() },
+                c.vault.getLocalLlmConfig().backend,
+                c.vault.getLocalLlmConfig()
+            )
+            val budget = (cap.maxPromptChars * 3).coerceAtLeast(1000)
+            val report = c.memoryAgent.consolidate(budget)
+            refreshMemoryTraces(); refreshCognitiveFlows()
+            _statusMessage.value = "Mémoire compactée : ${report.archivedCount} trace(s) archivée(s)."
+            _progressText.value = null; _busy.value = false
+        }
+    }
     private val _scienceLocalFiles = MutableStateFlow<List<LocalSourceDoc>>(emptyList())
     val scienceLocalFiles: StateFlow<List<LocalSourceDoc>> = _scienceLocalFiles.asStateFlow()
     private val _medicalSearchResults = MutableStateFlow<List<MedicalRecord>>(emptyList())
@@ -546,6 +633,11 @@ $transcript"""
         activeTaskJob?.cancel()
         activeTaskJob = viewModelScope.launch {
             _busy.value = true
+            // Bus d'événements cognitifs : perception consignée, puis
+            // décision / actions / observations au fil du tour.
+            val turnActions = mutableListOf<String>()
+            c.eventStream.record(CognitivePhase.PERCEPTION, "user_message", "Demande reçue", query.take(200))
+            refreshCognitiveFlows()
             val labelText = buildString {
                 if (atts.isNotEmpty()) append("[${atts.size} pièce(s) jointe(s) : ${atts.take(2).joinToString { it.displayName.take(26) }}]\n")
                 append(query)
@@ -599,6 +691,14 @@ $transcript"""
                     val decision = if (atts.isEmpty()) {
                         runCatching { c.aiRouter.decide(query, routable, hasMedia = false, allowClarification = !bypassClarification) }.getOrNull()
                     } else null
+                    decision?.let { d ->
+                        c.eventStream.record(
+                            CognitivePhase.DECISION, "pass1_decision",
+                            "Passe 1 : ${d.nature}${d.skillId?.let { " → $it" }.orEmpty()}",
+                            (d.cleanArg ?: "").take(200)
+                        )
+                        refreshCognitiveFlows()
+                    }
                     if (decision?.needsClarification == true) {
                         _progressText.value = null; _busy.value = false
                         startClarificationFunnel(query)
@@ -618,8 +718,19 @@ $transcript"""
                         _progressText.value = null
                     } else if (decision?.skillId != null && decision.skillId != "__VIDEO_GEN__") {
                         _progressText.value = "Skill routé → ${decision.skillId}..."
-                        val sRes = c.skillRegistry.executeSkillById(decision.skillId, decision.cleanArg ?: query, c.skillContext)
+                        // Boucle d'auto-correction : en cas d'échec, le
+                        // cerveau réajuste l'argument ou change d'outil
+                        // APPROVED (budget dynamique, capacité matérielle).
+                        val outcome = c.selfCorrection.executeSkill(
+                            decision.skillId,
+                            decision.cleanArg ?: query,
+                            execute = { id, arg -> c.skillRegistry.executeSkillById(id, arg, c.skillContext) },
+                            approvedAlternates = routable.map { it.id }.filter { it != decision.skillId }
+                        )
+                        turnActions += "Skill ${decision.skillId}" + if (outcome.corrected) " (corrigé, ${outcome.attempts} tentatives)" else ""
+                        refreshCognitiveFlows()
                         _progressText.value = null
+                        val sRes = outcome.result
                         val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Natif"); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur (${decision.skillId})", sRes.message) }
                         _chat.update { (it + reply).takeLast(40) }
                     } else if (decision?.nature == ModelNature.IMAGE_GEN && decision.imageCount > 1) {
@@ -633,8 +744,12 @@ $transcript"""
                         for (i in 1..imgCount) {
                             if (!isActive) break
                             _progressText.value = "Génération image $i/$imgCount..."
-                            val r = c.aiRouter.generate("Génère une image : $imgSubject (variation #$i)", mode = AiMode.FAST_ECONOMY, enableOrchestrator = false, decision = decision)
+                            // Le sujet et le style viennent de la décision
+                            // (cleanArg + visualStyle) : aucun préfixe
+                            // « Génère une image : » ajouté ici.
+                            val r = c.aiRouter.generate(imgSubject, mode = AiMode.FAST_ECONOMY, enableOrchestrator = false, decision = decision)
                             r.onSuccess { res ->
+                                turnActions += "Image $i/$imgCount"
                                 _chat.update { (it + ChatEntry(false, "Image $i/$imgCount", res.text, res.modelUsed, imagePath = res.generatedImagePath)).takeLast(40) }
                             }.onFailure { e ->
                                 _chat.update { (it + ChatEntry(false, "Erreur image $i/$imgCount", e.message ?: "Échec")).takeLast(40) }
@@ -658,6 +773,7 @@ $transcript"""
                         val res = c.aiRouter.generate(effectivePrompt, sysBase, if (isLocalRun) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = if (isLocalRun) false else _webSearchEnabled.value, onProgress = { _progressText.value = it }, routableTools = routable, enableOrchestrator = false, routingHintQuery = query.ifBlank { "Analyse les pièces jointes." }, hasAttachments = atts.isNotEmpty(), decision = decision)
                         atts.forEach { it.file?.let { f -> f.delete(); if (f.parentFile?.name?.startsWith("slot_") == true) f.parentFile?.deleteRecursively() } }; _pendingAttachments.value = emptyList()
                         res.onSuccess { r ->
+                            turnActions += "Génération (${r.modelUsed})"
                             if (r.needsClarification) {
                                 _progressText.value = null; _busy.value = false
                                 startClarificationFunnel(query)
@@ -695,6 +811,12 @@ $transcript"""
                     }
                 }
             }
+            // Capitalisation (Voyager) : un tour réussi en plusieurs
+            // étapes devient un candidat — jamais activé sans approbation.
+            if (turnActions.size >= 2) {
+                c.capitalizer.propose(query, turnActions.toList())
+            }
+            refreshCognitiveFlows()
             _hwReport.value = c.hardwareProfiler.inspect(); _busy.value = false
         }
     }

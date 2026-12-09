@@ -70,7 +70,11 @@ data class LayaSettings(
     val allowPrivateNetworkForSkills: Boolean = false,
     // Étape 5 — correspondance SoC -> dossier de binaires NPU (QNN).
     // Table de compatibilité des binaires, pas un palier de capacité.
-    val npuSocFolders: Map<String, String> = emptyMap()
+    val npuSocFolders: Map<String, String> = emptyMap(),
+    // Style visuel : suffixes de prompt par style décidé en Passe 1
+    // (clés = noms de VisualStyle). Externalisé : aucun fragment de
+    // prompt anglais en dur dans le routeur d'images.
+    val imageStyleSuffixes: Map<String, String> = emptyMap()
 )
 
 class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard) {
@@ -158,7 +162,8 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
             allowedSkillHosts = strList("allowedSkillHosts"),
             allowHttpForSkills = boolVal("allowHttpForSkills", base.allowHttpForSkills),
             allowPrivateNetworkForSkills = boolVal("allowPrivateNetworkForSkills", base.allowPrivateNetworkForSkills),
-            npuSocFolders = strMap("npuSocFolders")
+            npuSocFolders = strMap("npuSocFolders"),
+            imageStyleSuffixes = strMap("imageStyleSuffixes")
         )
     }
 
@@ -197,6 +202,7 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
         put("allowHttpForSkills", s.allowHttpForSkills)
         put("allowPrivateNetworkForSkills", s.allowPrivateNetworkForSkills)
         put("npuSocFolders", JSONObject(s.npuSocFolders))
+        put("imageStyleSuffixes", JSONObject(s.imageStyleSuffixes))
     }
 
     /** Valeurs par défaut lues depuis l'asset. Jamais de valeurs codées en dur ici. */

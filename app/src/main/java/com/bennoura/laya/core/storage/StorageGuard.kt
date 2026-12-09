@@ -214,6 +214,18 @@ class StorageGuard(context: Context) {
             }
         }
     }
+    /** Prompt d'auto-correction (boucle d'observation) : même mécanisme
+     *  de copie à chaud que les prompts de routage. */
+    val agentCorrectionPromptFile: File get() = File(File(systemDir, "prompts"), "agent_correction.md").apply {
+        if (isStorageReady && !exists()) {
+            parentFile?.mkdirs()
+            runCatching {
+                appContext.assets.open("laya/prompts/agent_correction.md").use { input ->
+                    outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        }
+    }
 
     /**
      * Lecture du prompt de routage : d'abord le fichier modifiable à
@@ -229,7 +241,7 @@ class StorageGuard(context: Context) {
         return runCatching {
             appContext.assets.open("laya/prompts/router_local.md").use { it.readBytes().toString(Charsets.UTF_8) }
         }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: """Tu es le routeur de décision de LayaOmni. Ne réponds PAS à la question : analyse son sens et renvoie UNIQUEMENT un JSON strict sur une seule ligne : {"intent":"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL","skillId":"<id exact ou vide>","cleanArg":"<argument propre ou vide>","needsMemory":false}. `SKILL` uniquement si la demande correspond exactement à une compétence de la liste ; `cleanArg` est l'argument propre extrait (calcul : l'expression seule ; météo : le lieu seul ; navigation : la destination seule, préfixée par `voiture:` si la voiture est demandée, sinon `marche:` ; fichiers : la demande complète). `needsMemory` vaut true si la demande fait référence au passé ou à un souvenir."""
+            ?: """Tu es le routeur de décision de LayaOmni. Ne réponds PAS à la question : analyse son sens et renvoie UNIQUEMENT un JSON strict sur une seule ligne : {"intent":"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL","skillId":"<id exact ou vide>","cleanArg":"<argument propre ou vide>","needsMemory":false,"visualStyle":"PHOTOREALISTIC|ILLUSTRATION|CINEMATIC|MINIMAL|UNSPECIFIED"}. `SKILL` uniquement si la demande correspond exactement à une compétence de la liste ; `cleanArg` est l'argument propre extrait (calcul : l'expression seule ; météo : le lieu seul ; navigation : la destination seule, préfixée par `voiture:` si la voiture est demandée, sinon `marche:` ; fichiers : la demande complète). `needsMemory` vaut true si la demande fait référence au passé ou à un souvenir. `visualStyle` vaut, pour IMAGE_GEN / VIDEO_GEN uniquement, le style visuel que le sens de la demande appelle, sinon UNSPECIFIED."""
     }
 
     /** Même mécanisme que [readRouterLocalPrompt], pour la décision cloud. */
@@ -241,7 +253,7 @@ class StorageGuard(context: Context) {
         return runCatching {
             appContext.assets.open("laya/prompts/router_cloud_decision.md").use { it.readBytes().toString(Charsets.UTF_8) }
         }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: """Ne réponds PAS à la question. Analyse son sens et choisis l'intention. JSON strict sur une seule ligne : {"intent":"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL","skillId":"<id exact ou vide>","cleanArg":"<argument propre ou vide>","needsMemory":false,"complexity":"TRIVIAL|SIMPLE|COMPLEX","needsWeb":false,"needsFiles":false}"""
+            ?: """Ne réponds PAS à la question. Analyse son sens et choisis l'intention. JSON strict sur une seule ligne : {"intent":"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL","skillId":"<id exact ou vide>","cleanArg":"<argument propre ou vide>","needsMemory":false,"visualStyle":"PHOTOREALISTIC|ILLUSTRATION|CINEMATIC|MINIMAL|UNSPECIFIED","complexity":"TRIVIAL|SIMPLE|COMPLEX","needsWeb":false,"needsFiles":false}"""
     }
 
     /** Même mécanisme, pour l'extraction d'argument cloud. */
@@ -254,6 +266,18 @@ class StorageGuard(context: Context) {
             appContext.assets.open("laya/prompts/router_cloud_extract.md").use { it.readBytes().toString(Charsets.UTF_8) }
         }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: """Extrait l'argument propre pour exécuter le skill indiqué, à partir de la demande en langage naturel. JSON strict sur une seule ligne : {"cleanArg": "..."}"""
+    }
+
+    /** Même mécanisme, pour le prompt d'auto-correction de l'agent. */
+    fun readAgentCorrectionPrompt(): String {
+        val fromFile = runCatching { agentCorrectionPromptFile }.getOrNull()
+            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
+            ?.takeIf { it.isNotBlank() }
+        if (fromFile != null) return fromFile
+        return runCatching {
+            appContext.assets.open("laya/prompts/agent_correction.md").use { it.readBytes().toString(Charsets.UTF_8) }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: """L'outil choisi a échoué. Propose une correction. JSON strict sur une seule ligne : {"adjustedArg":"","alternateSkillId":""}."""
     }
 
     // ------------------------------------------------------------------

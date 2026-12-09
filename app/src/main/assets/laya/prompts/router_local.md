@@ -7,7 +7,7 @@ sans markdown, sans préambule.
 
 ## Format de sortie (strict, une seule ligne)
 
-{"intent":"SKILL","skillId":"math_calc","cleanArg":"42 * 18","needsMemory":false,"imageCount":1}
+{"intent":"SKILL","skillId":"math_calc","cleanArg":"42 * 18","needsMemory":false,"imageCount":1,"visualStyle":"UNSPECIFIED"}
 
 - `intent` : une seule valeur parmi
   `TEXT_CHAT`, `IMAGE_GEN`, `VIDEO_GEN`, `TTS_AUDIO`, `CREATE_TOOL`,
@@ -19,6 +19,11 @@ sans markdown, sans préambule.
   `cleanArg` est le sujet de l'image à générer.
 - `imageCount` : pour `IMAGE_GEN` uniquement, le nombre d'images
   demandées (1 par défaut, jamais plus de 20) ; sinon `1`.
+- `visualStyle` : pour `IMAGE_GEN` / `VIDEO_GEN` uniquement, le style
+  visuel que le SENS de la demande appelle (une seule valeur parmi
+  `PHOTOREALISTIC`, `ILLUSTRATION`, `CINEMATIC`, `MINIMAL`,
+  `UNSPECIFIED`). Le code ne lit jamais la demande pour ce choix : c'est
+  toi qui le décides par le sens. Sinon `UNSPECIFIED`.
 - `needsMemory` : `true` si la demande fait référence à une conversation
   passée, à un fait sur l'utilisateur, à quelque chose vu ou fait avant
   (souvenir, rappel, « comme la dernière fois », « on avait dit »...),

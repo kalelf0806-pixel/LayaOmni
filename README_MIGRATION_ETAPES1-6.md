@@ -356,3 +356,151 @@ structuré, pas de mot-clé dans le code).
 `ui/MainActivity.kt`, `ui/screens/AssistantScreen.kt`,
 `ui/screens/SettingsScreen.kt`, `skills/nativeimpl/AdvancedUtilitySkills.kt`,
 `assets/laya/config/defaults.json`, `app/build.gradle.kts`.
+
+---
+
+## §9 — Correctif compilation + conformité stricte + agent autonome + cockpit (2026-12-09)
+
+### 9.1 Correctif compilation `PolyglotCoderEngine.kt:180`
+
+Le build GitHub Actions échouait sur une seule erreur : `Unresolved
+reference 'contentOrNull'` sur `JsonPrimitive` à la ligne 180.
+Cause : `contentOrNull` est une extension du package
+`kotlinx.serialization.json` ; `UnifiedAiRouter.kt` et
+`LayaViewModel.kt` l'obtenaient via `import kotlinx.serialization.json.*`,
+mais `PolyglotCoderEngine.kt` n'importait que `Json`, `jsonArray`,
+`jsonObject` et `jsonPrimitive`. Correctif : ajout de
+`import kotlinx.serialization.json.contentOrNull` (aucun autre
+changement de logique).
+
+### 9.2 Conformité stricte zéro-regex (`UnifiedAiRouter.kt`)
+
+Les nettoyages/style restants après la décision sont supprimés :
+
+- Vidéo (`generateVideoViaAgnes`) : plus de retrait par regex
+  (« génère/crée/fais une vidéo... ») — le sujet vient de
+  `cleanArg` (Passe 1).
+- TTS (`generateAudioViaCloud`) : plus de retrait par regex — le
+  script vient de `cleanArg` (Passe 1).
+- Images (`generateImageViaCloud`) : `isFantasy` / `isPhotoReal` et
+  la détection de langue par liste de mots anglais sont supprimés.
+  Le sujet vient de `cleanArg`, le style vient d'un nouveau champ de
+  décision `visualStyle` (`SemanticDecision.visualStyle`,
+  enum `VisualStyle` : `PHOTOREALISTIC`, `ILLUSTRATION`, `CINEMATIC`,
+  `MINIMAL`, `UNSPECIFIED`), décidé par le SENS en Passe 1
+  (question `visual_style` de l'API de décision structurée, champ
+  `visualStyle` du JSON de décision cloud et local, prompts
+  `router_local.md` / `router_cloud_decision.md` mis à jour, replis
+  `StorageGuard` alignés). `VisualStyle.fromModelValue` n'est qu'un
+  appariement exact avec les noms de l'enum (repli `UNSPECIFIED`).
+  Les suffixes de prompt par style vivent dans `defaults.json` /
+  `laya_settings.json` (`imageStyleSuffixes`, lu via
+  `SecretVault.getImageStyleSuffix`) : aucun fragment anglais en dur
+  dans le routeur. La traduction du sujet vers l'anglais reste
+  confiée au modèle texte (`refineVisualPromptViaGoogleText`).
+- La boucle multi-images du `LayaViewModel` n'ajoute plus le préfixe
+  « Génère une image : » : elle passe le sujet (`cleanArg`) avec la
+  décision déjà calculée.
+
+Restent des regex structurelles (hors intention) : parsing d'URL /
+de réponses d'API, extraction de version, `retryDelay`, grammaires
+mathématiques / GPS / chemins de fichiers, FTS5. Elles ne devinent
+aucune intention et ne lisent pas la phrase de l'utilisateur.
+La classification des IDs de modèles fournisseurs dans
+`DynamicModelDiscovery` (qui classe des identifiants de modèles,
+pas des phrases) est inchangée.
+
+### 9.3 Agent autonome (Kotlin natif, `core/agent/`)
+
+- **Boucle d'observation & auto-correction**
+  (`SelfCorrectionLoop.kt`, style Claude Code) : en cas d'échec d'un
+  skill, le cerveau observe l'erreur (bus d'événements), demande au
+  modèle une correction (argument ajusté ou autre outil APPROVED)
+  via le prompt externalisé `assets/laya/prompts/agent_correction.md`
+  (copié dans `System/prompts/agent_correction.md`, modifiable à
+  chaud), puis réessaie. Budget dynamique borné par la capacité
+  matérielle réelle (`DynamicCapacity` : thermique < 0.5 → 0 essai
+  supplémentaire, < 1024 tokens → 1, sinon 2 ; plafond absolu 3).
+  Branchée dans `LayaViewModel.sendChatMessage` sur la dispatch
+  principale de skill.
+- **Bus d'événements cognitifs unifié**
+  (`CognitiveEventStream.kt`, style OpenHands) : perceptions
+  (`RobotBody`), décisions (Passe 1), actions (Passe 2), observations
+  et corrections sont consignées (horodatées, phases
+  `PERCEPTION / DECISION / ACTION / OBSERVATION / CORRECTION /
+  MEMORY / CAPITALIZATION`), consultables dans le cockpit
+  (`cognitiveSteps` / `cognitiveEvents` du ViewModel), rejouables
+  (`replay()`), persistées en `System/cognitive_events.jsonl`
+  (`saveSnapshot` / `loadSnapshot`, 200 événements max en mémoire).
+- **Mémoire auto-éditable & compaction**
+  (`MemoryAgent.kt`, style Letta / MemGPT) : primitives
+  `memoryUpdate` (contenu d'une trace, journalisé `[MIS À JOUR]`),
+  `memoryArchive` (`[ARCHIVÉ]`), `consolidate(budget)` (archive les
+  traces anciennes / faible valence jusqu'à revenir sous le budget,
+  puis ajoute une trace de synthèse du modèle). Méthodes ajoutées au
+  coffre : `CognitiveMemoryVault.updateTraceContent`,
+  `archiveTrace`. Skills natifs routables `memory_update` et
+  `memory_consolidate` (`skills/nativeimpl/MemoryAgentSkills.kt`,
+  inscrits au catalogue et au registre) ; `consolidateMemory()` du
+  ViewModel calcule son budget depuis la fenêtre de prompt dynamique
+  (`maxPromptChars × 3`).
+- **Capitalisation des réussites** (`SuccessCapitalizer.kt`, style
+  Voyager) : un tour réussi en ≥ 2 étapes devient un candidat
+  proposé dans le cockpit ; l'approbation explicite forge la
+  compétence EN STAGING via `DynamicSkillFactory` (validation +
+  manifeste, activation seulement après approbation dans Outils).
+  Rien n'est jamais activé automatiquement.
+
+Câblage (`AppContainer`) : `eventStream`, `memoryAgent`,
+`selfCorrection`, `capitalizer` ; `LayaViewModel` expose
+`cognitiveSteps`, `cognitiveEvents`, `capitalizationCandidates`,
+`robotStatus` (disponibilité vision / audio / parole / mobilité du
+`RobotBody`) et `approveCapitalization` / `dismissCapitalization` /
+`updateMemoryTrace` / `archiveMemoryTrace` / `consolidateMemory`.
+
+### 9.4 Cockpit cognitif (Material 3)
+
+`ui/theme/LayaTheme.kt` (palettes sombre/clair à fort contraste,
+formes arrondies), `ui/screens/CockpitUi.kt` (composants partagés :
+`CockpitCard`, `StatusBadge`, `TelemetryBar`, `ThinkingCard`,
+`StagingApprovalCard`, `CapitalizationCard`), réécriture de
+`AssistantScreen.kt` (télémétrie en tête, carte de réflexion
+dépliable Passe 1 → Passe 2 → capteurs, approbations staging avec
+aperçu `SKILL.md` et manifeste, candidats de capitalisation) et
+restyle de `ScienceScreen.kt`, `MedicalScreen.kt`,
+`SettingsScreen.kt` (cartes + télémétrie). Libellés du cockpit
+externalisés dans `app/src/main/res/values/strings.xml`
+(`stringResource`). Les textes dynamiques (noms de skills, contenus
+du modèle, chemins) restent dynamiques. Les libellés historiques des
+messages de statut du ViewModel et des skills ne sont pas tous
+externalisés dans cette passe (travail restant, sans impact sur la
+décision sémantique).
+
+### 9.5 Tests à refaire (après le correctif §9.1)
+
+1. Build GitHub Actions : `:app:compileDebugKotlin` passe (erreur
+   `contentOrNull` corrigée).
+2. `calcule 42 * 18` (Cloud et `LOCAL_ONLY`) : `math_calc`,
+   `cleanArg` « 42 * 18 », résultat 756.
+3. Image : une demande en langage naturel génère l'image avec le
+   style décidé en Passe 1 (vérifier `visualStyle` dans les logs de
+   décision si besoin) ; plus aucun style deviné par liste de mots.
+4. Auto-correction : provoquer un échec de skill (argument invalide)
+   et vérifier la tentative corrigée puis l'abandon propre.
+5. Mémoire : `memory_update` / `memory_consolidate` via langage
+   naturel ; vérifier les entrées `[MIS À JOUR]` / `[ARCHIVÉ]` dans
+   `memoire_journal.md`.
+6. Capitalisation : un tour multi-étapes réussi propose un candidat ;
+   l'approuver le dépose en `Sandbox/Staging/` (non actif).
+7. Cockpit : télémétrie (RAM, thermique, mode, capteurs),
+   carte de réflexion dépliable, approbations staging.
+8. Migration Room v5→v6 et auto-restauration inchangées
+   (re-vérifier au premier lancement sur l'installation existante).
+
+**Fichiers créés (§9) :** `core/agent/CognitiveEventStream.kt`,
+`core/agent/SelfCorrectionLoop.kt`, `core/agent/MemoryAgent.kt`,
+`core/agent/SuccessCapitalizer.kt`,
+`skills/nativeimpl/MemoryAgentSkills.kt`,
+`ui/theme/LayaTheme.kt`, `ui/screens/CockpitUi.kt`,
+`app/src/main/res/values/strings.xml`,
+`assets/laya/prompts/agent_correction.md`.

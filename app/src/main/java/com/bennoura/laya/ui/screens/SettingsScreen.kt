@@ -5,7 +5,17 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -15,12 +25,34 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.bennoura.laya.R
 import com.bennoura.laya.core.security.AppThemeMode
 import com.bennoura.laya.core.security.LocalBackendChoice
 import com.bennoura.laya.ui.LayaViewModel
@@ -42,6 +74,7 @@ fun SettingsScreen(vm: LayaViewModel) {
     val probeSum by vm.probeSummary.collectAsState()
     val ttsVoice by vm.ttsVoiceName.collectAsState()
     val busy by vm.busy.collectAsState()
+    val stagedSkills by vm.stagedSkills.collectAsState()
     val ctx = LocalContext.current
 
     var geminiKeys by remember { mutableStateOf(v.getGeminiKeysRaw()) }
@@ -69,119 +102,130 @@ fun SettingsScreen(vm: LayaViewModel) {
     val prmIdx = promptSteps.indexOfFirst { it >= editCfg.maxPromptChars }.let { if (it < 0) 1 else it }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Apparence (Thème)", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AppThemeMode.entries.forEach { m ->
-                FilterChip(themeMode == m, { vm.setThemeMode(m) }, label = { Text(when (m) { AppThemeMode.SYSTEM -> "Système"; AppThemeMode.LIGHT -> "Clair"; AppThemeMode.DARK -> "Sombre" }) })
-            }
-        }
+        TelemetryBar(vm)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            Button(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }.onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } } }) {
-                Text("Autoriser accès Download/LayaOmni/ & Gemma 4 Go")
-            }
-        }
-
-        HorizontalDivider()
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Hyperparamètres & Matériel (Local)", style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = { vm.scanHardwareAndRecommend(applySuggested = true) }) { Text("Config Recommandée") }
-        }
-
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("${hw.modelName} | SoC: ${hw.socModel} (${hw.boardPlatform}) | ${hw.cpuCores} cœurs", style = MaterialTheme.typography.labelLarge)
-                Text("RAM libre: ${hw.availRamMb}/${hw.totalRamMb} Mo | ${hw.thermalStatusLabel}", style = MaterialTheme.typography.bodySmall)
-                Text("OpenCL GPU: ${if (hw.hasOpenCl) "OK" else "Non"} | CDSP NPU: ${if (hw.hasCdspRpc) "OK" else "Non"} | Libs QNN: ${hw.installedNpuLibs.size}", style = MaterialTheme.typography.bodySmall)
-                Text(hw.adviceSummary, style = MaterialTheme.typography.bodySmall)
-                if (hw.suggestedNpuFolder != null) {
-                    OutlinedTextField(githubPat, { githubPat = it }, Modifier.fillMaxWidth(), label = { Text("PAT GitHub (noria-npu-bins)") }, singleLine = true)
-                    OutlinedButton(onClick = { vm.downloadNpuLibsForCurrentSoc(githubPat) }) { Text("Télécharger QNN (${hw.suggestedNpuFolder})") }
-                }
-            }
-        }
-
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(LocalBackendChoice.entries) { b -> FilterChip(editCfg.backend == b, { editCfg = editCfg.copy(backend = b) }, label = { Text(b.name) }) }
-        }
-        Text("Contexte max (Base 2) : ${editCfg.maxNumTokens} tokens", style = MaterialTheme.typography.labelMedium)
-        Slider(value = tokIdx.toFloat(), onValueChange = { editCfg = editCfg.copy(maxNumTokens = tokenSteps[it.roundToInt().coerceIn(0, 3)]) }, valueRange = 0f..3f, steps = 2)
-        Text("Entrée max (Base 2) : ${editCfg.maxPromptChars} car.", style = MaterialTheme.typography.labelMedium)
-        Slider(value = prmIdx.toFloat(), onValueChange = { editCfg = editCfg.copy(maxPromptChars = promptSteps[it.roundToInt().coerceIn(0, 3)]) }, valueRange = 0f..3f, steps = 2)
-        Text("Température : ${"%.2f".format(editCfg.temperature)} | Déchargement : ${editCfg.autoUnloadSec}s", style = MaterialTheme.typography.labelMedium)
-        Slider(value = editCfg.temperature, onValueChange = { editCfg = editCfg.copy(temperature = it) }, valueRange = 0.0f..1.2f)
-        Slider(value = editCfg.autoUnloadSec.toFloat(), onValueChange = { editCfg = editCfg.copy(autoUnloadSec = (it.roundToInt() / 15) * 15) }, valueRange = 15f..300f)
-        Button(onClick = { vm.updateLocalLlmConfig(editCfg) }) { Text("Enregistrer Hyperparamètres") }
-
-        HorizontalDivider()
-        Text("Serveurs Google, Quotas & Orchestrateur (Dynamique)", style = MaterialTheme.typography.titleMedium)
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Découverte Serveurs & Matrice Multi-Clés", style = MaterialTheme.typography.titleSmall)
-                        val qState = quotaDash
-                        if (qState != null) {
-                            val remMs = (qState.nextResetEpochMs - nowTick).coerceAtLeast(0L)
-                            val hrs = remMs / 3_600_000L
-                            val mins = (remMs % 3_600_000L) / 60_000L
-                            Text("Reset dans ${hrs}h ${"%02d".format(mins)}m (${qState.nextResetParisLabel}) • PT ${qState.pacificDay}", style = MaterialTheme.typography.labelSmall)
-                        } else {
-                            Text("Chargement des serveurs...", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { showQuotaDetails = !showQuotaDetails }, modifier = Modifier.size(32.dp)) {
-                            Icon(if (showQuotaDetails) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, "Détails", Modifier.size(18.dp))
-                        }
-                        IconButton(onClick = { vm.refreshQuotaDashboard(forceDiscover = true) }, enabled = quotaDash?.loading != true, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Refresh, "Actualiser 0-Token", Modifier.size(18.dp))
-                        }
-                    }
-                }
-
-                if (quotaDash?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(onClick = { vm.refreshZeroTokenMultiKeyTest() }, enabled = quotaDash?.loading != true) {
-                        Text("Découverte 0-Token")
-                    }
-                    OutlinedButton(onClick = { vm.probeLiveModels(silent = false) }, enabled = quotaDash?.loading != true) {
-                        Text("Sonde Live")
-                    }
-                }
-                if (orchId.isNotBlank()) {
-                    TextButton(onClick = { vm.setOrchestratorModel("") }) { Text("Désactiver Orchestrateur") }
-                }
-
-                quotaDash?.let { qState ->
-                    if (qState.mediaModelsSummary.isNotBlank()) {
-                        Text(qState.mediaModelsSummary, style = MaterialTheme.typography.labelSmall)
-                    }
-                    qState.keys.forEach { k ->
-                        val ratio = if (k.geminiTotalRpd > 0) (k.geminiRemainingRpd.toFloat() / k.geminiTotalRpd.toFloat()).coerceIn(0f, 1f) else 0f
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Clé #${k.keyIndex} • ${k.activeModels}/${k.totalModels} modèles", style = MaterialTheme.typography.labelMedium)
-                                Text("Flash/Pro: ${k.geminiRemainingRpd}/${k.geminiTotalRpd} RPD", style = MaterialTheme.typography.labelSmall)
+        CockpitCard {
+            Text(stringResource(R.string.settings_appearance), style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                AppThemeMode.entries.forEach { m ->
+                    FilterChip(themeMode == m, { vm.setThemeMode(m) }, label = {
+                        Text(
+                            when (m) {
+                                AppThemeMode.SYSTEM -> stringResource(R.string.settings_theme_system)
+                                AppThemeMode.LIGHT -> stringResource(R.string.settings_theme_light)
+                                AppThemeMode.DARK -> stringResource(R.string.settings_theme_dark)
                             }
-                            LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
-                            if (showQuotaDetails) {
-                                k.models.take(8).forEach { m ->
-                                    Text("   • ${m.id} : RPD ${m.remaining}/${m.rpdLimit} | RPM ${m.rpmUsed}/${m.rpmLimit} | TPM ${m.tpmUsed / 1000}/${m.tpmLimit / 1000}k | Markov ${m.markovPct}%${if (m.latencyMs > 0) " (${m.latencyMs}ms)" else ""}${if (m.cooldownSec > 0) " | CD ${m.cooldownSec}s" else ""}", style = MaterialTheme.typography.labelSmall)
-                                }
+                        )
+                    })
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+                Button(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }.onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } } }) {
+                    Text(stringResource(R.string.settings_files_access))
+                }
+            }
+        }
+
+        if (stagedSkills.isNotEmpty()) {
+            CockpitCard {
+                Text(stringResource(R.string.settings_staging_title), style = MaterialTheme.typography.titleMedium)
+                stagedSkills.forEach { staged -> StagingApprovalCard(staged, vm) }
+            }
+        }
+
+        CockpitCard {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.settings_hardware_title), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { vm.scanHardwareAndRecommend(applySuggested = true) }) { Text(stringResource(R.string.settings_recommended)) }
+            }
+            Text("${hw.modelName} | SoC: ${hw.socModel} (${hw.boardPlatform}) | ${hw.cpuCores} cœurs", style = MaterialTheme.typography.labelLarge)
+            Text("RAM libre: ${hw.availRamMb}/${hw.totalRamMb} Mo | ${hw.thermalStatusLabel}", style = MaterialTheme.typography.bodySmall)
+            Text("OpenCL GPU: ${if (hw.hasOpenCl) "OK" else "Non"} | CDSP NPU: ${if (hw.hasCdspRpc) "OK" else "Non"} | Libs QNN: ${hw.installedNpuLibs.size}", style = MaterialTheme.typography.bodySmall)
+            Text(hw.adviceSummary, style = MaterialTheme.typography.bodySmall)
+            if (hw.suggestedNpuFolder != null) {
+                OutlinedTextField(githubPat, { githubPat = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_github_pat_label)) }, singleLine = true)
+                OutlinedButton(onClick = { vm.downloadNpuLibsForCurrentSoc(githubPat) }) { Text(stringResource(R.string.settings_npu_download, hw.suggestedNpuFolder)) }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(LocalBackendChoice.entries) { b -> FilterChip(editCfg.backend == b, { editCfg = editCfg.copy(backend = b) }, label = { Text(b.name) }) }
+            }
+            Text(stringResource(R.string.settings_context_tokens, editCfg.maxNumTokens), style = MaterialTheme.typography.labelMedium)
+            Slider(value = tokIdx.toFloat(), onValueChange = { editCfg = editCfg.copy(maxNumTokens = tokenSteps[it.roundToInt().coerceIn(0, 3)]) }, valueRange = 0f..3f, steps = 2)
+            Text(stringResource(R.string.settings_prompt_chars, editCfg.maxPromptChars), style = MaterialTheme.typography.labelMedium)
+            Slider(value = prmIdx.toFloat(), onValueChange = { editCfg = editCfg.copy(maxPromptChars = promptSteps[it.roundToInt().coerceIn(0, 3)]) }, valueRange = 0f..3f, steps = 2)
+            Text(stringResource(R.string.settings_temp_unload, editCfg.temperature, editCfg.autoUnloadSec), style = MaterialTheme.typography.labelMedium)
+            Slider(value = editCfg.temperature, onValueChange = { editCfg = editCfg.copy(temperature = it) }, valueRange = 0.0f..1.2f)
+            Slider(value = editCfg.autoUnloadSec.toFloat(), onValueChange = { editCfg = editCfg.copy(autoUnloadSec = (it.roundToInt() / 15) * 15) }, valueRange = 15f..300f)
+            Button(onClick = { vm.updateLocalLlmConfig(editCfg) }) { Text(stringResource(R.string.settings_save_hyperparams)) }
+        }
+
+        CockpitCard {
+            Text(stringResource(R.string.settings_quotas_title), style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_discovery_title), style = MaterialTheme.typography.titleSmall)
+                    val qState = quotaDash
+                    if (qState != null) {
+                        val remMs = (qState.nextResetEpochMs - nowTick).coerceAtLeast(0L)
+                        val hrs = remMs / 3_600_000L
+                        val mins = (remMs % 3_600_000L) / 60_000L
+                        Text(stringResource(R.string.settings_reset_in, hrs, mins, qState.nextResetParisLabel, qState.pacificDay), style = MaterialTheme.typography.labelSmall)
+                    } else {
+                        Text(stringResource(R.string.settings_loading_servers), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showQuotaDetails = !showQuotaDetails }, modifier = Modifier.size(32.dp)) {
+                        Icon(if (showQuotaDetails) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, stringResource(R.string.settings_details), Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { vm.refreshQuotaDashboard(forceDiscover = true) }, enabled = quotaDash?.loading != true, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Refresh, stringResource(R.string.settings_logs_refresh), Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            if (quotaDash?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(onClick = { vm.refreshZeroTokenMultiKeyTest() }, enabled = quotaDash?.loading != true) {
+                    Text(stringResource(R.string.settings_discovery))
+                }
+                OutlinedButton(onClick = { vm.probeLiveModels(silent = false) }, enabled = quotaDash?.loading != true) {
+                    Text(stringResource(R.string.settings_probe_live))
+                }
+            }
+            if (orchId.isNotBlank()) {
+                TextButton(onClick = { vm.setOrchestratorModel("") }) { Text(stringResource(R.string.settings_orchestrator_disable)) }
+            }
+
+            quotaDash?.let { qState ->
+                if (qState.mediaModelsSummary.isNotBlank()) {
+                    Text(qState.mediaModelsSummary, style = MaterialTheme.typography.labelSmall)
+                }
+                qState.keys.forEach { k ->
+                    val ratio = if (k.geminiTotalRpd > 0) (k.geminiRemainingRpd.toFloat() / k.geminiTotalRpd.toFloat()).coerceIn(0f, 1f) else 0f
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(stringResource(R.string.settings_key_models, k.keyIndex, k.activeModels, k.totalModels), style = MaterialTheme.typography.labelMedium)
+                            Text(stringResource(R.string.settings_key_rpd, k.geminiRemainingRpd, k.geminiTotalRpd), style = MaterialTheme.typography.labelSmall)
+                        }
+                        LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
+                        if (showQuotaDetails) {
+                            k.models.take(8).forEach { m ->
+                                Text("   • ${m.id} : RPD ${m.remaining}/${m.rpdLimit} | RPM ${m.rpmUsed}/${m.rpmLimit} | TPM ${m.tpmUsed / 1000}/${m.tpmLimit / 1000}k | Markov ${m.markovPct}%${if (m.latencyMs > 0) " (${m.latencyMs}ms)" else ""}${if (m.cooldownSec > 0) " | CD ${m.cooldownSec}s" else ""}", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
-                    if (qState.liveAudioModels.isNotEmpty()) {
-                        Text("API Live (Illimités) : ${qState.liveAudioModels.joinToString(", ")}", style = MaterialTheme.typography.labelSmall)
-                    }
+                }
+                if (qState.liveAudioModels.isNotEmpty()) {
+                    Text(stringResource(R.string.settings_live_audio, qState.liveAudioModels.joinToString(", ")), style = MaterialTheme.typography.labelSmall)
+                }
 
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Voix Google TTS : $ttsVoice", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.settings_tts_title, ttsVoice), style = MaterialTheme.typography.labelLarge)
                     OutlinedButton(onClick = { vm.testTtsVoice(ttsVoice) }, enabled = !busy, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                        Text("🔊 Écouter")
+                        Text(stringResource(R.string.settings_tts_listen))
                     }
                 }
                 val voices = listOf("Kore", "Aoede", "Puck", "Charon", "Fenrir", "Leda", "Orus", "Zephyr")
@@ -190,51 +234,50 @@ fun SettingsScreen(vm: LayaViewModel) {
                         FilterChip(selected = ttsVoice == voice, onClick = { vm.setTtsVoice(voice) }, label = { Text(voice) })
                     }
                 }
-                }
+            }
 
-                probeSum?.let { rep ->
-                    HorizontalDivider()
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Matrice Multi-Clés Live :", style = MaterialTheme.typography.labelMedium)
-                        Row {
-                            TextButton(onClick = { vm.copyText(ctx, "Matrice Quotas", rep) }, contentPadding = PaddingValues(4.dp, 0.dp)) { Text("Copier", style = MaterialTheme.typography.labelSmall) }
-                            TextButton(onClick = { vm.clearProbeSummary() }, contentPadding = PaddingValues(4.dp, 0.dp)) { Text("Masquer", style = MaterialTheme.typography.labelSmall) }
-                        }
-                    }
-                    Box(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
-                        SelectionContainer { Text(rep, style = MaterialTheme.typography.labelSmall) }
-                    }
-                }
-
+            probeSum?.let { rep ->
                 HorizontalDivider()
-                Text(
-                    if (orchId.isBlank()) "Orchestrateur : Désactivé (Routage direct — 0 appel extra)"
-                    else "Orchestrateur actif : $orchId",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Text("Modèles filtrés (RPM > 0 et actifs) triés par RPM max → TPM max → RPD max :", style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.settings_probe_matrix), style = MaterialTheme.typography.labelMedium)
+                    Row {
+                        TextButton(onClick = { vm.copyText(ctx, "Matrice Quotas", rep) }, contentPadding = PaddingValues(4.dp, 0.dp)) { Text(stringResource(R.string.settings_probe_copy), style = MaterialTheme.typography.labelSmall) }
+                        TextButton(onClick = { vm.clearProbeSummary() }, contentPadding = PaddingValues(4.dp, 0.dp)) { Text(stringResource(R.string.settings_probe_hide), style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+                Box(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                    SelectionContainer { Text(rep, style = MaterialTheme.typography.labelSmall) }
+                }
+            }
 
-                if (orchOptions.isEmpty()) {
-                    Text("Lance 'Sonde Live (Toutes Clés)' pour filtrer les modèles 0/0 et choisir ton orchestrateur.", style = MaterialTheme.typography.labelSmall)
-                } else {
-                    Box(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            orchOptions.forEach { opt ->
-                                val isSel = orchId.equals(opt.id, ignoreCase = true)
-                                OutlinedCard(
-                                    onClick = { vm.setOrchestratorModel(opt.id) },
-                                    colors = CardDefaults.outlinedCardColors(
-                                        containerColor = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(Modifier.padding(8.dp)) {
-                                        Text("${if (isSel) "✅ " else ""}${opt.id} [${opt.nature.name}]", style = MaterialTheme.typography.labelLarge)
-                                        Text(
-                                            "Clés OK: ${opt.healthyKeys}/${opt.totalKeys} • Markov: ${opt.markovPct}%${if (opt.avgLatencyMs > 0) " (${opt.avgLatencyMs}ms)" else ""} • RPM: ${opt.rpmRemainingSum}/${opt.rpmPerKey * opt.totalKeys} • RPD: ${opt.remainingRpd}/${opt.totalRpd} • in:${opt.inputLimit / 1000}k${if (opt.maxCooldownSec > 0) " • CD ${opt.maxCooldownSec}s" else ""}",
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
+            HorizontalDivider()
+            Text(
+                if (orchId.isBlank()) stringResource(R.string.settings_orchestrator_disabled)
+                else stringResource(R.string.settings_orchestrator_active, orchId),
+                style = MaterialTheme.typography.labelLarge
+            )
+            Text(stringResource(R.string.settings_orchestrator_hint), style = MaterialTheme.typography.bodySmall)
+
+            if (orchOptions.isEmpty()) {
+                Text(stringResource(R.string.settings_orchestrator_empty), style = MaterialTheme.typography.labelSmall)
+            } else {
+                Box(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        orchOptions.forEach { opt ->
+                            val isSel = orchId.equals(opt.id, ignoreCase = true)
+                            OutlinedCard(
+                                onClick = { vm.setOrchestratorModel(opt.id) },
+                                colors = CardDefaults.outlinedCardColors(
+                                    containerColor = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(8.dp)) {
+                                    Text("${if (isSel) "✅ " else ""}${opt.id} [${opt.nature.name}]", style = MaterialTheme.typography.labelLarge)
+                                    Text(
+                                        "Clés OK: ${opt.healthyKeys}/${opt.totalKeys} • Markov: ${opt.markovPct}%${if (opt.avgLatencyMs > 0) " (${opt.avgLatencyMs}ms)" else ""} • RPM: ${opt.rpmRemainingSum}/${opt.rpmPerKey * opt.totalKeys} • RPD: ${opt.remainingRpd}/${opt.totalRpd} • in:${opt.inputLimit / 1000}k${if (opt.maxCooldownSec > 0) " • CD ${opt.maxCooldownSec}s" else ""}",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
                                 }
                             }
                         }
@@ -243,41 +286,37 @@ fun SettingsScreen(vm: LayaViewModel) {
             }
         }
 
-        HorizontalDivider()
-        Text("Clés API & Chemins (Chiffrés dans le coffre Keystore — jamais en clair)", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(geminiKeys, { geminiKeys = it }, Modifier.fillMaxWidth(), label = { Text("Clés API Gemini (1 par ligne ou séparées par virgule)") }, minLines = 2, maxLines = 4)
-        OutlinedTextField(gemmaPath, { gemmaPath = it }, Modifier.fillMaxWidth(), label = { Text("Chemin Gemma 4 (.litertlm)") })
-        OutlinedTextField(medDb, { medDb = it }, Modifier.fillMaxWidth(), label = { Text("Chemin medical_fts.db") })
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { vm.saveConfig(geminiKeys, gemmaPath, medDb) }) { Text("Tout Sauver (coffre chiffré)") }
-            OutlinedButton(onClick = { vm.refreshZeroTokenMultiKeyTest() }) { Text("Test Clés (0-Token)") }
-            OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text("Purger RAM") }
-        }
-
-        if (discoveredInfo.isNotBlank() || locals.isNotEmpty()) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(10.dp)) {
+        CockpitCard {
+            Text(stringResource(R.string.settings_keys_title), style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(geminiKeys, { geminiKeys = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_gemini_label)) }, minLines = 2, maxLines = 4)
+            OutlinedTextField(gemmaPath, { gemmaPath = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_gemma_label)) })
+            OutlinedTextField(medDb, { medDb = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_meddb_label)) })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { vm.saveConfig(geminiKeys, gemmaPath, medDb) }) { Text(stringResource(R.string.settings_save_all)) }
+                OutlinedButton(onClick = { vm.refreshZeroTokenMultiKeyTest() }) { Text(stringResource(R.string.settings_test_keys)) }
+                OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text(stringResource(R.string.settings_purge_ram)) }
+            }
+            if (discoveredInfo.isNotBlank() || locals.isNotEmpty()) {
+                Column(Modifier.padding(top = 6.dp)) {
                     if (discoveredInfo.isNotBlank()) Text(discoveredInfo, style = MaterialTheme.typography.bodySmall)
                     locals.forEach { f ->
                         TextButton(onClick = { gemmaPath = f.absolutePath; vm.selectLocalModel(f.absolutePath) }) {
-                            Text("Utiliser ${f.name} (${f.length() / 1048576} Mo)")
+                            Text(stringResource(R.string.settings_local_model_use, f.name, f.length() / 1048576))
                         }
                     }
                 }
             }
         }
 
-        HorizontalDivider()
-        Text("Logs de Débogage (laya_debug.log)", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { vm.refreshLogs() }) { Text("Actualiser") }
-            OutlinedButton(onClick = { vm.copyText(ctx, "Logs Laya", logs) }) { Text("Copier") }
-            TextButton(onClick = { vm.clearLogs() }) { Text("Vider") }
+        CockpitCard {
+            Text(stringResource(R.string.settings_logs_title), style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { vm.refreshLogs() }) { Text(stringResource(R.string.settings_logs_refresh)) }
+                OutlinedButton(onClick = { vm.copyText(ctx, "Logs Laya", logs) }) { Text(stringResource(R.string.settings_logs_copy)) }
+                TextButton(onClick = { vm.clearLogs() }) { Text(stringResource(R.string.settings_logs_clear)) }
+            }
+            Text(logs.takeLast(2500), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
         }
-        Card(Modifier.fillMaxWidth()) {
-            Text(logs.takeLast(2500), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
-        }
-
+        Spacer(Modifier.height(8.dp))
     }
 }

@@ -66,5 +66,11 @@
     "medical_fts_lookup"
   ],
   "themeMode": "SYSTEM",
-  "ttsVoiceName": "Charon"
+  "ttsVoiceName": "Charon",
+  "imageStyleSuffixes": {
+    "PHOTOREALISTIC": "photorealistic, 8k uhd, sharp focus",
+    "CINEMATIC": "cinematic lighting, dramatic composition",
+    "ILLUSTRATION": "detailed illustration, clean lines",
+    "MINIMAL": "minimalist composition, clean background"
+  }
 }

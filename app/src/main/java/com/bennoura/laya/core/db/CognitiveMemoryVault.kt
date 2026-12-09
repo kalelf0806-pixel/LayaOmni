@@ -271,6 +271,73 @@ class CognitiveMemoryVault(private val storageGuard: StorageGuard) {
         }
     }
 
+    /**
+     * Primitives d'agent autonome (style Letta / MemGPT) — la mémoire
+     * peut être éditée par le cerveau lui-même, jamais en silence :
+     * chaque mise à jour / archivage est consigné dans le journal
+     * (historique en ajout seul), comme la suppression et le changement
+     * de statut. Ces méthodes sont exposées au modèle via les skills
+     * natifs `memory_update` et `memory_consolidate`.
+     */
+    suspend fun updateTraceContent(rowId: Long, newContent: String): Boolean = withContext(Dispatchers.IO) {
+        val file = dbFile()
+        if (!file.exists() || newContent.isBlank()) return@withContext false
+        runCatching {
+            var dom = ""; var old = ""
+            driver.open(file.absolutePath).use { conn ->
+                ensureSchema(conn)
+                conn.prepare("SELECT domaine, contenu FROM memory_fts WHERE rowid = ?").use { st ->
+                    st.bindLong(1, rowId)
+                    if (!st.step()) return@withContext false
+                    dom = st.getText(0); old = st.getText(1)
+                }
+                conn.prepare("UPDATE memory_fts SET contenu = ? WHERE rowid = ?").use { st ->
+                    st.bindText(1, newContent.trim()); st.bindLong(2, rowId); st.step()
+                }
+            }
+            val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.FRANCE).format(Date())
+            val jf = journalFile()
+            runCatching {
+                if (!jf.exists()) jf.writeText("# Journal Mémoire Cognitive LayaOmni\n\n", Charsets.UTF_8)
+                jf.appendText(
+                    "- **$nowStr** [MIS À JOUR] `[$dom]` (rowid $rowId) : ${old.take(80)} → ${newContent.trim().take(120)}\n\n",
+                    Charsets.UTF_8
+                )
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Archive une trace (statut ABANDONNÉ) avec entrée de journal. */
+    suspend fun archiveTrace(rowId: Long): Boolean = withContext(Dispatchers.IO) {
+        val file = dbFile()
+        if (!file.exists()) return@withContext false
+        runCatching {
+            var dom = ""; var cont = ""
+            driver.open(file.absolutePath).use { conn ->
+                ensureSchema(conn)
+                conn.prepare("SELECT domaine, contenu FROM memory_fts WHERE rowid = ?").use { st ->
+                    st.bindLong(1, rowId)
+                    if (!st.step()) return@withContext false
+                    dom = st.getText(0); cont = st.getText(1)
+                }
+                conn.prepare("UPDATE memory_fts SET statut = 'ABANDONNÉ' WHERE rowid = ?").use { st ->
+                    st.bindLong(1, rowId); st.step()
+                }
+            }
+            val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.FRANCE).format(Date())
+            val jf = journalFile()
+            runCatching {
+                if (!jf.exists()) jf.writeText("# Journal Mémoire Cognitive LayaOmni\n\n", Charsets.UTF_8)
+                jf.appendText(
+                    "- **$nowStr** [ARCHIVÉ] `[$dom]` (rowid $rowId) : ${cont.take(120)}\n\n",
+                    Charsets.UTF_8
+                )
+            }
+            true
+        }.getOrDefault(false)
+    }
+
     suspend fun count(): Int = withContext(Dispatchers.IO) {
         val file = dbFile()
         if (!file.exists()) return@withContext 0

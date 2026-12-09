@@ -1,6 +1,10 @@
 package com.bennoura.laya.core.di
 
 import android.content.Context
+import com.bennoura.laya.core.agent.CognitiveEventStream
+import com.bennoura.laya.core.agent.MemoryAgent
+import com.bennoura.laya.core.agent.SelfCorrectionLoop
+import com.bennoura.laya.core.agent.SuccessCapitalizer
 import com.bennoura.laya.core.ai.*
 import com.bennoura.laya.core.db.*
 import com.bennoura.laya.core.robot.RobotBody
@@ -37,6 +41,10 @@ class AppContainer(context: Context) {
 
     val storageGuard = StorageGuard(appContext)
     val logger = LayaLogger(storageGuard)
+    // Agent autonome — bus d'événements cognitifs unifié (OpenHands) :
+    // créé tôt, il consigne perceptions, décisions, actions et
+    // observations pour le cockpit et pour un futur corps robotique.
+    val eventStream = CognitiveEventStream(storageGuard)
     val vault = SecretVault(appContext, storageGuard)
     val backupRestore = BackupRestore(storageGuard, vault)
     val voiceEngine = VoiceBriefingEngine(appContext)
@@ -63,6 +71,25 @@ class AppContainer(context: Context) {
     val cognitiveMemory = CognitiveMemoryVault(storageGuard)
     val ssrfValidator = com.bennoura.laya.core.security.SsrfUrlValidator(vault)
     val dynamicFactory = DynamicSkillFactory(aiRouter, db.skillDao(), storageGuard, ssrfValidator)
+    // Agent autonome (2026-12-09) : mémoire auto-éditable (Letta),
+    // boucle d'auto-correction (Claude Code) et capitalisation des
+    // réussites (Voyager). Le budget de correction est calculé depuis
+    // la capacité matérielle réelle (RAM, thermique) à chaque appel.
+    val memoryAgent = MemoryAgent(cognitiveMemory, aiRouter, eventStream)
+    val selfCorrection = SelfCorrectionLoop(aiRouter, eventStream, storageGuard) {
+        val cfg = vault.getLocalLlmConfig()
+        val cap = hardwareProfiler.computeCapacity(
+            vault.getLocalModelPath().takeIf { it.isNotBlank() },
+            cfg.backend,
+            cfg
+        )
+        when {
+            cap.thermalDerate < 0.5f -> 0
+            cap.maxTokens < 1024 -> 1
+            else -> 2
+        }
+    }
+    val capitalizer = SuccessCapitalizer(eventStream, dynamicFactory)
     val zipArchiveSkill = ZipArchiveNativeSkill(appContext, pdfRenderer)
     val agriChrono = AgriChronoEngine(appContext, cognitiveMemory, aiRouter)
 
@@ -78,6 +105,8 @@ class AppContainer(context: Context) {
         DeviceHealthNativeSkill(appContext),
         GeminiQuotaDiagNativeSkill(vault, discovery),
         MathCalcNativeSkill(),
+        MemoryUpdateNativeSkill(memoryAgent),
+        MemoryConsolidateNativeSkill(memoryAgent),
         FileVaultNativeSkill(pdfRenderer),
         TikTokStudioNativeSkill(),
         AgentChainNativeSkill({ skillRegistry }, pdfRenderer),

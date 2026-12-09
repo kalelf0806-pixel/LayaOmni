@@ -15,16 +15,20 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bennoura.laya.LayaApplication
+import com.bennoura.laya.R
 import com.bennoura.laya.core.security.AppThemeMode
 import com.bennoura.laya.ui.screens.*
+import com.bennoura.laya.ui.theme.LayaDarkColors
+import com.bennoura.laya.ui.theme.LayaLightColors
+import com.bennoura.laya.ui.theme.LayaShapes
 
 class MainActivity : ComponentActivity() {
     private val pendingIncomingIntent = mutableStateOf<Intent?>(null)
@@ -75,12 +79,12 @@ class MainActivity : ComponentActivity() {
             }
 
             val colors = when (themeMode) {
-                AppThemeMode.DARK -> darkColorScheme()
-                AppThemeMode.LIGHT -> lightColorScheme()
-                AppThemeMode.SYSTEM -> if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
+                AppThemeMode.DARK -> LayaDarkColors
+                AppThemeMode.LIGHT -> LayaLightColors
+                AppThemeMode.SYSTEM -> if (isSystemInDarkTheme()) LayaDarkColors else LayaLightColors
             }
 
-            MaterialTheme(colorScheme = colors) {
+            MaterialTheme(colorScheme = colors, shapes = LayaShapes) {
                 var tab by remember { mutableIntStateOf(0) }
                 val msg by vm.statusMessage.collectAsState()
                 val busy by vm.busy.collectAsState()
@@ -100,17 +104,17 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     topBar = {
                         TopAppBar(
-                            title = { Text("LayaOmni") },
+                            title = { Text(stringResource(R.string.app_name)) },
                             actions = {
                                 Button(
                                     onClick = { vm.emergencyStopAll() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C), contentColor = Color.White),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     modifier = Modifier.padding(end = 8.dp)
                                 ) {
-                                    Icon(Icons.Default.Stop, "Stop", Modifier.size(18.dp))
+                                    Icon(Icons.Default.Stop, null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(if (busy) "STOP !" else "STOP")
+                                    Text(if (busy) stringResource(R.string.main_stop_active) else stringResource(R.string.main_stop))
                                 }
                             }
                         )
@@ -120,10 +124,10 @@ class MainActivity : ComponentActivity() {
                         NavigationBar {
                             // Extraction du module Emploi / Carrière (2026-12-09) :
                             // l'onglet Emploi est supprimé (application séparée).
-                            NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.AutoMirrored.Filled.Chat, null) }, label = { Text("Laya") })
-                            NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.Science, null) }, label = { Text("Science") })
-                            NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.MedicalServices, null) }, label = { Text("Médical") })
-                            NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Système") })
+                            NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.AutoMirrored.Filled.Chat, null) }, label = { Text(stringResource(R.string.main_tab_laya)) })
+                            NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.Science, null) }, label = { Text(stringResource(R.string.main_tab_science)) })
+                            NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.MedicalServices, null) }, label = { Text(stringResource(R.string.main_tab_medical)) })
+                            NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Default.Settings, null) }, label = { Text(stringResource(R.string.main_tab_system)) })
                         }
                     }
                 ) { padding ->
@@ -137,14 +141,14 @@ class MainActivity : ComponentActivity() {
                         if (!hasFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                             Card(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color(0xFF9A3412), contentColor = Color.White)
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer)
                             ) {
                                 Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Accès fichiers requis (Gemma 4 + Download/LayaOmni/)", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    Text(stringResource(R.string.main_files_banner), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                     Button(onClick = {
                                         runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }
                                             .onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
-                                    }) { Text("Activer") }
+                                    }) { Text(stringResource(R.string.main_files_enable)) }
                                 }
                             }
                         }

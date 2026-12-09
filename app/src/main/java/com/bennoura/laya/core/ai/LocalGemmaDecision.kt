@@ -46,7 +46,7 @@ class LocalGemmaDecision(
         val allowedIds = approved.map { it.id }.toSet()
 
         val basePrompt = storageGuard?.readRouterLocalPrompt()
-            ?: "Analyse le sens de la demande et renvoie UNIQUEMENT un JSON strict : {\"intent\":\"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL\",\"skillId\":\"\",\"cleanArg\":\"\",\"needsMemory\":false}."
+            ?: "Analyse le sens de la demande et renvoie UNIQUEMENT un JSON strict : {\"intent\":\"TEXT_CHAT|IMAGE_GEN|VIDEO_GEN|TTS_AUDIO|CREATE_TOOL|MODIFY_TOOL|CLARIFY_NEEDED|SKILL\",\"skillId\":\"\",\"cleanArg\":\"\",\"needsMemory\":false,\"visualStyle\":\"PHOTOREALISTIC|ILLUSTRATION|CINEMATIC|MINIMAL|UNSPECIFIED\"}."
         val skillsBlock = if (approved.isEmpty()) "(aucune compétence disponible)"
         else approved.joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(160)}" }
         val prompt = "$basePrompt\n\n## Compétences disponibles\n$skillsBlock\n\nDemande : ${query.take(2000)}\nJSON :"
@@ -67,9 +67,12 @@ class LocalGemmaDecision(
         val skillId = obj.optString("skillId", "").trim()
         val cleanArg = obj.optString("cleanArg", "").trim().ifBlank { null }
         val imageCount = obj.optInt("imageCount", 1).coerceIn(1, 20)
+        // Style visuel décidé par le sens (Passe 1 locale) — aucun mot
+        // en dur ne lit la demande dans le code.
+        val visualStyle = VisualStyle.fromModelValue(obj.optString("visualStyle", "").takeIf { it.isNotBlank() })
         return when (intent) {
-            "IMAGE_GEN" -> SemanticDecision(ModelNature.IMAGE_GEN, "SIMPLE", imageCount = imageCount, needsMemory = needsMemory)
-            "VIDEO_GEN" -> SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory)
+            "IMAGE_GEN" -> SemanticDecision(ModelNature.IMAGE_GEN, "SIMPLE", cleanArg = cleanArg, imageCount = imageCount, needsMemory = needsMemory, visualStyle = visualStyle)
+            "VIDEO_GEN" -> SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory, visualStyle = visualStyle)
             "TTS_AUDIO" -> SemanticDecision(ModelNature.TTS_AUDIO, "SIMPLE", needsMemory = needsMemory)
             "CREATE_TOOL" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__", needsMemory = needsMemory)
             "MODIFY_TOOL" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__", needsMemory = needsMemory)

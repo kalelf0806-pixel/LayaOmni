@@ -62,6 +62,25 @@ data class RouterResponse(
  * l'intention, le skill et son argument sont compris par le sens de la
  * phrase, via le modèle décisionnel configuré.
  */
+/**
+ * Style visuel d'une image/vidéo à générer — décidé UNIQUEMENT par la
+ * Passe 1 sémantique (champ `visualStyle` du JSON de décision), jamais
+ * par des listes de mots en dur dans le code. La valeur vient du sens
+ * de la demande ; `fromModelValue` ne fait qu'un appariement exact
+ * (insensible à la casse) avec les noms de cet enum, avec repli
+ * `UNSPECIFIED`. Les suffixes de prompt correspondants vivent dans
+ * `defaults.json` / `laya_settings.json` (`imageStyleSuffixes`).
+ */
+enum class VisualStyle {
+    PHOTOREALISTIC, ILLUSTRATION, CINEMATIC, MINIMAL, UNSPECIFIED;
+
+    companion object {
+        fun fromModelValue(raw: String?): VisualStyle =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
+                ?: UNSPECIFIED
+    }
+}
+
 data class SemanticDecision(
     val nature: ModelNature,
     val complexity: String,
@@ -73,7 +92,9 @@ data class SemanticDecision(
     val needsMemory: Boolean = false,
     val needsWeb: Boolean = false,
     val preSkillId: String? = null,
-    val needsClarification: Boolean = false
+    val needsClarification: Boolean = false,
+    /** Style visuel décidé en Passe 1 (IMAGE_GEN / VIDEO_GEN uniquement). */
+    val visualStyle: VisualStyle = VisualStyle.UNSPECIFIED
 )
 
 class UnifiedAiRouter(
@@ -200,9 +221,13 @@ class UnifiedAiRouter(
             }
         }
 
-        // Séparation stricte : Vidéo = Agnès AI uniquement | Image = moteurs images uniquement
+        // Séparation stricte : Vidéo = Agnès AI uniquement | Image = moteurs images uniquement.
+        // Le sujet vient de la Passe 1 (cleanArg) : aucun nettoyage par
+        // regex du prompt ici — la décision sémantique a déjà extrait
+        // l'argument propre.
         if (routedNature == ModelNature.VIDEO_GEN) {
-            return@withContext generateVideoViaAgnes(prompt, vault.videosDir(), onProgress).map { f ->
+            val videoSubject = dec?.cleanArg?.takeIf { it.isNotBlank() } ?: prompt
+            return@withContext generateVideoViaAgnes(videoSubject, vault.videosDir(), onProgress).map { f ->
                 RouterResponse(
                     text = "Vidéo générée dans `Download/LayaOmni/Videos/${f.name}` *(via Agnès AI ${vault.getAgnesVideoModel()})*.",
                     modelUsed = "Agnes AI (${vault.getAgnesVideoModel()})",
@@ -211,11 +236,12 @@ class UnifiedAiRouter(
             }
         }
         if (routedNature == ModelNature.IMAGE_GEN) {
-            val imgRes = generateImageViaCloud(apiKeys, ptDay, prompt, onProgress)
+            val imgRes = generateImageViaCloud(apiKeys, ptDay, prompt, onProgress, dec)
             if (imgRes != null) return@withContext imgRes
         }
         if (routedNature == ModelNature.TTS_AUDIO && apiKeys.isNotEmpty()) {
-            val ttsRes = generateAudioViaCloud(apiKeys, ptDay, prompt, onProgress)
+            val ttsSubject = dec?.cleanArg?.takeIf { it.isNotBlank() } ?: prompt
+            val ttsRes = generateAudioViaCloud(apiKeys, ptDay, ttsSubject, onProgress)
             if (ttsRes != null) return@withContext ttsRes
         }
 
@@ -499,10 +525,11 @@ class UnifiedAiRouter(
         val baseHost = vault.getAgnesBaseUrl().trim().trimEnd('/')
         val createUrl = if (baseHost.endsWith("/videos")) baseHost else "$baseHost/v1/videos"
         val model = vault.getAgnesVideoModel()
-        val cleanPrompt = promptText
-            .replace(Regex("""^(g[eé]n[eè]re|cr[eé]e|fais|produis|r[eé]alise)\s+(une?\s+)?(vid[eé]o|clip|animation)\s*:?\s*""", RegexOption.IGNORE_CASE), "")
-            .trim()
-            .ifBlank { promptText.trim() }
+        // CONFORMITÉ STRICTE (2026-12-09) : le sujet vidéo arrive déjà
+        // propre depuis la Passe 1 (cleanArg). Aucun retrait par regex
+        // (« génère/crée/fais une vidéo... ») : le prompt est utilisé tel
+        // quel, après simple rognage.
+        val cleanPrompt = promptText.trim().ifBlank { promptText }
 
         agnesMutex.withLock {
             onProgress?.invoke("Création tâche vidéo Agnès ($model)...")
@@ -609,7 +636,9 @@ class UnifiedAiRouter(
         }.sortedByDescending { (_, key, spec) -> spec.dynamicScore + (if (discovery.getPairHealth(sha8(key), spec.id) == true) 500.0 else 0.0) }
 
         if (candidates.isEmpty()) return null
-        val fullScript = prompt.replace(Regex("""^(g[eé]n[eè]re|cr[eé]e|fais|produis)[^:]*:\s*""", RegexOption.IGNORE_CASE), "").trim()
+        // CONFORMITÉ STRICTE (2026-12-09) : le script TTS arrive déjà
+        // propre depuis la Passe 1 (cleanArg). Aucun retrait par regex.
+        val fullScript = prompt.trim()
 
         for ((kIdx, apiKey, spec) in candidates) {
             val kh = sha8(apiKey)
@@ -701,10 +730,16 @@ class UnifiedAiRouter(
 
     /**
      * Génération d'images : vérifie AiQuotaDao (anti-429), n'utilise JAMAIS Agnès AI.
+     * Le sujet (`decision.cleanArg`) et le style (`decision.visualStyle`)
+     * viennent de la Passe 1 sémantique : aucune liste de mots en dur
+     * ne lit plus la demande pour choisir un style.
      */
     private suspend fun generateImageViaCloud(
-        apiKeys: List<String>, ptDay: String, prompt: String, onProgress: ((String) -> Unit)?
+        apiKeys: List<String>, ptDay: String, prompt: String, onProgress: ((String) -> Unit)?,
+        decision: SemanticDecision? = null
     ): Result<RouterResponse>? {
+        val subject = decision?.cleanArg?.takeIf { it.isNotBlank() } ?: prompt.trim()
+        val visualStyle = decision?.visualStyle ?: VisualStyle.UNSPECIFIED
         val hasFastImageKey = vault.getCfApiToken().isNotBlank() || vault.getFalKey().isNotBlank() || vault.getSegmindKey().isNotBlank()
         if (!hasFastImageKey && apiKeys.isNotEmpty()) {
             val statesMap = quotaDao.getAllStates().associateBy { it.modelKey }
@@ -724,7 +759,7 @@ class UnifiedAiRouter(
 
                     onProgress?.invoke("Image Google (${spec.id} [Clé #${kIdx + 1}])...")
                     val pl = buildJsonObject {
-                        put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", prompt) }) }) }) })
+                        put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", subject) }) }) }) })
                         put("generationConfig", buildJsonObject { put("responseModalities", buildJsonArray { add(JsonPrimitive("IMAGE")); add(JsonPrimitive("TEXT")) }) })
                     }.toString()
                     val rq = Request.Builder().url("https://generativelanguage.googleapis.com/${spec.apiVersion}/models/${spec.id}:generateContent")
@@ -765,11 +800,11 @@ class UnifiedAiRouter(
         }
 
         onProgress?.invoke("Optimisation du prompt visuel...")
-        val cleanUserP = prompt.replace(Regex("""^g[eé]n[eè]re\s+une\s+image\s*:\s*""", RegexOption.IGNORE_CASE), "").trim()
-        val alreadyEnglish = Regex("""\b(the|and|with|cinematic|dramatic|detailed|lighting|scene|dragon|medieval|8k|photorealistic)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleanUserP)
-        val refinedPrompt = if (alreadyEnglish || apiKeys.isEmpty()) cleanUserP else (refineVisualPromptViaGoogleText(apiKeys, ptDay, cleanUserP) ?: cleanUserP)
-        val isFantasy = Regex("""\b(dragon|graoully|monster|myth|legend|medieval|fantasy|knight|cathedral|magic|demon|castle)\b""", RegexOption.IGNORE_CASE).containsMatchIn("$prompt $refinedPrompt")
-        val isPhotoReal = !isFantasy && Regex("""\b(voiture|car|auto|moto|avion|renard|fox|animal|chien|chat|cheval|oiseau|loup|paysage|for[êe]t|montagne|mer|plage|produit|objet|photo|r[eé]aliste|photorealistic)\b""", RegexOption.IGNORE_CASE).containsMatchIn("$prompt $refinedPrompt")
+        // Le sujet est déjà propre (Passe 1). La traduction vers
+        // l'anglais est confiée au modèle texte (aucune détection de
+        // langue par liste de mots) ; en échec, le sujet est utilisé tel quel.
+        val refinedPrompt = if (apiKeys.isEmpty()) subject
+        else (refineVisualPromptViaGoogleText(apiKeys, ptDay, subject) ?: subject)
 
         val providersOrder = vault.getImageEnginesOrder().filter { eng ->
             when (eng) {
@@ -782,7 +817,7 @@ class UnifiedAiRouter(
         }
         val errors = mutableListOf<String>()
         for (prov in providersOrder) {
-            val genRes = dispatchSingleImageEngine(prov, refinedPrompt, isPhotoReal, onProgress)
+            val genRes = dispatchSingleImageEngine(prov, refinedPrompt, visualStyle, onProgress)
             if (genRes.isSuccess) {
                 val (label, file) = genRes.getOrThrow()
                 return Result.success(RouterResponse("Image générée dans `Download/LayaOmni/Images/${file.name}` *(via $label)*.", label, file.absolutePath))
@@ -792,7 +827,7 @@ class UnifiedAiRouter(
         return Result.failure(IllegalStateException("Échec générateurs images : ${errors.joinToString(" | ")}"))
     }
 
-    private suspend fun dispatchSingleImageEngine(prov: String, prompt: String, isPhoto: Boolean, onProgress: ((String) -> Unit)?): Result<Pair<String, File>> {
+    private suspend fun dispatchSingleImageEngine(prov: String, prompt: String, style: VisualStyle, onProgress: ((String) -> Unit)?): Result<Pair<String, File>> {
         val sd = (System.currentTimeMillis() % 2147483647L).toInt()
         val tx = prompt.take(380)
         return when (prov) {
@@ -820,7 +855,7 @@ class UnifiedAiRouter(
                     }
                 }
             }
-            else -> hordeMutex.withLock { onProgress?.invoke("AI Horde HD..."); generateViaAiHorde(prompt, photoStyle = isPhoto).map { "AI Horde HD" to it } }
+            else -> hordeMutex.withLock { onProgress?.invoke("AI Horde HD..."); generateViaAiHorde(prompt, style).map { "AI Horde HD" to it } }
         }
     }
 
@@ -917,10 +952,14 @@ class UnifiedAiRouter(
         return null
     }
 
-    private suspend fun generateViaAiHorde(promptText: String, photoStyle: Boolean = false): Result<File> = runCatching {
+    private suspend fun generateViaAiHorde(promptText: String, style: VisualStyle = VisualStyle.UNSPECIFIED): Result<File> = runCatching {
+        // Le suffixe de style vient de la configuration externalisée
+        // (`imageStyleSuffixes`) : aucun fragment anglais en dur ici.
+        val suffix = vault.getImageStyleSuffix(style.name).takeIf { it.isNotBlank() }
+        val styledPrompt = if (suffix != null) "${promptText.take(360)}, $suffix" else promptText.take(400)
         val reqBody = buildJsonObject {
-            put("prompt", if (photoStyle) "${promptText.take(360)}, photorealistic, 8k uhd, sharp focus" else promptText.take(400))
-            if (photoStyle) put("models", buildJsonArray { add(JsonPrimitive("AlbedoBase XL (SDXL)")); add(JsonPrimitive("Deliberate")) })
+            put("prompt", styledPrompt)
+            if (style == VisualStyle.PHOTOREALISTIC) put("models", buildJsonArray { add(JsonPrimitive("AlbedoBase XL (SDXL)")); add(JsonPrimitive("Deliberate")) })
             put("params", buildJsonObject { put("width", 512); put("height", 512); put("steps", 18) })
         }.toString()
         val submitReq = Request.Builder().url("https://aihorde.net/api/v2/generate/async").addHeader("apikey", vault.getHordeKey())
@@ -1009,6 +1048,17 @@ class UnifiedAiRouter(
                                 put("MEM_YES", "Explicit or implicit reference to something said, seen or done before, a souvenir, or a fact about the user.")
                             })
                         })
+                        put("visual_style", buildJsonObject {
+                            put("type", "choice")
+                            put("instructions", "If this message asks to generate an image or a video, which visual style does its meaning call for?")
+                            put("criteria", buildJsonObject {
+                                put("PHOTOREALISTIC", "The meaning calls for a realistic photograph-like rendering.")
+                                put("ILLUSTRATION", "The meaning calls for a drawn or illustrated rendering.")
+                                put("CINEMATIC", "The meaning calls for a film-like, dramatic rendering.")
+                                put("MINIMAL", "The meaning calls for a simple, uncluttered rendering.")
+                                put("UNSPECIFIED", "No image or video is requested, or no particular style is implied by the meaning.")
+                            })
+                        })
                     })
                 }.toString()
 
@@ -1027,11 +1077,14 @@ class UnifiedAiRouter(
                     val webStr = parsed["needs_web"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
                     val memStr = parsed["needs_memory"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull.orEmpty()
                     val needsMemory = memStr == "MEM_YES"
-                    if (natStr == "CLARIFY_NEEDED") return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsClarification = true, needsMemory = needsMemory)
+                    val visualStyle = VisualStyle.fromModelValue(
+                        parsed["visual_style"]?.jsonObject?.get("choice")?.jsonPrimitive?.contentOrNull
+                    )
+                    if (natStr == "CLARIFY_NEEDED") return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsClarification = true, needsMemory = needsMemory, visualStyle = visualStyle)
                     val skillId = if (!hasMedia && natStr.startsWith("SKILL_")) natStr.removePrefix("SKILL_") else null
                     val nat = when (natStr) {
                         "IMAGE_GEN" -> ModelNature.IMAGE_GEN
-                        "VIDEO_GEN" -> return SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory)
+                        "VIDEO_GEN" -> return SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory, visualStyle = visualStyle)
                         "TTS_AUDIO" -> ModelNature.TTS_AUDIO
                         "CREATE_TOOL" -> return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__", needsMemory = needsMemory)
                         "MODIFY_TOOL" -> return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__", needsMemory = needsMemory)
@@ -1049,7 +1102,7 @@ class UnifiedAiRouter(
                     } else null
                     val cleanArg = extracted?.first ?: if (preSkill != null) prompt else null
                     val imageCount = extracted?.second ?: 1
-                    return SemanticDecision(nat, comp, skillId, cleanArg, imageCount, needsMemory, needsWeb, preSkill)
+                    return SemanticDecision(nat, comp, skillId, cleanArg, imageCount, needsMemory, needsWeb, preSkill, visualStyle = visualStyle)
                 }
                 continue
             }
@@ -1083,13 +1136,14 @@ class UnifiedAiRouter(
                     val intent = obj["intent"]?.jsonPrimitive?.contentOrNull?.uppercase().orEmpty()
                     val skillId = obj["skillId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && !hasMedia }
                     val cleanArg = obj["cleanArg"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    val visualStyle = VisualStyle.fromModelValue(obj["visualStyle"]?.jsonPrimitive?.contentOrNull)
                     val imageCount = obj["imageCount"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 1
                     val needsMemory = obj["needsMemory"]?.jsonPrimitive?.booleanOrNull == true
                     val needsWeb = obj["needsWeb"]?.jsonPrimitive?.booleanOrNull == true
                     val needsFiles = obj["needsFiles"]?.jsonPrimitive?.booleanOrNull == true
                     val comp = obj["complexity"]?.jsonPrimitive?.contentOrNull?.let { if (it in setOf("TRIVIAL", "COMPLEX")) it else "SIMPLE" } ?: "SIMPLE"
-                    if (intent == "CLARIFY_NEEDED") return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsClarification = true, needsMemory = needsMemory)
-                    if (intent == "VIDEO_GEN") return SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory)
+                    if (intent == "CLARIFY_NEEDED") return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", needsClarification = true, needsMemory = needsMemory, visualStyle = visualStyle)
+                    if (intent == "VIDEO_GEN") return SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory, visualStyle = visualStyle)
                     if (intent == "CREATE_TOOL") return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__", needsMemory = needsMemory)
                     if (intent == "MODIFY_TOOL") return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__", needsMemory = needsMemory)
                     val nat = when (intent) {
@@ -1099,7 +1153,7 @@ class UnifiedAiRouter(
                     }
                     val preSkill = if (!hasMedia && skillId == null && needsFiles) "laya_files" else null
                     val web = needsWeb && !hasMedia && comp != "TRIVIAL" && preSkill == null && skillId == null
-                    return SemanticDecision(nat, comp, skillId, cleanArg, imageCount, needsMemory, web, preSkill)
+                    return SemanticDecision(nat, comp, skillId, cleanArg, imageCount, needsMemory, web, preSkill, visualStyle = visualStyle)
                 }
             }
         }
