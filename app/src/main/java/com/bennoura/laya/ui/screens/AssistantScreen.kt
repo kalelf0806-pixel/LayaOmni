@@ -158,7 +158,6 @@ fun AssistantScreen(vm: LayaViewModel) {
     Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
         TelemetryBar(vm)
         Spacer(Modifier.height(6.dp))
-        ThinkingCard(vm)
 
         capitalizationCandidates.forEach { candidate ->
             Spacer(Modifier.height(6.dp))
@@ -269,6 +268,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                             }
                         }
                         if (item.meta.isNotBlank()) Text(stringResource(R.string.assistant_engine, item.meta), style = MaterialTheme.typography.labelSmall)
+                        if (!item.isUser) { CompactThinkingChip(vm) }
                         Spacer(Modifier.height(4.dp))
 
                         if (editingIdx == index) {

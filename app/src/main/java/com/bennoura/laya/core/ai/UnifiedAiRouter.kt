@@ -1195,9 +1195,15 @@ class UnifiedAiRouter(
     }
 
     /** Meilleur modèle TEXT_CHAT sur une clé : sain d'abord, sinon le premier. */
-    private fun bestTextChatSpec(all: List<DiscoveredModel>, keyHash: String): DiscoveredModel? =
-        all.firstOrNull { it.nature == ModelNature.TEXT_CHAT && discovery.getPairHealth(keyHash, it.id) != false }
+    private fun bestTextChatSpec(all: List<DiscoveredModel>, keyHash: String): DiscoveredModel? {
+        val geminiText = all.filter { it.nature == ModelNature.TEXT_CHAT && "gemma" !in it.id.lowercase() }
+            .sortedWith(compareByDescending<DiscoveredModel> { discovery.getPairHealth(keyHash, it.id) == true }
+                .thenByDescending { "flash" in it.id.lowercase() }
+                .thenByDescending { "lite" in it.id.lowercase() })
+        return geminiText.firstOrNull { discovery.getPairHealth(keyHash, it.id) != false }
+            ?: geminiText.firstOrNull()
             ?: all.firstOrNull { it.nature == ModelNature.TEXT_CHAT }
+    }
 
     /**
      * Décision Cloud par un seul appel JSON (prompt externalisé

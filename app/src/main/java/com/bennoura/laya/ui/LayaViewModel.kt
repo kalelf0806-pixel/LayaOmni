@@ -49,7 +49,8 @@ data class ChatEntry(
     val audioPath: String? = null,
     val webContext: String? = null,
     val filePathToOpen: String? = null,
-    val videoPath: String? = null
+    val videoPath: String? = null,
+    val thinkingSteps: List<CognitiveStep> = emptyList()
 )
 
 data class PendingAttachment(
