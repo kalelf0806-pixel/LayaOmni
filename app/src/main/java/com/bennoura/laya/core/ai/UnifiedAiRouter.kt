@@ -1322,3 +1322,4 @@ class UnifiedAiRouter(
     fun keyHash8(apiKey: String): String = sha8(apiKey)
     private fun sha8(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
 }
+}
