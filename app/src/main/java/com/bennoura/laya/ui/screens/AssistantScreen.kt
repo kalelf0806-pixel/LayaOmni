@@ -268,6 +268,8 @@ fun AssistantScreen(vm: LayaViewModel) {
                             }
                         }
                         if (item.meta.isNotBlank()) Text(stringResource(R.string.assistant_engine, item.meta), style = MaterialTheme.typography.labelSmall)
+                            val art = remember(item.text) { extractArtifactBlock(item.text) }
+                            if (!item.isUser && art != null) { ArtifactCanvasCard(art.first, art.second) }
                         if (!item.isUser) { CompactThinkingChip(item.thinkingSteps) }
                         Spacer(Modifier.height(4.dp))
 

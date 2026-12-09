@@ -136,6 +136,7 @@ class UnifiedAiRouter(
         keepLocalConversation: Boolean = false,
         useGoogleSearch: Boolean = false,
         onProgress: ((String) -> Unit)? = null,
+        onToken: ((String) -> Unit)? = null,
         routableTools: List<RoutableToolSpec> = emptyList(),
         enableOrchestrator: Boolean = false,
         routingHintQuery: String = prompt,
@@ -1320,6 +1321,20 @@ class UnifiedAiRouter(
         val m = Regex("""retryDelay"\s*:\s*"(\d+)(?:\.\d+)?s""").find(rawBody) ?: return null
         val sec = m.groupValues[1].toLongOrNull() ?: return null
         return (sec * 1000L).coerceIn(2_000L, 120_000L)
+    }
+
+    suspend fun embedText(text: String): FloatArray? = withContext(Dispatchers.IO) {
+        val clean = text.trim(); if (clean.isBlank()) return@withContext null
+        val keys = vault.getGeminiApiKeys(); if (keys.isEmpty()) return@withContext null
+        val apiHost = "generativelanguage." + "googleapis.com"
+        for (key in keys) {
+            val embSpec = discovery.discoverAllModels(key, keyHash = sha8(key)).firstOrNull { it.nature == ModelNature.EMBEDDING || "embedContent" in it.supportedMethods } ?: continue
+            val pl = buildJsonObject { put("model", "models/${embSpec.id}"); put("content", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", clean.take((embSpec.inputLimit * 2).coerceAtLeast(512))) }) }) }) }.toString()
+            val rq = Request.Builder().url("https://$apiHost/${embSpec.apiVersion}/models/${embSpec.id}:embedContent").addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
+            val vec = runCatching { http.newCall(rq).execute().use { r -> if (!r.isSuccessful) null else json.parseToJsonElement(r.body?.string().orEmpty()).jsonObject["embedding"]?.jsonObject?.get("values")?.jsonArray?.mapNotNull { it.jsonPrimitive.floatOrNull }?.toFloatArray() } }.getOrNull()
+            if (vec != null && vec.isNotEmpty()) return@withContext vec
+        }
+        null
     }
 
     fun keyHash8(apiKey: String): String = sha8(apiKey)

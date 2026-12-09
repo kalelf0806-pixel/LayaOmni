@@ -514,3 +514,43 @@ fun CompactThinkingChip(steps: List<CognitiveStep>) {
     }
     if (open) { Column(Modifier.padding(start = 6.dp, bottom = 4.dp)) { steps.forEach { CognitiveStepRow(it) } } }
 }
+
+fun extractArtifactBlock(text: String): Pair<String, String>? {
+    val rx = Regex("```(html|svg)\\s*\\n([\\s\(\S\)]*?)\\n```", RegexOption.IGNORE_CASE)
+    val m = rx.find(text) ?: return null
+    val lang = m.groupValues[1].lowercase()
+    val body = m.groupValues[2].trim()
+    return if (body.isNotBlank()) lang to body else null
+}
+
+@Composable
+fun ArtifactCanvasCard(lang: String, code: String) {
+    var open by remember { mutableStateOf(true) }
+    TextButton(
+        onClick = { open = !open },
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+    ) {
+        Text(
+            if (open) "▾ Masquer Canvas (${lang.uppercase()})" else "▸ Ouvrir Canvas (${lang.uppercase()})",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.secondary
+        )
+    }
+    if (open) {
+        val htmlDoc = if (lang == "svg") "<!doctype html><html><body style='margin:0;background:#000;display:flex;justify-content:center;align-items:center;'>$code</body></html>" else code
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { ctx ->
+                android.webkit.WebView(ctx).apply {
+                    settings.javaScriptEnabled = (lang == "html")
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.blockNetworkLoads = true
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    loadDataWithBaseURL(null, htmlDoc, "text/html", "UTF-8", null)
+                }
+            },
+            update = { it.loadDataWithBaseURL(null, htmlDoc, "text/html", "UTF-8", null) },
+            modifier = Modifier.fillMaxWidth().height(260.dp).padding(vertical = 4.dp)
+        )
+    }
+}

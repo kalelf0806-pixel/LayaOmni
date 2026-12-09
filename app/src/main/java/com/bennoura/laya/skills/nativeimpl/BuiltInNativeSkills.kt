@@ -287,3 +287,27 @@ class GeminiQuotaDiagNativeSkill(private val vault: SecretVault, private val dis
         return SkillResult.Markdown("Découverte Multi-Clés 0-Token", sb.toString())
     }
 }
+
+class DeviceSensorsNativeSkill(private val profiler: com.bennoura.laya.core.hardware.HardwareProfiler) : NativeSkill {
+    override val id = "device_sensors"
+    override suspend fun execute(input: String, ctx: SkillContext): SkillResult {
+        val rep = profiler.inspect()
+        val live = profiler.readLiveSensorsSnapshot()
+        val md = buildString {
+            append("## 🧭 Mesures Capteurs en Direct (0-Token)\n")
+            if (live.isEmpty()) append("- *(Aucun capteur actif ou autorisation restreinte)*\n")
+            else live.forEach { (k, v) -> append("- **$k** : $v\n") }
+            append("\n## 📷 Objectifs Caméra Détectés (${rep.cameras.size})\n")
+            rep.cameras.forEach { c ->
+                val fTxt = if (c.focalLengthsMm.isEmpty()) "" else " • focale ${c.focalLengthsMm.joinToString("/")} mm"
+                val mTxt = if (c.minFocusDistanceDiopters >= 10f) " • macro (${"%.1f".format(100f / c.minFocusDistanceDiopters)} cm)" else ""
+                append("- **Caméra ${c.id}** (${c.facing} — **${c.role}**) : ${c.megapixels} Mpx$fTxt$mTxt\n")
+            }
+            append("\n## 🔬 Capteurs Physiques Embarqués (${rep.sensors.size})\n")
+            rep.sensors.distinctBy { it.name }.forEach { s ->
+                append("- ${s.name} *(${s.vendor}, ${"%.2f".format(s.powerMa)} mA)*\n")
+            }
+        }
+        return SkillResult.Markdown("Capteurs & Caméras (${rep.modelName})", md, "Android SensorManager + Camera2 (0-Token)")
+    }
+}

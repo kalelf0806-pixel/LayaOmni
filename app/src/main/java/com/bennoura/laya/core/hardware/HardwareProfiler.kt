@@ -4,6 +4,16 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 import com.bennoura.laya.core.security.LocalBackendChoice
 import com.bennoura.laya.core.security.LocalLlmConfig
 import com.bennoura.laya.core.storage.StorageGuard
@@ -55,6 +65,9 @@ data class DynamicCapacity(
     val reason: String
 )
 
+data class CameraLensSpec(val id: String, val facing: String, val role: String, val megapixels: Double, val focalLengthsMm: List<Float>, val minFocusDistanceDiopters: Float)
+data class PhysicalSensorSpec(val type: Int, val name: String, val vendor: String, val powerMa: Float)
+
 data class HardwareReport(
     val modelName: String,
     val socModel: String,
@@ -71,6 +84,8 @@ data class HardwareReport(
     val hasQualcommDispatchLib: Boolean,
     val recommendedConfig: LocalLlmConfig,
     val capacity: DynamicCapacity,
+    val cameras: List<CameraLensSpec> = emptyList(),
+    val sensors: List<PhysicalSensorSpec> = emptyList(),
     val adviceSummary: String
 )
 
@@ -239,6 +254,8 @@ class HardwareProfiler(
             append(capacity.reason)
         }
 
+        val camSpecs = discoverCameras()
+        val senSpecs = discoverSensors()
         return HardwareReport(
             modelName = Build.MODEL,
             socModel = soc.ifBlank { "Inconnu" },
@@ -255,6 +272,8 @@ class HardwareProfiler(
             hasQualcommDispatchLib = hasDispatch,
             recommendedConfig = recCfg,
             capacity = capacity,
+            cameras = camSpecs,
+            sensors = senSpecs,
             adviceSummary = advice
         )
     }
@@ -297,6 +316,66 @@ class HardwareProfiler(
             "$downloaded librairie(s) QNN téléchargée(s) dans npu_libs/. Note: LiteRT-LM exige aussi libLiteRtDispatch_Qualcomm.so et un modèle *-npu.litertlm."
         }
     }
+
+    fun discoverCameras(): List<CameraLensSpec> = runCatching {
+        val cm = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return@runCatching emptyList()
+        val allIds = linkedSetOf<String>()
+        cm.cameraIdList.forEach { lid -> allIds += lid; if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) runCatching { allIds.addAll(cm.getCameraCharacteristics(lid).physicalCameraIds) } }
+        allIds.mapNotNull { cid ->
+            runCatching {
+                val ch = cm.getCameraCharacteristics(cid)
+                val facing = when (ch.get(CameraCharacteristics.LENS_FACING)) { CameraCharacteristics.LENS_FACING_FRONT -> "Frontale"; CameraCharacteristics.LENS_FACING_BACK -> "Arrière"; else -> "Externe" }
+                val sz = ch.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                val mp = if (sz != null) ((sz.width.toLong() * sz.height.toLong()) / 100_000.0).roundToInt() / 10.0 else 0.0
+                val focals = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.toList().orEmpty()
+                val minFocus = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+                val f0 = focals.firstOrNull() ?: 0f
+                val role = when { facing == "Frontale" -> "Selfie / Visio"; minFocus >= 10f -> "Macro"; f0 > 0f && f0 < 2.8f -> "Ultra Grand-Angle"; f0 > 8.0f -> "Téléobjectif"; mp >= 32.0 -> "Principal Haute Résolution"; else -> "Principal" }
+                CameraLensSpec(cid, facing, role, mp, focals, minFocus)
+            }.getOrNull()
+        }
+    }.getOrDefault(emptyList())
+
+    fun discoverSensors(): List<PhysicalSensorSpec> = runCatching {
+        val sm = appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return@runCatching emptyList()
+        sm.getSensorList(Sensor.TYPE_ALL).map { PhysicalSensorSpec(it.type, it.name, it.vendor, it.power) }
+    }.getOrDefault(emptyList())
+
+    suspend fun readLiveSensorsSnapshot(): Map<String, String> = withTimeoutOrNull(650L) {
+        suspendCancellableCoroutine { cont ->
+            val sm = appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            if (sm == null) { cont.resume(emptyMap()); return@suspendCancellableCoroutine }
+            val out = linkedMapOf<String, String>()
+            var rotVec: FloatArray? = null; var accel: FloatArray? = null; var mag: FloatArray? = null
+            val listener = object : SensorEventListener {
+                override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+                override fun onSensorChanged(ev: SensorEvent) {
+                    when (ev.sensor.type) {
+                        Sensor.TYPE_ROTATION_VECTOR -> rotVec = ev.values.clone()
+                        Sensor.TYPE_ACCELEROMETER -> { accel = ev.values.clone(); out["Accélération (m/s²)"] = "X=${"%.2f".format(ev.values[0])}, Y=${"%.2f".format(ev.values[1])}, Z=${"%.2f".format(ev.values[2])}" }
+                        Sensor.TYPE_MAGNETIC_FIELD -> { mag = ev.values.clone(); out["Champ magnétique (µT)"] = "X=${"%.1f".format(ev.values[0])}, Y=${"%.1f".format(ev.values[1])}, Z=${"%.1f".format(ev.values[2])}" }
+                        Sensor.TYPE_PRESSURE -> out["Pression atmosphérique"] = "${"%.1f".format(ev.values[0])} hPa"
+                        Sensor.TYPE_LIGHT -> out["Luminosité ambiante"] = "${"%.0f".format(ev.values[0])} lux"
+                        Sensor.TYPE_PROXIMITY -> out["Proximité"] = "${"%.1f".format(ev.values[0])} cm"
+                        Sensor.TYPE_STEP_COUNTER -> out["Podomètre (pas)"] = "${ev.values[0].toLong()}"
+                    }
+                    val rMat = FloatArray(9); val ori = FloatArray(3)
+                    val ok = rotVec?.let { SensorManager.getRotationMatrixFromVector(rMat, it); true } ?: (accel != null && mag != null && SensorManager.getRotationMatrix(rMat, null, accel, mag))
+                    if (ok) {
+                        SensorManager.getOrientation(rMat, ori)
+                        val az = ((Math.toDegrees(ori[0].toDouble()) + 360.0) % 360.0).roundToInt()
+                        val dirs = listOf("N", "NE", "E", "SE", "S", "SO", "O", "NO")
+                        out["Boussole (Azimut)"] = "$az° (${dirs[((az + 22) / 45) % 8]})"
+                        out["Inclinaison (Pitch / Roll)"] = "${Math.toDegrees(ori[1].toDouble()).roundToInt()}° / ${Math.toDegrees(ori[2].toDouble()).roundToInt()}°"
+                    }
+                }
+            }
+            val types = listOf(Sensor.TYPE_ROTATION_VECTOR, Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_MAGNETIC_FIELD, Sensor.TYPE_PRESSURE, Sensor.TYPE_LIGHT, Sensor.TYPE_PROXIMITY, Sensor.TYPE_STEP_COUNTER)
+            types.mapNotNull { sm.getDefaultSensor(it) }.forEach { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
+            cont.invokeOnCancellation { sm.unregisterListener(listener) }
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ sm.unregisterListener(listener); if (cont.isActive) cont.resume(out) }, 450L)
+        }
+    } ?: emptyMap()
 
     private fun getSysProp(key: String): String = runCatching {
         val c = Class.forName("android.os.SystemProperties")

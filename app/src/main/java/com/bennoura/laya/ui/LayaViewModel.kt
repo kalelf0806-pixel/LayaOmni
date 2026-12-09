@@ -781,7 +781,11 @@ $transcript"""
                             // Le sujet et le style viennent de la décision
                             // (cleanArg + visualStyle) : aucun préfixe
                             // « Génère une image : » ajouté ici.
-                            val r = c.aiRouter.generate(imgSubject, mode = AiMode.FAST_ECONOMY, enableOrchestrator = false, decision = decision)
+                            val r = c.aiRouter.generate(
+                                prompt = imgSubject, mode = AiMode.FAST_ECONOMY, allowLocalFallback = false,
+                                onProgress = { _progressText.value = "Image $i/$imgCount : $it" },
+                                decision = SemanticDecision(ModelNature.IMAGE_GEN, "SIMPLE", null, imgSubject, 1, visualStyle = decision.visualStyle)
+                            )
                             r.onSuccess { res ->
                                 turnActions += "Image $i/$imgCount"
                                 _chat.update { (it + ChatEntry(false, "Image $i/$imgCount", res.text, res.modelUsed, imagePath = res.generatedImagePath, thinkingSteps = c.eventStream.currentSteps())).takeLast(40) }
@@ -809,7 +813,8 @@ $transcript"""
                         _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
                         val actionStep = c.eventStream.beginStep(CognitivePhase.ACTION, "Passe 2 : Génération", query.take(100))
                         refreshCognitiveFlows()
-                        val res = c.aiRouter.generate(effectivePrompt, sysBase, if (isLocalRun) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = if (isLocalRun) false else _webSearchEnabled.value, onProgress = { _progressText.value = it }, routableTools = routable, enableOrchestrator = false, routingHintQuery = query.ifBlank { "Analyse les pièces jointes." }, hasAttachments = atts.isNotEmpty(), decision = decision)
+                        var streamAdded = false
+                        val res = c.aiRouter.generate(effectivePrompt, sysBase, if (isLocalRun) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = if (isLocalRun) false else _webSearchEnabled.value, onProgress = { _progressText.value = it }, onToken = { partial -> if (partial.isNotBlank()) { val e = ChatEntry(false, "Laya", partial, "Streaming..."); _chat.update { cur -> if (!streamAdded) { streamAdded = true; (cur + e).takeLast(40) } else (cur.dropLast(1) + e) } } }, routableTools = routable, enableOrchestrator = false, routingHintQuery = query.ifBlank { "Analyse les pièces jointes." }, hasAttachments = atts.isNotEmpty(), decision = decision)
                         atts.forEach { it.file?.let { f -> f.delete(); if (f.parentFile?.name?.startsWith("slot_") == true) f.parentFile?.deleteRecursively() } }; _pendingAttachments.value = emptyList()
                         res.onSuccess { r ->
                             c.eventStream.finishStep(actionStep, StepState.DONE, r.modelUsed)
@@ -845,7 +850,8 @@ $transcript"""
                                 _chat.update { (it + reply).takeLast(40) }
                             } else {
                                 _progressText.value = null
-                                _chat.update { (it + ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath, thinkingSteps = c.eventStream.currentSteps())).takeLast(40) }
+                                val finalMsg = ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath, thinkingSteps = c.eventStream.currentSteps())
+                                _chat.update { cur -> if (streamAdded) (cur.dropLast(1) + finalMsg) else (cur + finalMsg).takeLast(40) }
                                 if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900))
                             }
                         }.onFailure { e -> c.eventStream.failStep(actionStep, e.message ?: "Échec IA"); refreshCognitiveFlows(); _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) } }
