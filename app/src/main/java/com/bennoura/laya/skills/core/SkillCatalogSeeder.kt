@@ -4,10 +4,42 @@ import com.bennoura.laya.core.db.SkillDao
 import com.bennoura.laya.core.db.SkillEntity
 
 object SkillCatalogSeeder {
+    /**
+     * Étape 3 — Connecteurs dynamiques livrés avec l'application.
+     * Ils sont approuvés par construction (revus dans le code livré, avec
+     * des workflows fixes) : le verrou d'exécution de `SkillRegistry`
+     * les laisse passer sans manifeste d'approbation, contrairement aux
+     * compétences générées ou déposées par l'utilisateur.
+     */
+    val BUILTIN_DYNAMIC_IDS: Set<String> = setOf(
+        "conn_github_explorer", "conn_rss_reader", "conn_rest_json", "conn_memory_fts"
+    )
+
     private fun s(id: String, name: String, dom: String, desc: String, kw: String, native: Boolean = false, offline: Boolean = false) =
         SkillEntity(id = id, name = name, domain = dom, description = desc, keywords = kw, isNative = native, offlineCapable = offline)
 
     suspend fun seedIfEmpty(dao: SkillDao) {
+        seedIfEmpty(dao, null)
+    }
+
+    suspend fun seedIfEmpty(dao: SkillDao, storageGuard: com.bennoura.laya.core.storage.StorageGuard?) {
+        seedCatalog(dao)
+        // Manifeste APPROVED pour les connecteurs livrés, quand le stockage est prêt.
+        if (storageGuard != null) {
+            val staging = SkillStagingStore(storageGuard)
+            BUILTIN_DYNAMIC_IDS.forEach { id ->
+                val entity = dao.getById(id) ?: return@forEach
+                if (staging.readProductionManifest(id) == null) {
+                    staging.writeLegacyApprovedManifest(
+                        id = id, name = entity.name, domain = entity.domain,
+                        description = entity.description, kind = SkillKind.CONNECTOR
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun seedCatalog(dao: SkillDao) {
         dao.insertIgnore(listOf(
             s("polyglot_coder", "Codeur Polyglotte & Hardware GitHub", "Développement & Code", "Navigue dans les dépôts GitHub (EduPOSIX, learn-c, Rust, Python...), cherche les composants via Serial Number, teste et prépare la compilation cible.", "coder|c|posix|github|serial|hardware|compiler|script", native = true),
             s("elephant_goldfish", "Google Elephant-Goldfish (EGM)", "Méta-Skills & IA", "Éléphant rédige la spec complète, 3 Goldfish sans mémoire l'auditent à froid sans flatterie avant de durcir et valider.", "elephant|goldfish|egm|spec|audit|architecture", native = true)

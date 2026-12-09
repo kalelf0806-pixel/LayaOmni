@@ -93,6 +93,7 @@ fun AssistantScreen(vm: LayaViewModel) {
     val memEnabled by vm.memoryEnabled.collectAsState()
     val memTraces by vm.memoryTraces.collectAsState()
     val allSkills by vm.allSkills.collectAsState()
+    val stagedSkills by vm.stagedSkills.collectAsState()
     val folderStats by vm.folderStats.collectAsState()
     val busy by vm.busy.collectAsState()
     val prog by vm.progressText.collectAsState()
@@ -486,6 +487,30 @@ fun AssistantScreen(vm: LayaViewModel) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { vm.purgeRamAndTemp() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("Purger RAM/Temp") }
                         OutlinedButton(onClick = { vm.syncSkillsFromDisk() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("Sync Skills/") }
+                    }
+                    HorizontalDivider()
+                    // Étape 3 — approbation explicite : rien en staging n'est exécutable.
+                    Text("En staging — approbation requise (${stagedSkills.size})", style = MaterialTheme.typography.labelLarge)
+                    if (stagedSkills.isEmpty()) {
+                        Text("Aucune compétence en attente. Les outils générés ou déposés arrivent ici avant toute activation.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        stagedSkills.forEach { staged ->
+                            val m = staged.manifest
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("${m.name} [${m.kind}] — ${m.status} (v${m.version})", style = MaterialTheme.typography.labelLarge)
+                                    Text(m.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    if (m.validationErrors.isNotEmpty()) {
+                                        Text("⚠ ${m.validationErrors.joinToString("; ")}", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { vm.approveStagedSkill(m.id) }, enabled = m.status != com.bennoura.laya.skills.core.SkillStatus.APPROVED) { Text("Approuver") }
+                                        OutlinedButton(onClick = { vm.rejectStagedSkill(m.id, "Rejeté depuis l'écran Assistant.") }) { Text("Rejeter") }
+                                        IconButton(onClick = { vm.deleteStagedSkill(m.id) }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Delete, "Supprimer", Modifier.size(16.dp)) }
+                                    }
+                                }
+                            }
+                        }
                     }
                     HorizontalDivider()
                     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {

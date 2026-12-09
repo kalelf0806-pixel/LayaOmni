@@ -32,6 +32,17 @@ interface NativeSkill {
     suspend fun execute(input: String, ctx: SkillContext): SkillResult
 }
 
+/**
+ * Étape 3 — Types d'étapes exécutables par un workflow dynamique.
+ * Cette liste est la définition canonique : elle correspond exactement aux
+ * branches implémentées dans `SkillRegistry.executeDynamicWorkflow`.
+ * Tout autre type est rejeté à la validation, avant toute approbation.
+ */
+val ALLOWED_WORKFLOW_STEP_TYPES: Set<String> = setOf(
+    "HTTP_GET", "HTTP_POST_JSON", "RSS_FEED", "GITHUB_API", "WEB_SEARCH",
+    "SQLITE_READ", "MEMORY_WRITE", "CALL_NATIVE", "LLM_TRANSFORM"
+)
+
 @Serializable
 data class DynamicWorkflowStep(
     val type: String,

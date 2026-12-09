@@ -20,6 +20,8 @@ class LayaLogger(private val storageGuard: StorageGuard) {
     }
 
     private fun write(level: String, tag: String, msg: String) {
+        // Sans stockage prêt, aucun fichier n'est créé (RAM uniquement).
+        if (!storageGuard.isStorageReady) return
         synchronized(lock) {
             runCatching {
                 val f = logFile

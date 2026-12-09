@@ -229,16 +229,44 @@ class CognitiveMemoryVault(private val storageGuard: StorageGuard) {
         }.getOrNull()
     }
 
+    /**
+     * ÉTAPE 4 — Suppression synchronisée avec `memoire_journal.md`.
+     * Avant, la ligne disparaissait de la base FTS sans laisser aucune
+     * trace dans le journal : base et journal divergeaient silencieusement.
+     * Désormais la suppression est consignée dans le journal (entrée
+     * `[SUPPRIMÉ]` avec l'identifiant, le domaine et un extrait du
+     * contenu), comme le changement de statut de [toggleStatus].
+     * Le journal reste un historique en ajout seul : on n'y réécrit pas
+     * le passé, on y ajoute la suppression.
+     */
     suspend fun deleteTrace(rowId: Long): Unit = withContext(Dispatchers.IO) {
         val file = dbFile()
         if (!file.exists()) return@withContext
         runCatching {
+            var traceId = ""; var dom = ""; var cont = ""
             driver.open(file.absolutePath).use { conn ->
                 ensureSchema(conn)
+                conn.prepare("SELECT trace_id, domaine, contenu FROM memory_fts WHERE rowid = ?").use { st ->
+                    st.bindLong(1, rowId)
+                    if (st.step()) {
+                        traceId = st.getText(0); dom = st.getText(1); cont = st.getText(2)
+                    } else {
+                        return@withContext
+                    }
+                }
                 conn.prepare("DELETE FROM memory_fts WHERE rowid = ?").use { st ->
                     st.bindLong(1, rowId)
                     st.step()
                 }
+            }
+            val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.FRANCE).format(Date())
+            val jf = journalFile()
+            runCatching {
+                if (!jf.exists()) jf.writeText("# Journal Mémoire Cognitive LayaOmni\n\n", Charsets.UTF_8)
+                jf.appendText(
+                    "- **$nowStr** [SUPPRIMÉ] `[$dom]` (trace $traceId) : ${cont.take(120)}\n\n",
+                    Charsets.UTF_8
+                )
             }
         }
     }

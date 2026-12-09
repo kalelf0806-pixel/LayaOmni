@@ -41,7 +41,7 @@ class AppContainer(context: Context) {
     val voiceEngine = VoiceBriefingEngine(appContext)
     val speechHelper = SpeechListenHelper(appContext)
     val wavRecorder = WavAudioRecorder(appContext)
-    val db = LayaDatabase.build(appContext)
+    val db = LayaDatabase.build(appContext, storageGuard)
     val offlineReader = OfflineVaultReader()
     val discovery = DynamicModelDiscovery(httpClient, storageGuard)
     val hardwareProfiler = HardwareProfiler(appContext, httpClient)
@@ -56,7 +56,8 @@ class AppContainer(context: Context) {
     val medicalAkinator = MedicalAkinatorEngine(vault, offlineReader, aiRouter, pdfRenderer, storageGuard)
     val polyglotCoder = PolyglotCoderEngine(httpClient, vault, aiRouter, storageGuard)
     val cognitiveMemory = CognitiveMemoryVault(storageGuard)
-    val dynamicFactory = DynamicSkillFactory(aiRouter, db.skillDao(), storageGuard)
+    val ssrfValidator = com.bennoura.laya.core.security.SsrfUrlValidator(vault)
+    val dynamicFactory = DynamicSkillFactory(aiRouter, db.skillDao(), storageGuard, ssrfValidator)
     val zipArchiveSkill = ZipArchiveNativeSkill(appContext, pdfRenderer)
     val agriChrono = AgriChronoEngine(appContext, cognitiveMemory, aiRouter)
 
@@ -83,21 +84,25 @@ class AppContainer(context: Context) {
         HereNavigationSkill(appContext)
     )
 
-    val skillRegistry: SkillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills)
+    val skillRegistry: SkillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills, storageGuard, ssrfValidator)
     val skillContext = SkillContext(aiRouter, httpClient, storageGuard, jobRadarEngine, appGenerator, vault, cognitiveMemory, offlineReader)
 
     init {
+        // CORRECTIF DÉMARRAGE : le démarrage en arrière-plan ne doit jamais
+        // faire crasher l'application — chaque étape est isolée.
         appScope.launch {
-            storageGuard.cleanOrphanedTempFiles()
-            SkillCatalogSeeder.seedIfEmpty(db.skillDao())
-            dynamicFactory.syncSkillsFromDisk()
-            legacyImporter.autoImportFromEmploiDirIfNeeded(storageGuard.emploiDir)
-            if (db.careerProfileDao().getProfile() == null) {
-                db.careerProfileDao().saveProfile(
-                    CareerProfileEntity(1, "", "", "", "", "Importe ton Corpus_Carriere depuis l'onglet Système ou Emploi.")
-                )
+            runCatching { storageGuard.cleanOrphanedTempFiles() }
+            runCatching { SkillCatalogSeeder.seedIfEmpty(db.skillDao(), storageGuard) }
+            runCatching { dynamicFactory.syncSkillsFromDisk() }
+            runCatching { legacyImporter.autoImportFromEmploiDirIfNeeded(storageGuard.emploiDir) }
+            runCatching {
+                if (db.careerProfileDao().getProfile() == null) {
+                    db.careerProfileDao().saveProfile(
+                        CareerProfileEntity(1, "", "", "", "", "Importe ton Corpus_Carriere depuis l'onglet Système ou Emploi.")
+                    )
+                }
             }
-            logger.info("Boot", "LayaOmni demarre | rootDir=${storageGuard.rootDir().absolutePath}")
+            runCatching { logger.info("Boot", "LayaOmni demarre | rootDir=${storageGuard.rootDir().absolutePath} | stockage pret=${storageGuard.isStorageReady}") }
         }
     }
 }

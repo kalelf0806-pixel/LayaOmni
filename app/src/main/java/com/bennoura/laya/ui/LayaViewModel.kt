@@ -20,6 +20,8 @@ import com.bennoura.laya.core.storage.FolderStats
 import com.bennoura.laya.skills.core.FunnelQuestion
 import com.bennoura.laya.skills.core.SkillFunnelStepResult
 import com.bennoura.laya.skills.core.SkillResult
+import com.bennoura.laya.skills.core.SkillStagingStore
+import com.bennoura.laya.skills.core.StagedSkill
 import com.bennoura.laya.skills.outlook.DeviceAuthChallenge
 import com.bennoura.laya.skills.science.*
 import kotlinx.coroutines.*
@@ -110,6 +112,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val activeSkill: StateFlow<SkillEntity?> = _activeSkill.asStateFlow()
     private val _skillFunnel = MutableStateFlow<SkillFunnelStepResult?>(null)
     val skillFunnel: StateFlow<SkillFunnelStepResult?> = _skillFunnel.asStateFlow()
+    // Étape 3 — compétences en staging, en attente d'approbation explicite.
+    private val _stagedSkills = MutableStateFlow<List<StagedSkill>>(emptyList())
+    val stagedSkills: StateFlow<List<StagedSkill>> = _stagedSkills.asStateFlow()
     private val funnelHistory = mutableListOf<String>()
     private var funnelMode = FunnelMode.FORGE_TOOL
     private var funnelOriginalQuery = ""
@@ -192,7 +197,8 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _ttsVoiceName.value = c.vault.getTtsVoiceName()
             _memoryEnabled.value = c.vault.getMemoryEnabled()
             refreshMemoryTraces()
-            viewModelScope.launch { c.dynamicFactory.syncSkillsFromDisk(); c.legacyImporter.autoImportFromEmploiDirIfNeeded(c.storageGuard.emploiDir) }
+            refreshStagedSkills()
+            viewModelScope.launch { c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills(); c.legacyImporter.autoImportFromEmploiDirIfNeeded(c.storageGuard.emploiDir) }
             _outlookConnected.value = c.outlookImap.isConnected()
             if (changed) { c.vault.syncToConfigTxt(); _statusMessage.value = "Accès fichiers activé : Download/LayaOmni/ & Gemma 4 prêts !" }
         }
@@ -571,8 +577,8 @@ $transcript"""
             activeTaskJob = viewModelScope.launch {
                 _busy.value = true; _progressText.value = "Mise à jour de l'outil..."
                 c.dynamicFactory.modifySkillFromIntent(curSkill?.id ?: query, query).onSuccess { sk ->
-                    _activeSkill.value = sk
-                    _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été modifié et rechargé.")).takeLast(40) }
+                    refreshStagedSkills()
+                    _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été modifié en staging (`Sandbox/Staging/${sk.id}/`). Il sera actif seulement après ton approbation dans l'écran Assistant.")).takeLast(40) }
                 }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur modification", e.message ?: "Échec")).takeLast(40) } }
                 _progressText.value = null; _busy.value = false
             }
@@ -683,8 +689,8 @@ $transcript"""
                         } else if (r.skillDispatchId == "__MODIFY_TOOL__") {
                             _progressText.value = "Mise à jour de l'outil..."
                             c.dynamicFactory.modifySkillFromIntent(curSkill?.id ?: query, query).onSuccess { sk ->
-                                _activeSkill.value = sk
-                                _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été adapté selon ta demande.")).takeLast(40) }
+                                refreshStagedSkills()
+                                _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été adapté en staging. Il sera actif seulement après ton approbation dans l'écran Assistant.")).takeLast(40) }
                             }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec")).takeLast(40) } }
                             _progressText.value = null
                         } else if (!r.skillDispatchId.isNullOrBlank()) {
@@ -771,8 +777,8 @@ $transcript"""
         activeTaskJob = viewModelScope.launch {
             _busy.value = true; _progressText.value = "Forge de l'outil..."
             c.dynamicFactory.createSkillFromIntent(funnelHistory.joinToString("\n\n")).onSuccess { sk ->
-                funnelHistory.clear(); _activeSkill.value = sk
-                _chat.update { (it + ChatEntry(false, "Outil forgé : ${sk.name}", "✅ L'outil **${sk.name}** est créé et activé !")).takeLast(40) }
+                funnelHistory.clear(); refreshStagedSkills()
+                _chat.update { (it + ChatEntry(false, "Outil forgé : ${sk.name}", "✅ L'outil **${sk.name}** est créé en staging (`Sandbox/Staging/${sk.id}/`). Il n'est pas encore actif : approuve-le dans l'écran Assistant pour l'utiliser.")).takeLast(40) }
             }.onFailure { _statusMessage.value = "Erreur forge : ${it.message}" }
             _progressText.value = null; _busy.value = false
         }
@@ -788,8 +794,8 @@ $transcript"""
                 if (step.readyToBuild && step.synthesizedSpecPrompt.isNotBlank()) {
                     _progressText.value = "Forge de l'outil sur mesure..."
                     c.dynamicFactory.createSkillFromIntent(step.synthesizedSpecPrompt).onSuccess { sk ->
-                        _skillFunnel.value = null; funnelHistory.clear(); _activeSkill.value = sk
-                        _chat.update { (it + ChatEntry(false, "Outil forgé : ${sk.name}", "✅ L'outil **${sk.name}** est créé dans `Download/LayaOmni/Skills/${sk.id}/` et activé !\n\nTu peux l'utiliser dès maintenant ou me demander de le modifier.")).takeLast(40) }
+                        _skillFunnel.value = null; funnelHistory.clear(); refreshStagedSkills()
+                        _chat.update { (it + ChatEntry(false, "Outil forgé : ${sk.name}", "✅ L'outil **${sk.name}** est créé en staging (`Sandbox/Staging/${sk.id}/`).\n\nIl n'est pas encore actif : approuve-le dans l'écran Assistant, ou demande-moi de le modifier.")).takeLast(40) }
                     }.onFailure { e -> _statusMessage.value = "Erreur forge : ${e.message}" }
                 } else {
                     _skillFunnel.value = step
@@ -800,8 +806,30 @@ $transcript"""
         }
     }
 
-    fun syncSkillsFromDisk() { viewModelScope.launch { val cnt = c.dynamicFactory.syncSkillsFromDisk(); _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "$cnt skill(s) rechargé(s)." } }
-    fun deleteDynamicSkill(id: String) { viewModelScope.launch { c.db.skillDao().deleteDynamicSkill(id) } }
+    fun syncSkillsFromDisk() { viewModelScope.launch { val cnt = c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills(); _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "$cnt skill(s) mis en staging (approbation requise)." } }
+    fun deleteDynamicSkill(id: String) { viewModelScope.launch { c.db.skillDao().deleteDynamicSkill(id); SkillStagingStore(c.storageGuard).deleteProduction(id) } }
+
+    // Étape 3 — approbation explicite des compétences en staging.
+    fun refreshStagedSkills() { viewModelScope.launch { _stagedSkills.value = c.dynamicFactory.listStagedSkills() } }
+    fun approveStagedSkill(id: String) {
+        viewModelScope.launch {
+            c.dynamicFactory.approveSkill(id).onSuccess { sk ->
+                refreshStagedSkills()
+                _statusMessage.value = "✅ « ${sk.name} » approuvé et activé."
+            }.onFailure { e -> _statusMessage.value = "Approbation refusée : ${e.message}" }
+        }
+    }
+    fun rejectStagedSkill(id: String, reason: String = "") {
+        viewModelScope.launch {
+            if (c.dynamicFactory.rejectSkill(id, reason)) { refreshStagedSkills(); _statusMessage.value = "« $id » rejeté (reste en staging)." }
+            else _statusMessage.value = "Rejet impossible : $id introuvable en staging."
+        }
+    }
+    fun deleteStagedSkill(id: String) {
+        viewModelScope.launch {
+            if (c.dynamicFactory.deleteStagedSkill(id)) { refreshStagedSkills(); _statusMessage.value = "« $id » supprimé du staging." }
+        }
+    }
 
     fun scanJobsAndAutoPdf(extraQuery: String = "", autoPdf: Boolean = true) {
         if (_busy.value) return; activeTaskJob = viewModelScope.launch {

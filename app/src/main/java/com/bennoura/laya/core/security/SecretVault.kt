@@ -70,9 +70,22 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     private val importLock = Any()
 
     init {
-        settingsStore.ensureSeeded()
-        importLegacySecretsIfPresent()
+        // CORRECTIF DÉMARRAGE : l'initialisation du coffre ne doit JAMAIS
+        // faire crasher le lancement. Chaque étape est isolée : si le
+        // Keystore, les paramètres ou l'import d'une clé en clair échoue,
+        // l'application démarre quand même en mode dégradé (coffre vide,
+        // paramètres par défaut) au lieu de mourir dans AppContainer().
+        runCatching { settingsStore.ensureSeeded() }
+        runCatching { importLegacySecretsIfPresent() }
     }
+
+    /** Accès en lecture seule aux paramètres anti-SSRF de l'Étape 3. */
+    fun getAllowedSkillHosts(): List<String> =
+        runCatching { settingsStore.load().allowedSkillHosts }.getOrDefault(emptyList())
+    fun isHttpAllowedForSkills(): Boolean =
+        runCatching { settingsStore.load().allowHttpForSkills }.getOrDefault(false)
+    fun isPrivateNetworkAllowedForSkills(): Boolean =
+        runCatching { settingsStore.load().allowPrivateNetworkForSkills }.getOrDefault(false)
 
     // ------------------------------------------------------------------
     // Coffre chiffré (AndroidKeystore, AES-GCM) — seule source à l'exécution
@@ -93,11 +106,13 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     }
 
     fun putSecret(key: String, value: String) {
-        if (value.isBlank()) { prefs.edit().remove(key).apply(); return }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, getOrCreateKey()) }
-        val payload = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
-            Base64.encodeToString(cipher.doFinal(value.trim().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-        prefs.edit().putString(key, payload).apply()
+        if (value.isBlank()) { runCatching { prefs.edit().remove(key).apply() }; return }
+        runCatching {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, getOrCreateKey()) }
+            val payload = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
+                Base64.encodeToString(cipher.doFinal(value.trim().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            prefs.edit().putString(key, payload).apply()
+        }
     }
 
     fun getSecret(key: String): String? {
@@ -115,7 +130,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun hasSecret(key: String): Boolean = getSecret(key)?.isNotBlank() == true
 
     fun deleteSecret(key: String) {
-        prefs.edit().remove(key).apply()
+        runCatching { prefs.edit().remove(key).apply() }
     }
 
     // ------------------------------------------------------------------
@@ -344,18 +359,22 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
      * (pour prendre en compte une clé déposée entre-temps).
      */
     fun importLegacySecretsIfPresent(): SecretImportReport {
-        synchronized(importLock) {
-            settingsStore.ensureSeeded()
-            migrateLegacyPlainPrefs()
-            // Keys/ avait la priorité de lecture historique : il est importé en dernier.
-            val configReport = importLegacyConfigTxt()
-            val keysReport = importKeysFromKeysDir()
-            return SecretImportReport(
-                importedKeys = (configReport.importedKeys + keysReport.importedKeys).distinct(),
-                importedSettings = configReport.importedSettings.distinct(),
-                wipedFiles = (configReport.wipedFiles + keysReport.wipedFiles).distinct()
-            )
-        }
+        // CORRECTIF DÉMARRAGE : un fichier de clé illisible ou un Keystore
+        // indisponible ne doit jamais faire crasher le lancement.
+        return runCatching {
+            synchronized(importLock) {
+                settingsStore.ensureSeeded()
+                runCatching { migrateLegacyPlainPrefs() }
+                // Keys/ avait la priorité de lecture historique : il est importé en dernier.
+                val configReport = runCatching { importLegacyConfigTxt() }.getOrDefault(SecretImportReport())
+                val keysReport = runCatching { importKeysFromKeysDir() }.getOrDefault(SecretImportReport())
+                SecretImportReport(
+                    importedKeys = (configReport.importedKeys + keysReport.importedKeys).distinct(),
+                    importedSettings = configReport.importedSettings.distinct(),
+                    wipedFiles = (configReport.wipedFiles + keysReport.wipedFiles).distinct()
+                )
+            }
+        }.getOrDefault(SecretImportReport())
     }
 
     /**
