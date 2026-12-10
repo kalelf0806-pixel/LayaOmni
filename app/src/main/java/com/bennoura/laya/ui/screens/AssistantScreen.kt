@@ -421,6 +421,12 @@ fun AssistantScreen(vm: LayaViewModel) {
             }
         }
 
+        if (stagedSkills.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                stagedSkills.take(2).forEach { staged -> StagingApprovalCard(staged, vm) }
+            }
+        }
+
         skillFunnel?.let { funnel ->
             val selectedMap = remember(funnel) { mutableStateMapOf<String, List<String>>() }
             val customNotes = remember(funnel) { mutableStateMapOf<String, String>() }

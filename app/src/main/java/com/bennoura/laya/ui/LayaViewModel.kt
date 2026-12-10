@@ -697,7 +697,7 @@ $transcript"""
             if (curSkill != null) {
                 val lastBot = _chat.value.lastOrNull { !it.isUser }
                 val isCoderQ = curSkill.id == "polyglot_coder" && (lastBot?.title?.contains("Cadrage requis", true) == true || lastBot?.body?.contains("Avant de coder, réponds", true) == true)
-                if (lastBot != null && !isCoderQ && !curSkill.isDynamic && history.isNotEmpty()) {
+                if (lastBot != null && !isCoderQ && !curSkill.isDynamic && curSkill.id != "elephant_goldfish" && history.isNotEmpty()) {
                     _progressText.value = "Suite (${curSkill.name})..."
                     val res = c.aiRouter.generate(effectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = _webSearchEnabled.value)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
@@ -1031,6 +1031,7 @@ $transcript"""
     fun approveStagedSkill(id: String) {
         viewModelScope.launch {
             c.dynamicFactory.approveSkill(id).onSuccess { sk ->
+                com.bennoura.laya.skills.core.SkillCatalogSeeder.writeToolsDirectoryMarkdown(c.db.skillDao(), c.storageGuard)
                 refreshStagedSkills()
                 _statusMessage.value = "✅ « ${sk.name} » approuvé et activé."
             }.onFailure { e -> _statusMessage.value = "Approbation refusée : ${e.message}" }

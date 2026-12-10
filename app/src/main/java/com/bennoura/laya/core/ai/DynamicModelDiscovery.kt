@@ -499,7 +499,7 @@ class DynamicModelDiscovery(
             "embedContent" in methods && "generateContent" !in methods -> ModelNature.EMBEDDING
             "bidiGenerateContent" in methods && "generateContent" !in methods -> ModelNature.LIVE_BIDI
             "predictLongRunning" in methods -> ModelNature.VIDEO_GEN
-            "generateImages" in methods -> ModelNature.IMAGE_GEN
+            "generateImages" in methods || "-image" in id.lowercase() || "imagen" in id.lowercase() || "nano-banana" in id.lowercase() -> ModelNature.IMAGE_GEN
             "-tts" in id.lowercase() || "text-to-speech" in low -> ModelNature.TTS_AUDIO
             "lyria" in id.lowercase() -> ModelNature.MUSIC_AUDIO
             "generateContent" in methods -> ModelNature.TEXT_CHAT

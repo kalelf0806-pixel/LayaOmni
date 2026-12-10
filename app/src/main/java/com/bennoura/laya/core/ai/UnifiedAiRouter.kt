@@ -1055,8 +1055,20 @@ class UnifiedAiRouter(
     }
 
     private suspend fun generateViaHfInference(promptText: String): Result<File> = runCatching {
-        val tok = vault.getHfTokens().firstOrNull() ?: error("HF_TOKENS absent")
-        val raw = callClient.newCall(Request.Builder().url("https://router.huggingface." + "co/nscale/v1/images/generations").header("Authorization", "Bearer $tok").post(buildJsonObject { put("model", "black-forest-labs/FLUX.1-schnell"); put("prompt", promptText); put("response_format", "b64_json") }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("HF API ${it.code}"); it.body?.string().orEmpty() }
+        val tok = vault.getHfTokens().randomOrNull() ?: error("HF_TOKENS absent")
+        val directUrl = "https://router.huggingface." + "co/hf-inference/models/black-forest-labs/FLUX.1-schnell"
+        val directBytes = runCatching {
+            callClient.newCall(Request.Builder().url(directUrl).header("Authorization", "Bearer $tok")
+                .post(buildJsonObject { put("inputs", promptText) }.toString().toRequestBody("application/json".toMediaType())).build())
+                .execute().use { if (!it.isSuccessful) error("HF Direct ${it.code}"); it.body?.bytes() ?: error("HF vide") }
+        }.getOrNull()?.takeIf { it.size >= 1500 }
+        if (directBytes != null) {
+            return@runCatching File(vault.imagesDir(), "img_${System.currentTimeMillis()}_hfapi.jpg").apply { writeBytes(directBytes) }
+        }
+        val raw = callClient.newCall(Request.Builder().url("https://router.huggingface." + "co/nscale/v1/images/generations")
+            .header("Authorization", "Bearer $tok")
+            .post(buildJsonObject { put("model", "black-forest-labs/FLUX.1-schnell"); put("prompt", promptText); put("response_format", "b64_json") }.toString().toRequestBody("application/json".toMediaType())).build())
+            .execute().use { if (!it.isSuccessful) error("HF API ${it.code}"); it.body?.string().orEmpty() }
         val b64 = json.parseToJsonElement(raw).jsonObject["data"]?.jsonArray?.firstOrNull()?.jsonObject?.get("b64_json")?.jsonPrimitive?.contentOrNull ?: error("HF b64 absent")
         val b = Base64.decode(b64, Base64.DEFAULT)
         if (b.size < 1500) error("HF petit")
@@ -1412,7 +1424,7 @@ class UnifiedAiRouter(
         val allByNature = all.groupBy { it.nature }
         val table = buildString { allByNature.forEach { (nat, list) -> append("- ${nat.name} : ${list.map { it.id }.take(3).joinToString(", ")}\n") } }
         val skillsBlock = if (!hasMedia && routableTools.isNotEmpty()) {
-            "\nCompétences disponibles :\n" + routableTools.take(26).joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(120)}" } + "\n"
+            "\nCompétences disponibles :\n" + routableTools.joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(120)}" } + "\n"
         } else ""
         val decisionPrompt = storageGuard?.readRouterCloudDecisionPrompt()?.takeIf { it.isNotBlank() } ?: run {
             logger?.info("CloudRouter", "Passe 1 JSON : prompt router_cloud_decision.md illisible/vide — repli abandonné")
@@ -1515,7 +1527,7 @@ class UnifiedAiRouter(
         val textSpec = bestTextChatSpec(all, sha8(apiKey)) ?: return null
         val selectPrompt = storageGuard?.readRouterCloudExtractPrompt()?.takeIf { it.isNotBlank() } ?: return null
         val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
-        val skillsBlock = routableTools.take(26).joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(120)}" }
+        val skillsBlock = routableTools.joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(120)}" }
         val pl = buildJsonObject {
             put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$selectPrompt\n\nCompétences disponibles :\n$skillsBlock\n\nDemande : ${prompt.take(1500)}\nJSON :") }) }) }) })
             put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", 256) })

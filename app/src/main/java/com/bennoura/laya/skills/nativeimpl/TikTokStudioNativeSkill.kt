@@ -79,7 +79,7 @@ class TikTokStudioNativeSkill : NativeSkill {
             SceneBeat("03:20", "$topic — Le murmure des siècles", "Archivist hand tracing faded runes in the open grimoire with candle wax dripping beside it, dark cavern background, 8k"),
             SceneBeat("03:40", "$topic — L'Archive se referme", "Heavy ancient grimoire closing slowly in a dark cavern as the last candle flame flickers out in smoke, 8k")
         )
-        val scenes = (scenesRaw + defaultBeats + extraBeats).take(12)
+        val scenes = if (scenesRaw.isNotEmpty()) scenesRaw else listOf(SceneBeat("00:00", topic, topic))
 
         var narration = raw.substringAfter("[NARRATION]", raw)
             .replace(Regex("""[*#\[\]`~_>]+"""), " ")
@@ -92,10 +92,10 @@ class TikTokStudioNativeSkill : NativeSkill {
 
         val chunks = mutableListOf<String>()
         var rem = narration
-        while (rem.length > 8000) {
-            val cut = rem.lastIndexOf('.', 8000).takeIf { it > 4000 }
-                ?: rem.lastIndexOf(' ', 8000).takeIf { it > 4000 }
-                ?: 8000
+        while (rem.length > 5200) {
+            val cut = rem.lastIndexOf('.', 5200).takeIf { it > 2500 }
+                ?: rem.lastIndexOf(' ', 5200).takeIf { it > 2500 }
+                ?: 5200
             chunks += rem.substring(0, cut + 1).trim()
             rem = rem.substring(cut + 1).trim()
         }
@@ -164,7 +164,7 @@ class TikTokStudioNativeSkill : NativeSkill {
         }
 
         val mdReport = buildString {
-            append("# 🕯️ L'Archive de l'Ombre — Dossier Bestiaire : $topic$nl$nl")
+            append("# 🎬 Studio Documentaire : $topic$nl$nl")
             append("**Accroche (Hook) :** $hook$nl")
             append("**Dossier projet :** `LayaOmni/Studio/${studioDir.name}/`$nl"); if (videoFile != null) append("**Clip Vidéo Agnès IA :** `LayaOmni/Studio/${studioDir.name}/${videoFile.name}`$nl"); append(nl)
             append("## 🎙️ Pistes Audio Générées (${generatedAudios.size} bloc(s) calibrés ~7800 tokens)$nl")
@@ -179,6 +179,6 @@ class TikTokStudioNativeSkill : NativeSkill {
         }
         File(studioDir, "script_tiktok.md").writeText(mdReport, Charsets.UTF_8)
 
-        SkillResult.Markdown("L'Archive de l'Ombre : $topic", mdReport, "L'Archive de l'Ombre (${aiRes.modelUsed} + ${ctx.vault?.getTtsVoiceName() ?: "Charon"})")
+        SkillResult.Markdown("Studio : $topic", mdReport, "${aiRes.modelUsed} + ${ctx.vault?.getTtsVoiceName() ?: "Charon"}")
     }
 }
