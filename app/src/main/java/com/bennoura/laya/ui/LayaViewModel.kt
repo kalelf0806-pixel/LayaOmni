@@ -339,6 +339,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     fun newConversation() {
         _chat.value = emptyList(); clearAllPendingAttachments(); c.localGemma.resetConversation()
         _activeSkill.value = null; _skillFunnel.value = null; _statusMessage.value = "Nouvelle discussion démarrée."
+        // Une mention Live périmée (« Live fermé » d'une session passée)
+        // ne doit pas rester affichée ; une session en cours garde son statut.
+        if (!_isLive.value) _liveStatus.value = ""
     }
 
     fun activateSkillInChat(skill: SkillEntity) {

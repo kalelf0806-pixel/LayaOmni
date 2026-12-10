@@ -35,7 +35,14 @@ class LiveDuplexClient(
         if (!starting.compareAndSet(false, true)) return@withContext sessionOpen.get()
         try {
         val key = vault.getGeminiApiKeys().firstOrNull() ?: run { starting.set(false); onStatus("Aucune clé Gemini"); return@withContext false }
-        val spec = discovery.discoverAllModels(key).firstOrNull { "bidiGenerateContent" in it.supportedMethods }
+        // Choix du modèle Live : un modèle de TRANSCRIPTION seule
+        // (ex. gemini-3.5-transcribe-live) ne fait que transcrire la voix
+        // en texte — il ne répond jamais vocalement. On préfère donc un
+        // modèle Live conversationnel complet ; repli sur le premier
+        // modèle Bidi si aucun autre n'existe. (Tri sur les IDs de
+        // modèles uniquement, jamais sur le texte de l'utilisateur.)
+        val liveModels = discovery.discoverAllModels(key).filter { "bidiGenerateContent" in it.supportedMethods }
+        val spec = liveModels.firstOrNull { "transcribe" !in it.id.lowercase() } ?: liveModels.firstOrNull()
             ?: run { starting.set(false); onStatus("Aucun modèle Live découvert"); return@withContext false }
         // Hôte dérivé de la découverte, jamais en dur ; chemin du
         // service Live via la config (`{version}` substitué) ; clé API
