@@ -469,7 +469,7 @@ $transcript"""
         if (q.isBlank()) return null
         val isPureExpr = Regex("""^[-+*/^()0-9.,\s×÷]+$""").matches(q) &&
             q.any { it in "+-*/^×÷" } && q.any { it.isDigit() }
-        val isConversion = MathCalcNativeSkill.CONVERSION_PATTERN.containsMatchIn(q)
+        val isConversion = MathCalcNativeSkill.isSupportedConversion(q)
         return if (isPureExpr || isConversion) LocalDecisionResult("math_calc", q, false) else null
     }
 

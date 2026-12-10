@@ -72,6 +72,24 @@ class MathCalcNativeSkill : NativeSkill {
          */
         val CONVERSION_PATTERN: Regex =
             Regex("""(-?\d+(?:[.,]\d+)?)\s*([a-zA-Z°/%]+)\s+(?:en|to|->|vers)\s+([a-zA-Z°/%]+)""", RegexOption.IGNORE_CASE)
+
+        private val SUPPORTED_UNIT_PAIRS: Set<Pair<String, String>> = setOf(
+            "dbm" to "mw", "mw" to "dbm", "dbm" to "w", "w" to "dbm",
+            "bar" to "pa", "pa" to "bar", "bar" to "psi", "psi" to "bar",
+            "deg" to "rad", "rad" to "deg",
+            "c" to "f", "°c" to "°f", "f" to "c", "°f" to "°c",
+            "c" to "k", "°c" to "k", "k" to "c", "k" to "°c",
+            "mbps" to "mo/s", "mo/s" to "mbps",
+            "go" to "mo", "gb" to "mb", "mo" to "go", "mb" to "gb",
+            "km/h" to "m/s", "m/s" to "km/h"
+        )
+
+        fun isSupportedConversion(raw: String): Boolean {
+            val q = raw.trim()
+            if (q.length > 80 || '\n' in q) return false
+            val m = CONVERSION_PATTERN.find(q) ?: return false
+            return (m.groupValues[2].lowercase() to m.groupValues[3].lowercase()) in SUPPORTED_UNIT_PAIRS
+        }
     }
 
     /**
@@ -382,7 +400,21 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
                     if (target.extension.equals("db", true) || target.extension.equals("pdf", true)) {
                         return@withContext SkillResult.Files("Fichier binaire", "Ouvrable directement depuis `LayaOmni/${target.relativeTo(root).path}`.", listOf(target.absolutePath))
                     }
-                    SkillResult.Markdown("Lecture : LayaOmni/${target.relativeTo(root).path}", target.readText(Charsets.UTF_8).take(12_000), "Sandbox LayaOmni")
+                    val fullText = target.readText(Charsets.UTF_8)
+                    val searchQ = opIntent.query.trim()
+                    val bodyText = if (searchQ.isNotBlank() && fullText.length > 4_000) {
+                        val terms = searchQ.lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
+                        val lines = fullText.lines()
+                        val hitIndices = lines.indices.filter { idx -> terms.any { t -> t in lines[idx].lowercase() } }
+                        if (hitIndices.isNotEmpty()) {
+                            val selected = linkedSetOf<Int>()
+                            hitIndices.take(6).forEach { hit ->
+                                for (i in (hit - 6).coerceAtLeast(0)..(hit + 18).coerceAtMost(lines.lastIndex)) selected += i
+                            }
+                            selected.joinToString("\n") { lines[it] }.take(24_000)
+                        } else fullText.take(24_000)
+                    } else fullText.take(24_000)
+                    SkillResult.Markdown("Lecture : LayaOmni/${target.relativeTo(root).path}", bodyText, "Sandbox LayaOmni")
                 }
                 "write", "append" -> {
                     if (opIntent.content.isBlank()) {
@@ -390,7 +422,17 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
                     }
                     val rawPath = opIntent.path.ifBlank { opIntent.query }.trim()
                     if (rawPath.isBlank()) error("Précise le chemin du fichier à écrire dans LayaOmni/.")
-                    val target = safeResolve(root, rawPath)
+                    var target = safeResolve(root, rawPath)
+                    if (!target.exists() && '/' !in rawPath) {
+                        val noSpaceStem = File(rawPath).nameWithoutExtension.replace(" ", "")
+                        if (noSpaceStem.isNotBlank()) {
+                            findBestFileMatch(root, rawPath, includeChat = false)?.let { target = it }
+                                ?: root.walkTopDown()
+                                    .filter { it.isFile && !it.relativeTo(root).path.startsWith("Temp" + File.separator + "slot_") && !it.relativeTo(root).path.startsWith("Chat" + File.separator) }
+                                    .firstOrNull { it.nameWithoutExtension.replace(" ", "").equals(noSpaceStem, true) }
+                                    ?.let { target = it }
+                        }
+                    }
                     if (target.name in protectedFiles) error("Fichier critique protégé contre l'écrasement : ${target.name}")
                     target.parentFile?.mkdirs()
                     if (opIntent.op == "append" && target.exists()) target.appendText("\n${opIntent.content}\n", Charsets.UTF_8)

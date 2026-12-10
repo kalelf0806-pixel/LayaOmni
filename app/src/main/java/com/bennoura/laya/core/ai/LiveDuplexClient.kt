@@ -38,6 +38,8 @@ class LiveDuplexClient(
     fun rebindSkillDao(dao: SkillDao) { skillDao = dao }
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val ctrlTokenRx = Regex("""<ctrl\d+>""")
+    private fun cleanLiveChunk(s: String): String = ctrlTokenRx.replace(s, "")
     private var ws: WebSocket? = null
     private var audioJob: Job? = null
     private var fallbackMicJob: Job? = null
@@ -279,7 +281,7 @@ class LiveDuplexClient(
                                 onStatus("Live → outil $name...")
                                 val outStr = when (val res = runCatching { reg.executeSkillById(name, queryArg, ctx) }
                                     .getOrElse { SkillResult.Error(it.message ?: "Erreur outil") }) {
-                                    is SkillResult.Markdown -> res.content.take(6_000)
+                                    is SkillResult.Markdown -> res.content.take(18_000)
                                     is SkillResult.Files -> "${res.message}\n${res.paths.joinToString("\n")}".take(4_000)
                                     is SkillResult.Error -> "Erreur : ${res.message}"
                                 }
@@ -308,15 +310,15 @@ class LiveDuplexClient(
                 runCatching { track?.pause(); track?.flush(); track?.play() }
             }
             sc["inputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
-                ?.takeIf { it.isNotBlank() }?.let { onUserTranscript(it) }
+                ?.let(::cleanLiveChunk)?.takeIf { it.isNotBlank() }?.let { onUserTranscript(it) }
             sc["outputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
-                ?.takeIf { it.isNotBlank() }?.let { onTranscript(it) }
+                ?.let(::cleanLiveChunk)?.takeIf { it.isNotBlank() }?.let { onTranscript(it) }
             val parts = sc["modelTurn"]?.jsonObject?.get("parts")?.jsonArray.orEmpty()
             for (p in parts) {
                 val po = p.jsonObject
                 val isThought = po["thought"]?.jsonPrimitive?.booleanOrNull == true
                 if (!isThought) {
-                    po["text"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { onTranscript(it) }
+                    po["text"]?.jsonPrimitive?.contentOrNull?.let(::cleanLiveChunk)?.takeIf { it.isNotBlank() }?.let { onTranscript(it) }
                 }
                 val inline = po["inlineData"]?.jsonObject
                 val mime = inline?.get("mimeType")?.jsonPrimitive?.contentOrNull.orEmpty()

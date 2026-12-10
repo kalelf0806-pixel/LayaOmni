@@ -649,7 +649,7 @@ class UnifiedAiRouter(
                             put("seconds", "10")
                             put("mode", if (refDataUri != null) "keyframe" else "text")
                             put("size", "720P")
-                            put("aspect_ratio", "9:16")
+                            if (refDataUri == null) put("aspect_ratio", "9:16")
                             if (refDataUri != null) put("first_frame", refDataUri) else put("n", 1)
                         }
                     }.toString()
@@ -1470,7 +1470,15 @@ class UnifiedAiRouter(
                     // :generateContent). Échec de sélection → bascule JSON.
                     if (natStr == "USE_SKILL") {
                         if (hasMedia) return SemanticDecision(ModelNature.TEXT_CHAT, comp, null, prompt, 1, needsMemory, shouldSaveMemory = shouldSave, needsWeb = false, visualStyle = visualStyle)
-                        val selected = runCatching { selectSkillViaJson(key, all, prompt, routableTools, recentContext, skipModelsThisCall) }.getOrNull()
+                        var selected = runCatching { selectSkillViaJson(key, all, prompt, routableTools, recentContext, skipModelsThisCall) }.getOrNull()
+                        if (selected == null) {
+                            for (altKey in apiKeys) {
+                                if (altKey == key) continue
+                                val altAll = discovery.discoverAllModels(altKey)
+                                selected = runCatching { selectSkillViaJson(altKey, altAll, prompt, routableTools, recentContext, skipModelsThisCall) }.getOrNull()
+                                if (selected != null) break
+                            }
+                        }
                         if (selected != null) {
                             return SemanticDecision(ModelNature.TEXT_CHAT, comp, selected.first, selected.second ?: prompt, selected.third, needsMemory, shouldSaveMemory = shouldSave, needsWeb = false, visualStyle = visualStyle)
                         }
@@ -1659,8 +1667,8 @@ class UnifiedAiRouter(
             }
         }
         if (jsonFailure is java.net.UnknownHostException || jsonFailure is java.net.ConnectException) offlineFlag?.set(true)
-        if (jsonCode == 404) {
-            discovery.recordOutcome(keyHash, safeSpec.id, false, lat, 404)
+        if (jsonCode == 404 || jsonCode == 400) {
+            discovery.recordOutcome(keyHash, safeSpec.id, false, lat, jsonCode)
             skipModelsThisCall += safeSpec.id
         } else if (jsonCode != 0 && jsonCode != 200) {
             discovery.recordOutcome(keyHash, safeSpec.id, false, lat, jsonCode)
@@ -1716,10 +1724,10 @@ class UnifiedAiRouter(
             }.onFailure { fail = it }.getOrNull().orEmpty()
             val lat = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
             if (fail is java.net.UnknownHostException || fail is java.net.ConnectException) break
-            if (code == 404) {
-                discovery.recordOutcome(kh, textSpec.id, false, lat, 404)
+            if (code == 404 || code == 400) {
+                discovery.recordOutcome(kh, textSpec.id, false, lat, code)
                 skipModelsThisCall += textSpec.id
-                logger?.info("CloudRouter", "selectSkillViaJson (${textSpec.id}) : HTTP 404")
+                logger?.info("CloudRouter", "selectSkillViaJson (${textSpec.id}) : HTTP $code")
                 continue
             }
             if (code != 200 || raw.isBlank()) {
