@@ -1,0 +1,150 @@
+package com.bennoura.laya.cognition
+
+import java.time.Instant
+
+/** Describes where information originated; a source alone is not evidence. */
+enum class CognitiveSourceKind {
+    DOCUMENT,
+    PUBLICATION,
+    INTERACTION,
+    INSTRUMENT,
+    EXTERNAL_SERVICE,
+    MODEL_OUTPUT,
+    TOOL_OUTPUT,
+    HUMAN_TESTIMONY
+}
+
+/** Stable, attributable origin for one or more evidence items. */
+data class CognitiveSource(
+    val id: CognitiveId = CognitiveId.generate(),
+    val kind: CognitiveSourceKind,
+    val locator: String,
+    val title: String? = null,
+    val version: String? = null,
+    val fingerprint: String? = null,
+    val authorOrPublisher: String? = null,
+    val publishedAt: Instant? = null,
+    val acquiredAt: Instant? = null,
+    val accessedAt: Instant? = null,
+    val rights: String? = null
+) {
+    init {
+        require(locator.isNotBlank()) { "Source locator must not be blank" }
+        require(title == null || title.isNotBlank()) { "Source title must not be blank when present" }
+        require(version == null || version.isNotBlank()) { "Source version must not be blank when present" }
+        require(fingerprint == null || fingerprint.isNotBlank()) { "Source fingerprint must not be blank when present" }
+    }
+}
+
+enum class EvidenceKind {
+    EXCERPT,
+    MEASUREMENT,
+    OBSERVATION,
+    TESTIMONY,
+    EXPERIMENTAL_RESULT,
+    DATASET_RECORD
+}
+
+/**
+ * A precise, locatable item from a source. Measurement values are expressed
+ * in an explicit unit; uncertainty is optional but, when supplied, non-negative.
+ */
+data class CognitiveEvidence(
+    val id: CognitiveId = CognitiveId.generate(),
+    val sourceId: CognitiveId,
+    val kind: EvidenceKind,
+    val locator: String,
+    val content: String? = null,
+    val measuredValue: Double? = null,
+    val unit: String? = null,
+    val uncertainty: Double? = null,
+    val observedAt: Instant? = null
+) {
+    init {
+        require(locator.isNotBlank()) { "Evidence locator must not be blank" }
+        require(content == null || content.isNotBlank()) { "Evidence content must not be blank when present" }
+        require(content != null || measuredValue != null) {
+            "Evidence must contain text or a measured value"
+        }
+        require(measuredValue == null || measuredValue.isFinite()) {
+            "Measured value must be finite"
+        }
+        require(measuredValue == null || !unit.isNullOrBlank()) {
+            "A measured value must declare its unit"
+        }
+        require(uncertainty == null || uncertainty.isFinite() && uncertainty >= 0.0) {
+            "Uncertainty must be finite and non-negative"
+        }
+        require(uncertainty == null || measuredValue != null) {
+            "Uncertainty can only be attached to a measured value"
+        }
+    }
+}
+
+enum class EpistemicStatus {
+    OBSERVATION,
+    TESTIMONY,
+    DOCUMENTARY_CONTENT,
+    HYPOTHESIS,
+    INFERENCE,
+    CORROBORATED,
+    CONTESTED,
+    OBSOLETE
+}
+
+enum class EvidenceRelation {
+    SUPPORTS,
+    CONTRADICTS
+}
+
+/** Typed and traceable link between a claim and one evidence item. */
+data class ClaimEvidenceLink(
+    val evidenceId: CognitiveId,
+    val relation: EvidenceRelation,
+    val rationale: String? = null
+) {
+    init {
+        require(rationale == null || rationale.isNotBlank()) {
+            "Link rationale must not be blank when present"
+        }
+    }
+}
+
+/**
+ * A proposition kept separate from generated answer text and from the
+ * observations or documents used to evaluate it.
+ */
+data class CognitiveClaim(
+    val id: CognitiveId = CognitiveId.generate(),
+    val statement: String,
+    val domain: String,
+    val status: EpistemicStatus,
+    val evidence: List<ClaimEvidenceLink>,
+    val schemaVersion: Int = 1,
+    val revision: Int = 1,
+    val recordedAt: Instant = Instant.now(),
+    val validFrom: Instant? = null,
+    val validUntil: Instant? = null
+) {
+    init {
+        require(statement.isNotBlank()) { "Claim statement must not be blank" }
+        require(domain.isNotBlank()) { "Claim domain must not be blank" }
+        require(schemaVersion > 0) { "Schema version must be positive" }
+        require(revision > 0) { "Claim revision must be positive" }
+        require(evidence.map { it.evidenceId }.distinct().size == evidence.size) {
+            "A claim cannot link the same evidence item more than once"
+        }
+        require(validFrom == null || validUntil == null || !validUntil.isBefore(validFrom)) {
+            "Claim validity end cannot precede its start"
+        }
+        when (status) {
+            EpistemicStatus.CORROBORATED -> require(
+                evidence.any { it.relation == EvidenceRelation.SUPPORTS }
+            ) { "A corroborated claim requires at least one supporting evidence item" }
+            EpistemicStatus.CONTESTED -> require(
+                evidence.any { it.relation == EvidenceRelation.CONTRADICTS }
+            ) { "A contested claim requires at least one contradicting evidence item" }
+            else -> Unit
+        }
+    }
+}
