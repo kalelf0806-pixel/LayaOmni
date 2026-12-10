@@ -84,6 +84,7 @@ class AppContainer(context: Context) {
             localDecision.rebindSkillDao(newDb.skillDao())
             skillRegistry.rebindSkillDao(newDb.skillDao())
             dynamicFactory.rebindSkillDao(newDb.skillDao())
+            liveDuplex.rebindSkillDao(newDb.skillDao())
             scienceEngine.rebindReportDao(newDb.scienceReportDao())
             val oldDb = db
             db = newDb
@@ -103,7 +104,7 @@ class AppContainer(context: Context) {
     val localDecision = LocalGemmaDecision(localGemma, db.skillDao(), storageGuard)
     val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma, logger, localDecision, storageGuard)
     val cognitiveMemory = CognitiveMemoryVault(storageGuard)
-    val liveDuplex = LiveDuplexClient(liveHttpClient, discovery, vault, storageGuard, logger, cognitiveMemory)
+    val liveDuplex = LiveDuplexClient(liveHttpClient, discovery, vault, storageGuard, logger, cognitiveMemory, db.skillDao(), { skillRegistry }, { skillContext })
     // ÉTAPE 6 — corps Plug-and-Play : le cerveau ne parle qu'aux contrats.
     val robotBody: RobotBody = AndroidRobotBody(voiceEngine, wavRecorder, storageGuard, hardwareProfiler)
     val pdfRenderer = NativePdfRenderer(appContext)

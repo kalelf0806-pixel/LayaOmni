@@ -97,7 +97,9 @@ data class SemanticDecision(
     /** Style visuel décidé en Passe 1 (IMAGE_GEN / VIDEO_GEN uniquement). */
     val visualStyle: VisualStyle = VisualStyle.UNSPECIFIED,
     /** Fait durable à mémoriser (Passe 1) — consommé par la ViewModel. */
-    val shouldSaveMemory: Boolean = false
+    val shouldSaveMemory: Boolean = false,
+    /** Évite la réécriture du prompt visuel quand l'outil fournit déjà un prompt anglais détaillé. */
+    val skipPromptRefine: Boolean = false
 )
 
 class UnifiedAiRouter(
@@ -609,66 +611,127 @@ class UnifiedAiRouter(
     suspend fun generateVideoViaAgnes(
         promptText: String,
         outDir: File = vault.videosDir(),
-        onProgress: ((String) -> Unit)? = null
+        onProgress: ((String) -> Unit)? = null,
+        referenceImage: File? = null
     ): Result<File> = withContext(Dispatchers.IO) {
         val agKey = vault.getAgnesKey().takeIf { it.isNotBlank() }
             ?: return@withContext Result.failure(IllegalStateException("Clé Agnès AI absente (Download/LayaOmni/Keys/Agnes.txt ou AGNES_KEY)."))
         val baseHost = vault.getAgnesBaseUrl().trim().trimEnd('/')
         val createUrl = if (baseHost.endsWith("/videos")) baseHost else "$baseHost/v1/videos"
-        val model = vault.getAgnesVideoModel()
-        // CONFORMITÉ STRICTE (2026-12-09) : le sujet vidéo arrive déjà
-        // propre depuis la Passe 1 (cleanArg). Aucun retrait par regex
-        // (« génère/crée/fais une vidéo... ») : le prompt est utilisé tel
-        // quel, après simple rognage.
-        val cleanPrompt = promptText.trim().ifBlank { promptText }
+        val configuredModel = vault.getAgnesVideoModel().ifBlank { "agnes-video-v2.0" }
+        val modelCandidates = listOf(configuredModel, "agnes-video-v2.0").distinct()
+        val cleanPrompt = promptText.trim().ifBlank { promptText }.take(500)
+
+        val refDataUri = referenceImage?.takeIf { it.exists() && it.length() in 1_000L..2_500_000L }?.let { f ->
+            val mime = if (f.extension.equals("png", true)) "image/png" else if (f.extension.equals("webp", true)) "image/webp" else "image/jpeg"
+            "data:$mime;base64,${Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)}"
+        }
 
         agnesMutex.withLock {
-            onProgress?.invoke("Création tâche vidéo Agnès ($model)...")
             runCatching {
-                val payload = buildJsonObject {
-                    put("model", model); put("mode", "text"); put("size", "720P")
-                    put("aspect_ratio", "9:16"); put("seconds", "5"); put("n", 1)
-                    put("prompt", cleanPrompt.take(500))
-                }.toString()
-                val rq = Request.Builder().url(createUrl).header("Authorization", "Bearer $agKey")
-                    .post(payload.toRequestBody("application/json".toMediaType())).build()
                 var raw = ""
-                for (tryIdx in 1..6) {
-                    val (cCode, cBody) = callClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() }
-                    if (cCode in 200..299) { raw = cBody; break }
-                    logger?.info("AgnesVideo", "HTTP $cCode (try $tryIdx/6) sur $createUrl : ${cBody.take(240)}")
-                    if (cCode in setOf(429, 502, 503, 504) && tryIdx < 6) {
-                        onProgress?.invoke("File GPU Agnès ($cCode, tentative $tryIdx/6)...")
-                        delay(5_000L * tryIdx)
-                        continue
+                var activeModel = configuredModel
+                var lastErr = "Agnès vidéo indisponible"
+                modelLoop@ for (candidateModel in modelCandidates) {
+                    activeModel = candidateModel
+                    onProgress?.invoke("Création tâche vidéo Agnès ($activeModel)...")
+                    val isV2Free = "v2.0" in activeModel.lowercase()
+                    val payload = buildJsonObject {
+                        put("model", activeModel)
+                        put("prompt", cleanPrompt)
+                        if (isV2Free) {
+                            put("num_frames", 97)
+                            put("frame_rate", 12)
+                            put("width", 480)
+                            put("height", 854)
+                            if (refDataUri != null) put("image", refDataUri)
+                        } else {
+                            put("seconds", "10")
+                            put("mode", if (refDataUri != null) "keyframe" else "text")
+                            put("size", "720P")
+                            put("aspect_ratio", "9:16")
+                            if (refDataUri != null) put("first_frame", refDataUri) else put("n", 1)
+                        }
+                    }.toString()
+                    val rq = Request.Builder().url(createUrl).header("Authorization", "Bearer $agKey")
+                        .post(payload.toRequestBody("application/json".toMediaType())).build()
+                    for (tryIdx in 1..4) {
+                        val (cCode, cBody) = callClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() }
+                        if (cCode in 200..299) {
+                            raw = cBody
+                            break@modelLoop
+                        }
+                        logger?.info("AgnesVideo", "HTTP $cCode ($activeModel, try $tryIdx/4) : ${cBody.take(240)}")
+                        lastErr = "Agnès HTTP $cCode ($activeModel): ${cBody.take(140)}"
+                        if (cCode in setOf(400, 401, 402, 403, 404, 422) && candidateModel != modelCandidates.last()) {
+                            continue@modelLoop
+                        }
+                        if (cCode in setOf(429, 502, 503, 504) && tryIdx < 4) {
+                            onProgress?.invoke("File GPU Agnès ($cCode, tentative $tryIdx/4)...")
+                            delay(5_000L * tryIdx)
+                            continue
+                        }
+                        break
                     }
-                    error("Agnès HTTP $cCode: ${cBody.take(160)}")
                 }
+                if (raw.isBlank()) error(lastErr)
+
                 val root = json.parseToJsonElement(raw).jsonObject
                 var vUrl = Regex("""https://[^"'\s]+\.(?:mp4|webm|mov)[^"'\s]*""").find(raw)?.value
                     ?: root["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
                 if (vUrl.isNullOrBlank()) {
+                    val dataObj = runCatching { root["data"]?.jsonObject }.getOrNull()
                     val vidId = root["video_id"]?.jsonPrimitive?.contentOrNull
                         ?: root["id"]?.jsonPrimitive?.contentOrNull
-                        ?: error("video_id absent: ${raw.take(140)}")
+                        ?: root["task_id"]?.jsonPrimitive?.contentOrNull
+                        ?: dataObj?.get("video_id")?.jsonPrimitive?.contentOrNull
+                        ?: dataObj?.get("id")?.jsonPrimitive?.contentOrNull
+                        ?: error("video_id absent: ${raw.take(160)}")
+                    val innerId = if (vidId.startsWith("video_")) {
+                        runCatching {
+                            val b64 = vidId.removePrefix("video_")
+                            val padded = b64 + "=".repeat((4 - b64.length % 4) % 4)
+                            val decoded = String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8)
+                            Regex("""video_id:([^;]+)""").find(decoded)?.groupValues?.get(1)?.trim()
+                        }.getOrNull()
+                    } else null
+                    val pollIds = listOfNotNull(vidId, innerId?.takeIf { it != vidId })
                     val pollBase = baseHost.removeSuffix("/v1/videos").removeSuffix("/v1")
-                    val pollUrl = "$pollBase/agnesapi?video_id=${URLEncoder.encode(vidId, "UTF-8")}&model_name=${URLEncoder.encode(model, "UTF-8")}"
-                    for (attempt in 1..45) {
-                        delay(3_000L)
-                        onProgress?.invoke("Rendu vidéo Agnès (${attempt * 3}s)...")
-                        val stRaw = webClient.newCall(Request.Builder().url(pollUrl).header("Authorization", "Bearer $agKey").build())
-                            .execute().use { if (!it.isSuccessful) "" else it.body?.string().orEmpty() }
-                        if (stRaw.isBlank()) continue
-                        val stObj = runCatching { json.parseToJsonElement(stRaw).jsonObject }.getOrNull() ?: continue
-                        val status = stObj["status"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
-                        if (status == "failed" || status == "error") error("Agnès génération échouée: ${stRaw.take(120)}")
-                        val candUrl = stObj["url"]?.jsonPrimitive?.contentOrNull
-                            ?: stObj["video_url"]?.jsonPrimitive?.contentOrNull
-                            ?: Regex("""https://[^"'\s]+\.(?:mp4|webm|mov)[^"'\s]*""").find(stRaw)?.value
-                        if (status == "completed" && !candUrl.isNullOrBlank()) { vUrl = candUrl; break }
+                    for (attempt in 1..60) {
+                        delay(5_000L)
+                        onProgress?.invoke("Rendu vidéo Agnès $activeModel (${attempt * 5}s)...")
+                        for (pid in pollIds) {
+                            val pollUrl = "$pollBase/agnesapi?video_id=${URLEncoder.encode(pid, "UTF-8")}&model_name=${URLEncoder.encode(activeModel, "UTF-8")}"
+                            val stRaw = webClient.newCall(Request.Builder().url(pollUrl).header("Authorization", "Bearer $agKey").build())
+                                .execute().use { if (!it.isSuccessful) "" else it.body?.string().orEmpty() }
+                            if (stRaw.isBlank()) continue
+                            val stObj = runCatching { json.parseToJsonElement(stRaw).jsonObject }.getOrNull() ?: continue
+                            val status = (stObj["status"]?.jsonPrimitive?.contentOrNull
+                                ?: stObj["state"]?.jsonPrimitive?.contentOrNull).orEmpty().lowercase()
+                            if (status in setOf("failed", "error", "cancelled", "canceled", "rejected")) {
+                                error("Agnès génération échouée: ${stRaw.take(160)}")
+                            }
+                            val metaObj = runCatching { stObj["metadata"]?.jsonObject }.getOrNull()
+                            val outObj = runCatching { stObj["output"]?.jsonObject }.getOrNull()
+                            val dObj = runCatching { stObj["data"]?.jsonObject }.getOrNull()
+                            val candUrl = metaObj?.get("url")?.jsonPrimitive?.contentOrNull
+                                ?: metaObj?.get("video_url")?.jsonPrimitive?.contentOrNull
+                                ?: outObj?.get("url")?.jsonPrimitive?.contentOrNull
+                                ?: outObj?.get("video_url")?.jsonPrimitive?.contentOrNull
+                                ?: dObj?.get("url")?.jsonPrimitive?.contentOrNull
+                                ?: dObj?.get("video_url")?.jsonPrimitive?.contentOrNull
+                                ?: stObj["url"]?.jsonPrimitive?.contentOrNull
+                                ?: stObj["video_url"]?.jsonPrimitive?.contentOrNull
+                                ?: Regex("""https://[^"'\s]+\.(?:mp4|webm|mov)[^"'\s]*""").find(stRaw)?.value
+                            if (status in setOf("completed", "succeeded", "done", "success", "finished", "ready") && !candUrl.isNullOrBlank()) {
+                                vUrl = candUrl
+                                break
+                            }
+                        }
+                        if (!vUrl.isNullOrBlank()) break
                     }
                 }
-                val finalUrl = vUrl ?: error("Timeout vidéo Agnès IA (>2 min)")
+                val finalUrl = vUrl ?: error("Timeout vidéo Agnès IA (>5 min)")
                 onProgress?.invoke("Téléchargement MP4 Agnès IA...")
                 val bytes = callClient.newCall(Request.Builder().url(finalUrl).build()).execute().use {
                     if (!it.isSuccessful) error("DL MP4 HTTP ${it.code}"); it.body?.bytes() ?: error("MP4 vide")
@@ -854,20 +917,22 @@ class UnifiedAiRouter(
         // Le sujet est déjà propre (Passe 1). La traduction vers
         // l'anglais est confiée au modèle texte (aucune détection de
         // langue par liste de mots) ; en échec, le sujet est utilisé tel quel.
-        val refinedPrompt = if (apiKeys.isEmpty()) subject
+        val refinedPrompt = if (apiKeys.isEmpty() || decision?.skipPromptRefine == true) subject
         else (refineVisualPromptViaGoogleText(apiKeys, ptDay, subject) ?: subject)
 
         val errors = mutableListOf<String>()
 
-        // Étape 1 — moteurs externes configurés, dans l'ordre choisi
-        // par l'utilisateur (CF / Fal / Segmind / HF API + autres
-        // moteurs HF) ; Pollinations et AI Horde passent en dernier.
-        val externalOrder = vault.getImageEnginesOrder().filter { eng ->
+        // Étape 1 — moteurs externes configurés (inclut AGNES_IMAGE si clé Agnès présente)
+        val rawOrder = vault.getImageEnginesOrder().let { ord ->
+            if (vault.getAgnesKey().isNotBlank() && "AGNES_IMAGE" !in ord) ord + "AGNES_IMAGE" else ord
+        }
+        val externalOrder = rawOrder.filter { eng ->
             eng != "POLLI_SANA" && eng != "AI_HORDE" && when (eng) {
                 "CF_FLUX" -> vault.getCfApiToken().isNotBlank()
                 "FAL_FLUX" -> vault.getFalKey().isNotBlank()
                 "SEGMIND_FLUX" -> vault.getSegmindKey().isNotBlank()
                 "HF_API_FLUX" -> vault.getHfTokens().isNotEmpty()
+                "AGNES_IMAGE" -> vault.getAgnesKey().isNotBlank()
                 else -> true
             }
         }
@@ -966,6 +1031,7 @@ class UnifiedAiRouter(
             "FAL_FLUX" -> { onProgress?.invoke("Fal.ai FLUX.1..."); generateViaFal(tx).map { "Fal.ai FLUX.1" to it } }
             "SEGMIND_FLUX" -> { onProgress?.invoke("Segmind FLUX.1..."); generateViaSegmind(tx).map { "Segmind FLUX.1" to it } }
             "HF_API_FLUX" -> { onProgress?.invoke("HF Inference FLUX.1..."); generateViaHfInference(tx).map { "HF Inference FLUX.1" to it } }
+            "AGNES_IMAGE" -> { onProgress?.invoke("Agnès Image 2.5..."); generateViaAgnesImage(tx).map { "Agnes Image 2.5" to it } }
             "HF_FLUX_SCHNELL" -> { onProgress?.invoke("HF FLUX.1-schnell..."); callGradioInfer("black-forest-labs-flux-1-schnell", "/infer", "flux_s", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive(768)); add(JsonPrimitive(768)); add(JsonPrimitive(4)) }).map { "HF FLUX.1-schnell" to it } }
             "HF_SD35" -> { onProgress?.invoke("HF SD 3.5 Turbo..."); callGradioInfer("stabilityai-stable-diffusion-3-5-large-turbo", "/infer", "sd35", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive("")); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive(768)); add(JsonPrimitive(768)); add(JsonPrimitive(0.0)); add(JsonPrimitive(4)) }).map { "HF SD 3.5 Turbo" to it } }
             "HF_FLUX_MERGED" -> { onProgress?.invoke("HF FLUX.1-merged..."); callGradioInfer("multimodalart-flux-1-merged", "/infer", "flux_m", buildJsonArray { add(JsonPrimitive(tx)); add(JsonPrimitive(sd)); add(JsonPrimitive(true)); add(JsonPrimitive(768)); add(JsonPrimitive(768)); add(JsonPrimitive(3.5)); add(JsonPrimitive(8)) }).map { "HF FLUX.1-merged" to it } }
@@ -977,13 +1043,29 @@ class UnifiedAiRouter(
                 val w = (lastPollinationsCallMs + 5_500L - System.currentTimeMillis()).coerceAtLeast(0L)
                 if (w > 0L) delay(w); lastPollinationsCallMs = System.currentTimeMillis()
                 onProgress?.invoke("Pollinations ($pm)...")
-                val url = "https://gen." + "pollinations.ai/image/${URLEncoder.encode(prompt.take(350), "UTF-8")}?model=$pm&width=768&height=768&seed=${sd % 999999}&nologo=true"
+                val enc = URLEncoder.encode(prompt.take(350), "UTF-8").replace("+", "%20")
+                val polliKey = vault.getPollinationsKey().takeIf { it.isNotBlank() }
+                val candidatesUrl = buildList {
+                    if (polliKey != null) add("https://gen." + "pollinations.ai/image/$enc?model=$pm&width=768&height=768&seed=${sd % 999999}&nologo=true")
+                    add("https://image." + "pollinations.ai/prompt/$enc?model=flux&width=768&height=768&seed=${sd % 999999}&nologo=true")
+                    if (polliKey == null) add("https://gen." + "pollinations.ai/image/$enc?model=$pm&width=768&height=768&seed=${sd % 999999}&nologo=true")
+                }
                 runCatching {
-                    callClient.newCall(Request.Builder().url(url).header("User-Agent", "LayaOmni/1.0").apply { vault.getPollinationsKey().takeIf { it.isNotBlank() }?.let { header("Authorization", "Bearer $it") } }.build()).execute().use { r ->
-                        if (!r.isSuccessful) error("HTTP ${r.code}")
-                        val b = r.body?.bytes() ?: error("Vide"); if (b.size < 1500) error("Petit")
-                        "Pollinations $pm" to File(vault.imagesDir(), "img_${System.currentTimeMillis()}_$pm.jpg").apply { writeBytes(b) }
+                    var lastPolliErr = "HTTP 400"
+                    var saved: File? = null
+                    for (u in candidatesUrl) {
+                        val res = runCatching {
+                            callClient.newCall(Request.Builder().url(u).header("User-Agent", "LayaOmni/1.0").apply { if (polliKey != null && "gen." in u) header("Authorization", "Bearer $polliKey") }.build()).execute().use { r ->
+                                if (!r.isSuccessful) error("HTTP ${r.code}")
+                                val b = r.body?.bytes() ?: error("Vide"); if (b.size < 1500) error("Petit")
+                                File(vault.imagesDir(), "img_${System.currentTimeMillis()}_$pm.jpg").apply { writeBytes(b) }
+                            }
+                        }
+                        if (res.isSuccess) { saved = res.getOrThrow(); break }
+                        lastPolliErr = res.exceptionOrNull()?.message ?: "échec"
                     }
+                    val f = saved ?: error(lastPolliErr)
+                    "Pollinations $pm" to f
                 }
             }
             else -> hordeMutex.withLock { onProgress?.invoke("AI Horde HD..."); generateViaAiHorde(prompt, style).map { "AI Horde HD" to it } }
@@ -1033,7 +1115,7 @@ class UnifiedAiRouter(
         val tok = vault.getCfApiToken().takeIf { it.isNotBlank() } ?: error("CF_API_TOKEN absent")
         val accId = resolveCloudflareAccountId(tok)
         val url = "https://api.cloudflare." + "com/client/v4/accounts/$accId/ai/run/@cf/black-forest-labs/flux-1-schnell"
-        val raw = callClient.newCall(Request.Builder().url(url).header("Authorization", "Bearer $tok").post(buildJsonObject { put("prompt", promptText); put("num_steps", 4) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("CF ${it.code}"); it.body?.string().orEmpty() }
+        val raw = callClient.newCall(Request.Builder().url(url).header("Authorization", "Bearer $tok").post(buildJsonObject { put("prompt", promptText); put("steps", 4) }.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { if (!it.isSuccessful) error("CF ${it.code}"); it.body?.string().orEmpty() }
         val b = Base64.decode(json.parseToJsonElement(raw).jsonObject["result"]?.jsonObject?.get("image")?.jsonPrimitive?.contentOrNull ?: error("CF img"), Base64.DEFAULT)
         if (b.size < 1500) error("CF vide")
         File(vault.imagesDir(), "img_${System.currentTimeMillis()}_cf.jpg").apply { writeBytes(b) }
@@ -1076,23 +1158,73 @@ class UnifiedAiRouter(
         File(vault.imagesDir(), "img_${System.currentTimeMillis()}_hfapi.jpg").apply { writeBytes(b) }
     }
 
+    private suspend fun generateViaAgnesImage(promptText: String): Result<File> = agnesMutex.withLock {
+        runCatching {
+            val agKey = vault.getAgnesKey().takeIf { it.isNotBlank() } ?: error("AGNES_KEY absent")
+            val baseHost = vault.getAgnesBaseUrl().trim().trimEnd('/')
+            val url = if (baseHost.endsWith("/v1")) "$baseHost/images/generations" else "$baseHost/v1/images/generations"
+            val payload = buildJsonObject {
+                put("model", "agnes-image-2.5-flash")
+                put("prompt", promptText)
+                put("n", 1)
+                put("size", "1K")
+                put("ratio", "1:1")
+                put("extra_body", buildJsonObject { put("response_format", "url") })
+            }.toString()
+            val raw = callClient.newCall(
+                Request.Builder().url(url).header("Authorization", "Bearer $agKey")
+                    .post(payload.toRequestBody("application/json".toMediaType())).build()
+            ).execute().use { if (!it.isSuccessful) error("AgnesImg ${it.code}"); it.body?.string().orEmpty() }
+            val first = json.parseToJsonElement(raw).jsonObject["data"]?.jsonArray?.firstOrNull()?.jsonObject ?: error("AgnesImg data absent")
+            val imgUrl = first["url"]?.jsonPrimitive?.contentOrNull
+            val b64 = first["b64_json"]?.jsonPrimitive?.contentOrNull
+            val bytes = when {
+                !imgUrl.isNullOrBlank() -> callClient.newCall(Request.Builder().url(imgUrl).build()).execute().use {
+                    if (!it.isSuccessful) error("AgnesImg dl ${it.code}"); it.body?.bytes() ?: error("AgnesImg vide")
+                }
+                !b64.isNullOrBlank() -> Base64.decode(b64, Base64.DEFAULT)
+                else -> error("AgnesImg url/b64 absent")
+            }
+            if (bytes.size < 1500) error("AgnesImg petit")
+            File(vault.imagesDir(), "img_${System.currentTimeMillis()}_agnes.jpg").apply { writeBytes(bytes) }
+        }
+    }
+
     private suspend fun refineVisualPromptViaGoogleText(apiKeys: List<String>, ptDay: String, userPrompt: String): String? {
         for (key in apiKeys) {
-            val textModel = discovery.discoverGeminiModels(key, preferQuality = false, keyHash = sha8(key)).firstOrNull() ?: continue
-            val refineUrl = discovery.modelMethodUrl(textModel.apiVersion, "generateContent", textModel.id)
-            if (refineUrl.isBlank()) continue
-            val pl = buildJsonObject {
-                put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "Translate this image description literally into English, keeping the exact subject, animal, colors and setting (max 30 words, no quotes): $userPrompt") }) }) }) })
-                put("generationConfig", buildJsonObject { put("maxOutputTokens", 80) })
-            }.toString()
-            val rq = Request.Builder().url(refineUrl)
-                .addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
-            val txt = runCatching {
-                webClient.newCall(rq).execute().use { resp ->
-                    if (!resp.isSuccessful) null else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["candidates"]?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray?.lastOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.trim()
+            val kh = sha8(key)
+            val models = discovery.discoverGeminiModels(key, preferQuality = false, keyHash = kh).take(4)
+            for (textModel in models) {
+                val refineUrl = discovery.modelMethodUrl(textModel.apiVersion, "generateContent", textModel.id)
+                if (refineUrl.isBlank()) continue
+                val pl = buildJsonObject {
+                    put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "Translate this image description literally into English, keeping every detail of the subject, setting, colors and atmosphere (max 60 words, no quotes): $userPrompt") }) }) }) })
+                    put("generationConfig", buildJsonObject {
+                        put("maxOutputTokens", 512)
+                        thinkingConfigElement(textModel)?.let { put("thinkingConfig", it) }
+                    })
+                }.toString()
+                val rq = Request.Builder().url(refineUrl)
+                    .addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
+                var code = 0
+                val t0 = System.currentTimeMillis()
+                val txt = runCatching {
+                    webClient.newCall(rq).execute().use { resp ->
+                        code = resp.code
+                        if (!resp.isSuccessful) null else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["candidates"]?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray
+                            ?.mapNotNull { part ->
+                                val po = part.jsonObject
+                                if (po["thought"]?.jsonPrimitive?.booleanOrNull == true) null else po["text"]?.jsonPrimitive?.contentOrNull
+                            }?.joinToString("")?.trim()
+                    }
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+                val lat = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                if (txt != null) {
+                    discovery.recordOutcome(kh, textModel.id, true, lat, 200)
+                    return txt
                 }
-            }.getOrNull()?.takeIf { it.isNotBlank() }
-            if (txt != null) return txt
+                if (code != 0 && code != 200) discovery.recordOutcome(kh, textModel.id, false, lat, code)
+            }
         }
         return null
     }

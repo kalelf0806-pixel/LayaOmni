@@ -317,6 +317,25 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun refreshLogs() { _debugLogs.value = c.logger.readTail() }
     fun clearLogs() { c.logger.clear(); _debugLogs.value = "Logs vidés." }
+    fun openLogsFile(context: Context) {
+        val f = c.logger.logFile
+        if (!f.exists()) { _statusMessage.value = "Fichier log introuvable : ${f.absolutePath}"; return }
+        openFile(context, f.absolutePath, "text/plain")
+    }
+    fun shareLogsFile(context: Context) {
+        val f = c.logger.logFile
+        if (!f.exists()) { _statusMessage.value = "Fichier log introuvable : ${f.absolutePath}"; return }
+        runCatching {
+            val u = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, u)
+                putExtra(Intent.EXTRA_SUBJECT, "LayaOmni laya_debug.log")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Partager laya_debug.log"))
+        }.onFailure { _statusMessage.value = "Erreur partage log : ${it.message}" }
+    }
 
     fun emergencyStopAll() {
         activeTaskJob?.cancel(); activeTaskJob = null

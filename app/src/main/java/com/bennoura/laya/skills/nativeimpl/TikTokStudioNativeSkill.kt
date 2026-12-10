@@ -141,7 +141,13 @@ class TikTokStudioNativeSkill : NativeSkill {
                         prompt = sc.visualPrompt,
                         mode = AiMode.FAST_ECONOMY,
                         enableOrchestrator = false,
-                        decision = SemanticDecision(ModelNature.IMAGE_GEN, "SIMPLE", cleanArg = sc.visualPrompt)
+                        decision = SemanticDecision(
+                            nature = ModelNature.IMAGE_GEN,
+                            complexity = "SIMPLE",
+                            cleanArg = sc.visualPrompt,
+                            visualStyle = com.bennoura.laya.core.ai.VisualStyle.CINEMATIC,
+                            skipPromptRefine = true
+                        )
                     ).getOrNull()
                     val imgPath = imgRes?.generatedImagePath
                     if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
@@ -162,15 +168,15 @@ class TikTokStudioNativeSkill : NativeSkill {
             if (missing.isNotEmpty()) missing.chunked(3).forEach { renderBatch(it) }
         }
         val generatedImgs = slots.filterNotNull()
-        val videoFile = scenes.firstOrNull()?.let { sc ->
-            ctx.aiRouter.generateVideoViaAgnes(sc.visualPrompt, studioDir).getOrNull()
-        }
+        val firstSceneFile = studioDir.listFiles()
+            ?.firstOrNull { it.isFile && it.name.startsWith("scene_1.") }
 
-        val mdReport = buildString {
+        fun buildReport(videoLine: String): String = buildString {
             append("# 🎬 Studio Documentaire : $topic$nl$nl")
             append("**Accroche (Hook) :** $hook$nl")
-            append("**Dossier projet :** `LayaOmni/Studio/${studioDir.name}/`$nl"); if (videoFile != null) append("**Clip Vidéo Agnès IA :** `LayaOmni/Studio/${studioDir.name}/${videoFile.name}`$nl"); append(nl)
-            append("## 🎙️ Pistes Audio Générées (${generatedAudios.size} bloc(s) calibrés ~7800 tokens)$nl")
+            append("**Dossier projet :** `LayaOmni/Studio/${studioDir.name}/`$nl")
+            append(videoLine).append(nl).append(nl)
+            append("## 🎙️ Pistes Audio Générées (${generatedAudios.size} bloc(s))$nl")
             if (generatedAudios.isEmpty()) append("- *(Aucun fichier WAV généré — vérifie quota TTS)*$nl")
             else generatedAudios.forEach { append("- `LayaOmni/$it`$nl") }
             append("$nl## 🖼️ Visuels des Moments Forts (${generatedImgs.size} scène(s))$nl")
@@ -180,8 +186,21 @@ class TikTokStudioNativeSkill : NativeSkill {
             append(narration)
             append(nl)
         }
+
+        File(studioDir, "script_tiktok.md").writeText(buildReport("**Clip Vidéo Agnès IA :** En cours de génération..."), Charsets.UTF_8)
+
+        val videoRes = scenes.firstOrNull()?.let { sc ->
+            ctx.aiRouter.generateVideoViaAgnes(sc.visualPrompt, studioDir, referenceImage = firstSceneFile)
+        }
+        val videoLine = when {
+            videoRes == null -> "**Clip Vidéo Agnès IA :** Aucun plan disponible."
+            videoRes.isSuccess -> "**Clip Vidéo Agnès IA :** `LayaOmni/Studio/${studioDir.name}/${videoRes.getOrThrow().name}`"
+            else -> "**Clip Vidéo Agnès IA :** ❌ ${videoRes.exceptionOrNull()?.message ?: "échec"}"
+        }
+        val mdReport = buildReport(videoLine)
         File(studioDir, "script_tiktok.md").writeText(mdReport, Charsets.UTF_8)
 
-        SkillResult.Markdown("Studio : $topic", mdReport, "${aiRes.modelUsed} + ${ctx.vault?.getTtsVoiceName() ?: "Charon"}")
+        val voiceLabel = ctx.vault?.getTtsVoiceName()?.takeIf { it.isNotBlank() } ?: "TTS"
+        SkillResult.Markdown("Studio : $topic", mdReport, "${aiRes.modelUsed} + $voiceLabel")
     }
 }

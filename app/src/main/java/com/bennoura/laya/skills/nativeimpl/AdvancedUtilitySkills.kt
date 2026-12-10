@@ -385,7 +385,12 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
                     SkillResult.Markdown("Lecture : LayaOmni/${target.relativeTo(root).path}", target.readText(Charsets.UTF_8).take(12_000), "Sandbox LayaOmni")
                 }
                 "write", "append" -> {
-                    val target = safeResolve(root, opIntent.path)
+                    if (opIntent.content.isBlank()) {
+                        error("Précise le texte exact à écrire dans le fichier (écriture vide refusée pour ne pas effacer le contenu).")
+                    }
+                    val rawPath = opIntent.path.ifBlank { opIntent.query }.trim()
+                    if (rawPath.isBlank()) error("Précise le chemin du fichier à écrire dans LayaOmni/.")
+                    val target = safeResolve(root, rawPath)
                     if (target.name in protectedFiles) error("Fichier critique protégé contre l'écrasement : ${target.name}")
                     target.parentFile?.mkdirs()
                     if (opIntent.op == "append" && target.exists()) target.appendText("\n${opIntent.content}\n", Charsets.UTF_8)

@@ -64,7 +64,7 @@ object SkillCatalogSeeder {
             s("zip_extractor", "Dézippeur & Archiveur Natif (0-Token)", "Android & Système", "Décompresse tout .zip partagé/sélectionné dans Unzipped/, compresse des dossiers et injecte les docs dans l'IA.", native = true, offline = true),
             s("agri_farm", "Moteur Agricole & Saisonnier Dynamique", "Vie Quotidienne", "Calculs astronomiques hors-ligne + fiches culturales apprises via Web/IA et stockées en mémoire éditable.", native = true, offline = true),
             s("here_navigation", "Navigation Hybride HERE WeGo", "Vie Quotidienne", "Lance HERE WeGo hors-ligne (marche/robot ou voiture) vers GPS, parcelle en mémoire ou adresse.", native = true, offline = true),
-            s("tiktok_studio", "Studio TikTok & Documentaire (Enquête + Aoede + Images)", "Rédaction & Contenu", "Enquête journalistique approfondie, script calibré 7800 tokens, audio Aoede et visuels des moments forts.", native = true)
+            s("tiktok_studio", "Studio TikTok & Documentaire (Enquête + Audio + Images)", "Rédaction & Contenu", "Enquête journalistique approfondie, script calibré, voix TTS configurée, visuels et clip vidéo.", native = true)
         ))
         if (dao.count() >= 200) return
         val catalog = listOf(

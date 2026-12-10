@@ -516,8 +516,14 @@ class StorageGuard(context: Context) {
     }
 
     fun cleanOrphanedTempFiles() {
-        if (!isStorageReady) return
-        tempDir.listFiles()?.forEach { it.deleteRecursively() }
+        if (!isStorageReady || !tempDir.exists()) return
+        val uuidRx = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+        tempDir.listFiles()?.forEach { entry ->
+            val n = entry.name
+            val isInternal = (entry.isDirectory && (n.startsWith("slot_") || uuidRx.matches(n))) ||
+                (entry.isFile && (n.startsWith("note_vocale_") || n.startsWith("camera_")))
+            if (isInternal) entry.deleteRecursively()
+        }
     }
 
     fun inspectSubfolders(): List<FolderStats> {

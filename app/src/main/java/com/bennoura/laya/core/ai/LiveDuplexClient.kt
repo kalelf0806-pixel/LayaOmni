@@ -8,14 +8,20 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.util.Base64
 import com.bennoura.laya.core.db.CognitiveMemoryVault
+import com.bennoura.laya.core.db.SkillDao
 import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.LayaLogger
 import com.bennoura.laya.core.storage.StorageGuard
-import java.time.LocalDate
+import com.bennoura.laya.skills.core.SkillContext
+import com.bennoura.laya.skills.core.SkillRegistry
+import com.bennoura.laya.skills.core.SkillResult
+import com.bennoura.laya.skills.core.SkillStagingStore
+import com.bennoura.laya.skills.core.isSkillApprovedForExecution
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import okhttp3.*
 import okio.ByteString
+import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicBoolean
 
 class LiveDuplexClient(
@@ -24,12 +30,18 @@ class LiveDuplexClient(
     private val vault: SecretVault,
     private val storageGuard: StorageGuard,
     private val logger: LayaLogger? = null,
-    private val memoryVault: CognitiveMemoryVault? = null
+    private val memoryVault: CognitiveMemoryVault? = null,
+    private var skillDao: SkillDao? = null,
+    private val skillRegistryProvider: (() -> SkillRegistry)? = null,
+    private val skillContextProvider: (() -> SkillContext)? = null
 ) {
+    fun rebindSkillDao(dao: SkillDao) { skillDao = dao }
+
     private val json = Json { ignoreUnknownKeys = true }
     private var ws: WebSocket? = null
     private var audioJob: Job? = null
     private var fallbackMicJob: Job? = null
+    private var sessionScope: CoroutineScope? = null
     private var track: AudioTrack? = null
     val sessionOpen = AtomicBoolean(false)
     private val starting = AtomicBoolean(false)
@@ -62,21 +74,49 @@ class LiveDuplexClient(
                 onStatus("Chemin Live non configuré")
                 return@withContext false
             }
+
             val personaText = runCatching { storageGuard.personaFile.readText(Charsets.UTF_8) }
                 .getOrDefault("").take(12_000)
-            val memTraces = runCatching { memoryVault?.listAll(25).orEmpty() }.getOrDefault(emptyList())
-                .filter { it.statut.equals("ACTIF", true) || it.statut.isBlank() }
+            val memTraces = runCatching { memoryVault?.listAll(50).orEmpty() }.getOrDefault(emptyList())
             val memBlock = if (memTraces.isNotEmpty()) {
                 buildString {
-                    append("\n\n=== MÉMOIRE PERSONNELLE DE L'UTILISATEUR ===\n")
-                    memTraces.forEach { t -> append("- [${t.domaine}] ${t.contenu}\n") }
-                }.take(4_000)
+                    append("\n\n=== MÉMOIRE PERSONNELLE DE L'UTILISATEUR (${memTraces.size} traces) ===\n")
+                    memTraces.forEach { t -> append("- [${t.statut}][${t.domaine}] ${t.contenu}\n") }
+                }.take(5_000)
             } else ""
+
+            val staging = SkillStagingStore(storageGuard)
+            val approvedSkills = runCatching { skillDao?.getAllSnapshot().orEmpty() }.getOrDefault(emptyList())
+                .filter { (it.isNative || it.isDynamic) && isSkillApprovedForExecution(it, staging) }
+            val toolFnDecls = buildJsonArray {
+                approvedSkills.forEach { sk ->
+                    add(buildJsonObject {
+                        put("name", sk.id)
+                        put("description", "${sk.name} — ${sk.description.take(160)}")
+                        put("parameters", buildJsonObject {
+                            put("type", "OBJECT")
+                            put("properties", buildJsonObject {
+                                put("query", buildJsonObject {
+                                    put("type", "STRING")
+                                    put("description", "Demande ou argument en langage naturel pour cet outil.")
+                                })
+                            })
+                            put("required", buildJsonArray { add("query") })
+                        })
+                    })
+                }
+            }
+
             val liveSystemPrompt = buildString {
                 if (personaText.isNotBlank()) append(personaText).append("\n\n")
                 append("Date du jour : ${LocalDate.now()}.")
+                if (approvedSkills.isNotEmpty()) {
+                    append("\nTu disposes des outils LayaOmni déclarés via function calling (dont laya_files pour lire/modifier Download/LayaOmni/, weather_now, memory_save, memory_update, tiktok_studio, math_calc, etc.). Utilise-les dès que l'utilisateur demande une action réelle ou des données locales.")
+                }
                 append(memBlock)
             }.trim()
+
+            val voiceName = vault.getTtsVoiceName().trim()
             val url = "wss://${discovery.wsHostFor(spec.apiVersion)}/$bidiPath"
             val outBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             track = AudioTrack.Builder()
@@ -99,6 +139,9 @@ class LiveDuplexClient(
                     else logger?.error("LiveDuplex", "AudioTrack non initialisé (state=$state)")
                 }
 
+            sessionScope?.cancel()
+            sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
             ws = http.newWebSocket(
                 Request.Builder().url(url).header("x-goog-api-key", key).build(),
                 object : WebSocketListener() {
@@ -106,15 +149,20 @@ class LiveDuplexClient(
                         sessionOpen.set(true)
                         starting.set(false)
                         setupCompleteReceived.set(false)
-                        // Gemini 2.5 native-audio exige responseModalities = ["AUDIO"]
-                        // (inclure "TEXT" provoque un rejet 1007 Invalid Argument).
-                        // Les transcriptions texte passent par outputAudioTranscription
-                        // et inputAudioTranscription.
                         val setup = buildJsonObject {
                             put("setup", buildJsonObject {
                                 put("model", "models/${spec.id}")
                                 put("generationConfig", buildJsonObject {
                                     put("responseModalities", buildJsonArray { add("AUDIO") })
+                                    if (voiceName.isNotBlank()) {
+                                        put("speechConfig", buildJsonObject {
+                                            put("voiceConfig", buildJsonObject {
+                                                put("prebuiltVoiceConfig", buildJsonObject {
+                                                    put("voiceName", voiceName)
+                                                })
+                                            })
+                                        })
+                                    }
                                 })
                                 put("outputAudioTranscription", buildJsonObject {})
                                 put("inputAudioTranscription", buildJsonObject {})
@@ -125,13 +173,18 @@ class LiveDuplexClient(
                                         })
                                     })
                                 }
+                                if (toolFnDecls.isNotEmpty() && skillRegistryProvider != null && skillContextProvider != null) {
+                                    put("tools", buildJsonArray {
+                                        add(buildJsonObject { put("functionDeclarations", toolFnDecls) })
+                                    })
+                                }
                             })
                         }.toString()
-                        logger?.info("LiveDuplex", "onOpen -> setup (${spec.id}, ${spec.apiVersion}) persona=${personaText.length}c mem=${memTraces.size}")
+                        logger?.info("LiveDuplex", "onOpen -> setup (${spec.id}, ${spec.apiVersion}) voice=$voiceName persona=${personaText.length}c mem=${memTraces.size} tools=${toolFnDecls.size}")
                         webSocket.send(setup)
                         onStatus("Live : initialisation (${spec.id})...")
                         fallbackMicJob?.cancel()
-                        fallbackMicJob = CoroutineScope(Dispatchers.IO).launch {
+                        fallbackMicJob = sessionScope?.launch {
                             delay(2500L)
                             if (sessionOpen.get() && setupCompleteReceived.compareAndSet(false, true)) {
                                 logger?.info("LiveDuplex", "setupComplete non reçu sous 2.5s : démarrage micro")
@@ -145,7 +198,6 @@ class LiveDuplexClient(
                         handleServerMessage(webSocket, text, spec.id, onStatus, onTranscript, onTurnComplete, onUserTranscript)
                     }
 
-                    // Gemini BidiGenerateContent envoie les réponses JSON en trames binaires (ByteString).
                     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                         handleServerMessage(webSocket, bytes.utf8(), spec.id, onStatus, onTranscript, onTurnComplete, onUserTranscript)
                     }
@@ -208,6 +260,49 @@ class LiveDuplexClient(
                 }
                 return
             }
+            val calls = root["toolCall"]?.jsonObject?.get("functionCalls")?.jsonArray
+            if (calls != null && calls.isNotEmpty()) {
+                val reg = skillRegistryProvider?.invoke()
+                val ctx = skillContextProvider?.invoke()
+                if (reg != null && ctx != null) {
+                    sessionScope?.launch {
+                        val responses = buildJsonArray {
+                            for (cEl in calls) {
+                                val co = cEl.jsonObject
+                                val callId = co["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                val name = co["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                val argsObj = co["args"]?.jsonObject
+                                val queryArg = argsObj?.get("query")?.jsonPrimitive?.contentOrNull
+                                    ?: argsObj?.values?.firstOrNull()?.let { (it as? JsonPrimitive)?.contentOrNull }
+                                    ?: ""
+                                logger?.info("LiveDuplex", "toolCall -> $name($queryArg)")
+                                onStatus("Live → outil $name...")
+                                val outStr = when (val res = runCatching { reg.executeSkillById(name, queryArg, ctx) }
+                                    .getOrElse { SkillResult.Error(it.message ?: "Erreur outil") }) {
+                                    is SkillResult.Markdown -> res.content.take(6_000)
+                                    is SkillResult.Files -> "${res.message}\n${res.paths.joinToString("\n")}".take(4_000)
+                                    is SkillResult.Error -> "Erreur : ${res.message}"
+                                }
+                                logger?.info("LiveDuplex", "toolResponse <- $name (${outStr.length}c)")
+                                add(buildJsonObject {
+                                    if (callId.isNotBlank()) put("id", callId)
+                                    put("name", name)
+                                    put("response", buildJsonObject { put("result", outStr) })
+                                })
+                            }
+                        }
+                        val payload = buildJsonObject {
+                            put("toolResponse", buildJsonObject { put("functionResponses", responses) })
+                        }.toString()
+                        if (sessionOpen.get()) {
+                            webSocket.send(payload)
+                            onStatus("Live Duplex actif ($modelId) — Parle !")
+                        }
+                    }
+                }
+                return
+            }
+
             val sc = root["serverContent"]?.jsonObject ?: return
             if (sc["interrupted"]?.jsonPrimitive?.booleanOrNull == true) {
                 runCatching { track?.pause(); track?.flush(); track?.play() }
@@ -242,7 +337,7 @@ class LiveDuplexClient(
     @SuppressLint("MissingPermission")
     private fun startMicLoop(socket: WebSocket) {
         audioJob?.cancel()
-        audioJob = CoroutineScope(Dispatchers.IO).launch {
+        audioJob = sessionScope?.launch {
             val inBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(2048)
             val rec = runCatching {
                 AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, inBuf)
@@ -285,6 +380,7 @@ class LiveDuplexClient(
         setupCompleteReceived.set(false)
         fallbackMicJob?.cancel(); fallbackMicJob = null
         audioJob?.cancel(); audioJob = null
+        sessionScope?.cancel(); sessionScope = null
         runCatching { ws?.close(1000, "bye") }; ws = null
         runCatching { track?.stop(); track?.release() }; track = null
     }

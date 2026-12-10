@@ -320,10 +320,13 @@ fun SettingsScreen(vm: LayaViewModel) {
 
         CockpitCard {
             Text(stringResource(R.string.settings_logs_title), style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { vm.refreshLogs() }) { Text(stringResource(R.string.settings_logs_refresh)) }
-                OutlinedButton(onClick = { vm.copyText(ctx, "Logs Laya", logs) }) { Text(stringResource(R.string.settings_logs_copy)) }
-                TextButton(onClick = { vm.clearLogs() }) { Text(stringResource(R.string.settings_logs_clear)) }
+            Text("Fichier : Download/LayaOmni/System/laya_debug.log", style = MaterialTheme.typography.labelSmall)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { OutlinedButton(onClick = { vm.refreshLogs() }) { Text(stringResource(R.string.settings_logs_refresh)) } }
+                item { OutlinedButton(onClick = { vm.shareLogsFile(ctx) }) { Text("Partager .log") } }
+                item { OutlinedButton(onClick = { vm.openLogsFile(ctx) }) { Text("Ouvrir .log") } }
+                item { OutlinedButton(onClick = { vm.copyText(ctx, "Logs Laya", logs) }) { Text(stringResource(R.string.settings_logs_copy)) } }
+                item { TextButton(onClick = { vm.clearLogs() }) { Text(stringResource(R.string.settings_logs_clear)) } }
             }
             Text(logs.takeLast(2500), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
         }

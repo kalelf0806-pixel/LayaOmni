@@ -26,8 +26,8 @@ class LayaLogger(private val storageGuard: StorageGuard) {
             runCatching {
                 val f = logFile
                 f.parentFile?.mkdirs()
-                if (f.exists() && f.length() > 512_000L) {
-                    val tail = f.readText(Charsets.UTF_8).takeLast(120_000)
+                if (f.exists() && f.length() > 2_000_000L) {
+                    val tail = f.readText(Charsets.UTF_8).takeLast(500_000)
                     f.writeText("[ROTATED]\n$tail\n", Charsets.UTF_8)
                 }
                 f.appendText("${fmt.format(Date())} [$level][$tag] $msg\n", Charsets.UTF_8)
