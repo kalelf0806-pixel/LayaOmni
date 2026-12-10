@@ -1,0 +1,199 @@
+package com.bennoura.laya.cognition
+
+import java.time.Instant
+
+/**
+ * A source's role is assessed for a particular domain, not globally.
+ * These labels are descriptive and are deliberately not numerically ranked.
+ */
+enum class SourceAuthorityRole {
+    PRIMARY,
+    SECONDARY,
+    TERTIARY,
+    UNKNOWN
+}
+
+data class SourceAuthorityAssessment(
+    val sourceId: CognitiveId,
+    val domain: String,
+    val role: SourceAuthorityRole,
+    /** Sources sharing this identifier are not counted as independent corroboration. */
+    val independenceGroupId: String,
+    val rationale: String,
+    val assessedAt: Instant,
+    val assessmentMethod: String
+) {
+    init {
+        require(domain.isNotBlank()) { "Authority assessment domain must not be blank" }
+        require(independenceGroupId.isNotBlank()) { "Independence group must not be blank" }
+        require(rationale.isNotBlank()) { "Authority rationale must not be blank" }
+        require(assessmentMethod.isNotBlank()) { "Assessment method must not be blank" }
+    }
+}
+
+enum class ClaimPosition {
+    AFFIRMS,
+    DENIES,
+    QUALIFIES,
+    UNCLASSIFIED
+}
+
+/** A claim is grouped only after an explicit proposition-level comparison decision. */
+data class ClaimComparisonCandidate(
+    val claim: CognitiveClaim,
+    val position: ClaimPosition
+)
+
+data class ClaimEvidenceEvaluation(
+    val claimId: CognitiveId,
+    val supportingEvidenceCount: Int,
+    val contradictingEvidenceCount: Int,
+    val independentSupportingSourceGroups: Set<String>,
+    val independentContradictingSourceGroups: Set<String>,
+    val unassessedSourceIds: Set<CognitiveId>,
+    val missingEvidenceIds: Set<CognitiveId>,
+    val freshness: FreshnessAssessment?
+) {
+    val hasUnassessedSources: Boolean get() = unassessedSourceIds.isNotEmpty()
+    val hasMissingEvidence: Boolean get() = missingEvidenceIds.isNotEmpty()
+}
+
+data class OpposingClaimPair(
+    val firstClaimId: CognitiveId,
+    val secondClaimId: CognitiveId
+)
+
+data class ClaimComparisonReport(
+    val comparisonKey: String,
+    val assessedAt: Instant,
+    val candidates: List<ClaimEvidenceEvaluation>,
+    val opposingPairs: List<OpposingClaimPair>,
+    val notes: List<String>
+) {
+    init {
+        require(comparisonKey.isNotBlank()) { "Comparison key must not be blank" }
+        require(candidates.map { it.claimId }.distinct().size == candidates.size) {
+            "Comparison report cannot contain duplicate claims"
+        }
+    }
+}
+
+/**
+ * Deterministic evidence-structure comparison. It does not decide which claim
+ * is true, produce a confidence score, or infer semantic equivalence.
+ *
+ * The caller must explicitly group claims about the same proposition and
+ * provide domain-specific source-authority assessments. Mirrors sharing an
+ * independenceGroupId count as one source group, not multiple corroborations.
+ */
+object CognitiveClaimComparator {
+    fun compare(
+        comparisonKey: String,
+        candidates: List<ClaimComparisonCandidate>,
+        evidenceById: Map<CognitiveId, CognitiveEvidence>,
+        sourcesById: Map<CognitiveId, CognitiveSource>,
+        authorityBySourceId: Map<CognitiveId, SourceAuthorityAssessment>,
+        freshnessByClaimId: Map<CognitiveId, FreshnessAssessment> = emptyMap(),
+        assessedAt: Instant
+    ): ClaimComparisonReport {
+        require(comparisonKey.isNotBlank()) { "Comparison key must not be blank" }
+        require(candidates.isNotEmpty()) { "At least one claim candidate is required" }
+        require(candidates.map { it.claim.id }.distinct().size == candidates.size) {
+            "Claim candidates must be unique"
+        }
+        require(candidates.map { it.claim.domain }.distinct().size == 1) {
+            "All candidates must belong to the same explicitly compared domain"
+        }
+        require(authorityBySourceId.all { (sourceId, assessment) ->
+            sourceId == assessment.sourceId
+        }) { "Authority assessment map keys must match their source IDs" }
+
+        val evaluations = candidates.map { candidate ->
+            val supportingGroups = linkedSetOf<String>()
+            val contradictingGroups = linkedSetOf<String>()
+            val unassessedSources = linkedSetOf<CognitiveId>()
+            val missingEvidence = linkedSetOf<CognitiveId>()
+            var supportingCount = 0
+            var contradictingCount = 0
+
+            candidate.claim.evidence.forEach { link ->
+                val evidence = evidenceById[link.evidenceId]
+                if (evidence == null) {
+                    missingEvidence += link.evidenceId
+                } else {
+                    val source = sourcesById[evidence.sourceId]
+                    val assessment = authorityBySourceId[evidence.sourceId]
+                    if (source == null || assessment == null ||
+                        assessment.domain != candidate.claim.domain
+                    ) {
+                        unassessedSources += evidence.sourceId
+                    } else {
+                        when (link.relation) {
+                            EvidenceRelation.SUPPORTS -> {
+                                supportingCount += 1
+                                supportingGroups += assessment.independenceGroupId
+                            }
+                            EvidenceRelation.CONTRADICTS -> {
+                                contradictingCount += 1
+                                contradictingGroups += assessment.independenceGroupId
+                            }
+                        }
+                    }
+                }
+            }
+
+            ClaimEvidenceEvaluation(
+                claimId = candidate.claim.id,
+                supportingEvidenceCount = supportingCount,
+                contradictingEvidenceCount = contradictingCount,
+                independentSupportingSourceGroups = supportingGroups,
+                independentContradictingSourceGroups = contradictingGroups,
+                unassessedSourceIds = unassessedSources,
+                missingEvidenceIds = missingEvidence,
+                freshness = freshnessByClaimId[candidate.claim.id]
+            )
+        }
+
+        val opposingPairs = buildList {
+            for (i in candidates.indices) {
+                for (j in i + 1 until candidates.size) {
+                    val first = candidates[i]
+                    val second = candidates[j]
+                    val opposing = first.position == ClaimPosition.AFFIRMS &&
+                        second.position == ClaimPosition.DENIES ||
+                        first.position == ClaimPosition.DENIES &&
+                        second.position == ClaimPosition.AFFIRMS
+                    if (opposing) {
+                        add(OpposingClaimPair(first.claim.id, second.claim.id))
+                    }
+                }
+            }
+        }
+
+        val notes = buildList {
+            add("This report compares evidence structure; it does not establish truth.")
+            add("Source authority is domain-specific and is not converted into a universal numeric score.")
+            add("Repeated or mirrored sources sharing an independence group count as one group.")
+            if (opposingPairs.isNotEmpty()) {
+                add("Opposing positions are present and require substantive review.")
+            }
+            if (evaluations.any { it.hasMissingEvidence }) {
+                add("Some evidence references could not be resolved.")
+            }
+            if (evaluations.any { it.hasUnassessedSources }) {
+                add("Some sources lack an applicable authority assessment for this domain.")
+            }
+            if (evaluations.any { it.freshness == null }) {
+                add("Freshness was not supplied for every candidate; absence is not treated as freshness.")
+            }
+        }
+
+        return ClaimComparisonReport(
+            comparisonKey = comparisonKey,
+            assessedAt = assessedAt,
+            candidates = evaluations,
+            opposingPairs = opposingPairs,
+            notes = notes
+        )
+    }
+}
