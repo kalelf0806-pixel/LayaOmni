@@ -1,6 +1,5 @@
 package com.bennoura.laya.ui.screens
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,23 +14,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsWalk
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,16 +51,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bennoura.laya.R
 import com.bennoura.laya.core.agent.CapitalizationCandidate
-import com.bennoura.laya.core.agent.CognitiveEvent
 import com.bennoura.laya.core.agent.CognitivePhase
-import com.bennoura.laya.core.agent.CognitiveStep
-import com.bennoura.laya.core.agent.StepState
 import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.skills.core.StagedSkill
 import com.bennoura.laya.ui.LayaViewModel
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 // ---------------------------------------------------------------------------
 // Markdown léger (titres / gras) et découpage des blocs de code.
@@ -235,8 +220,8 @@ fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier) {
 }
 
 // ---------------------------------------------------------------------------
-// Réflexion : étapes cognitives dépliables + événements récents, en
-// mini-accordéon dans la bulle de la dernière réponse de l'assistant.
+// Réflexion : libellés des phases du pipeline affiché dans chaque bulle
+// de conversation (AssistantScreen), en très petits caractères.
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -253,128 +238,6 @@ fun phaseLabel(phase: CognitivePhase): String = stringResource(
 )
 
 @Composable
-private fun stepStateBadge(state: StepState) {
-    when (state) {
-        StepState.RUNNING -> StatusBadge(stringResource(R.string.cockpit_state_running), CockpitTone.INFO)
-        StepState.DONE -> StatusBadge(stringResource(R.string.cockpit_state_done), CockpitTone.OK)
-        StepState.FAILED -> StatusBadge(stringResource(R.string.cockpit_state_failed), CockpitTone.ERROR)
-        StepState.SKIPPED -> StatusBadge(stringResource(R.string.cockpit_state_skipped), CockpitTone.IDLE)
-    }
-}
-
-@Composable
-private fun CognitiveStepRow(step: CognitiveStep) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        when (step.state) {
-            StepState.RUNNING -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            StepState.DONE -> Icon(Icons.Default.CheckCircle, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
-            StepState.FAILED -> Icon(Icons.Default.Error, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
-            StepState.SKIPPED -> Icon(Icons.Default.SkipNext, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "${phaseLabel(step.phase)} — ${step.label}",
-                style = MaterialTheme.typography.labelLarge
-            )
-            if (step.detail.isNotBlank()) {
-                Text(
-                    step.detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        stepStateBadge(step.state)
-    }
-}
-
-@Composable
-private fun CognitiveEventRow(event: CognitiveEvent) {
-    val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(Icons.Default.Info, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(6.dp))
-        Text(
-            timeFmt.format(Date(event.timestampMs)),
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            "${phaseLabel(event.phase)} • ${event.summary}",
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-fun AssistantThinkingAccordion(vm: LayaViewModel, modifier: Modifier = Modifier) {
-    val steps by vm.cognitiveSteps.collectAsState()
-    val events by vm.cognitiveEvents.collectAsState()
-    var expanded by remember { mutableStateOf(false) }
-    val running = steps.any { it.state == StepState.RUNNING }
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                Icons.Default.Psychology,
-                null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                stringResource(R.string.assistant_thinking),
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.weight(1f)
-            )
-            if (running) {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(6.dp))
-            }
-            Icon(
-                if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                null,
-                Modifier.size(18.dp)
-            )
-        }
-        if (expanded) {
-            if (steps.isEmpty() && events.isEmpty()) {
-                Text(
-                    stringResource(R.string.cockpit_thinking_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                steps.forEach { CognitiveStepRow(it) }
-                if (events.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        stringResource(R.string.cockpit_thinking_events),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    events.takeLast(5).reversed().forEach { CognitiveEventRow(it) }
-                }
-            }
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Carte d'approbation staging : manifeste + aperçu SKILL.md + actions.
 // ---------------------------------------------------------------------------

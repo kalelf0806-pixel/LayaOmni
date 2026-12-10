@@ -49,7 +49,9 @@ data class ChatEntry(
     val audioPath: String? = null,
     val webContext: String? = null,
     val filePathToOpen: String? = null,
-    val videoPath: String? = null
+    val videoPath: String? = null,
+    // Pipeline du tour (instantané par message) : étapes importantes + modèle.
+    val pipelineSteps: List<CognitiveStep> = emptyList()
 )
 
 data class PendingAttachment(
@@ -171,6 +173,17 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     // Agent autonome — bus d'événements cognitifs (cockpit) et état du corps.
     private val _cognitiveSteps = MutableStateFlow<List<CognitiveStep>>(emptyList())
     val cognitiveSteps: StateFlow<List<CognitiveStep>> = _cognitiveSteps.asStateFlow()
+
+    // Instantané par message (2026-12-10) : ids des étapes déjà présentes
+    // au début du tour en cours — le pipeline affiché dans chaque bulle
+    // ne retient que les étapes créées pendant ce tour-là.
+    private var turnStepIdsBefore: Set<String> = emptySet()
+
+    /** Étapes créées pendant le tour en cours uniquement. */
+    private fun turnSteps(): List<CognitiveStep> {
+        val before = turnStepIdsBefore
+        return _cognitiveSteps.value.filter { it.id !in before }
+    }
     private val _cognitiveEvents = MutableStateFlow<List<CognitiveEvent>>(emptyList())
     val cognitiveEvents: StateFlow<List<CognitiveEvent>> = _cognitiveEvents.asStateFlow()
     private val _capitalizationCandidates = MutableStateFlow<List<CapitalizationCandidate>>(emptyList())
@@ -652,6 +665,9 @@ $transcript"""
         activeTaskJob = viewModelScope.launch {
             _busy.value = true
             try {
+            // Instantané du tour : on retient les étapes déjà présentes
+            // pour que chaque bulle n'affiche que son propre pipeline.
+            turnStepIdsBefore = _cognitiveSteps.value.map { it.id }.toSet()
             // Bus d'événements cognitifs : perception consignée, puis
             // décision / actions / observations au fil du tour.
             val turnActions = mutableListOf<String>()
@@ -682,13 +698,13 @@ $transcript"""
                     _progressText.value = "Suite (${curSkill.name})..."
                     val res = c.aiRouter.generate(effectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = _webSearchEnabled.value)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed)).takeLast(40) }; if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900)) }
-                        .onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur (${curSkill.name})", e.message ?: "Échec IA")).takeLast(40) } }
+                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, pipelineSteps = turnSteps())).takeLast(40) }; if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900)) }
+                        .onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur (${curSkill.name})", e.message ?: "Échec IA", pipelineSteps = turnSteps())).takeLast(40) } }
                 } else {
                     _progressText.value = "Exécution : ${curSkill.name}..."
                     val res = c.skillRegistry.executeSkillById(curSkill.id, effectivePrompt, c.skillContext)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                    val reply = when (res) { is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty()); is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}"); is SkillResult.Error -> ChatEntry(false, "Erreur (${curSkill.name})", res.message) }
+                    val reply = when (res) { is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty(), pipelineSteps = turnSteps()); is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}", pipelineSteps = turnSteps()); is SkillResult.Error -> ChatEntry(false, "Erreur (${curSkill.name})", res.message, pipelineSteps = turnSteps()) }
                     _chat.update { (it + reply).takeLast(40) }
                 }
             } else {
@@ -708,7 +724,7 @@ $transcript"""
                     refreshCognitiveFlows()
                     val sRes = c.skillRegistry.executeSkillById(sid, sArg, c.skillContext)
                     _progressText.value = null
-                    val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Mathématique pure (0-Token)"); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", "Mathématique pure (0-Token)", filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur ($sid)", sRes.message) }
+                    val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Mathématique pure (0-Token)", pipelineSteps = turnSteps()); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", "Mathématique pure (0-Token)", filePathToOpen = sRes.paths.firstOrNull(), pipelineSteps = turnSteps()); is SkillResult.Error -> ChatEntry(false, "Erreur ($sid)", sRes.message, pipelineSteps = turnSteps()) }
                     _chat.update { (it + reply).takeLast(40) }
                 } else {
                     _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Décision sémantique..."
@@ -744,8 +760,8 @@ $transcript"""
                         _progressText.value = "Mise à jour de l'outil..."
                         c.dynamicFactory.modifySkillFromIntent(curSkill?.id ?: query, query).onSuccess { sk ->
                             refreshStagedSkills()
-                            _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été adapté en staging. Il sera actif seulement après ton approbation dans l'écran Assistant.")).takeLast(40) }
-                        }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec")).takeLast(40) } }
+                            _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été adapté en staging. Il sera actif seulement après ton approbation dans l'écran Assistant.", pipelineSteps = turnSteps())).takeLast(40) }
+                        }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec", pipelineSteps = turnSteps())).takeLast(40) } }
                         _progressText.value = null
                     } else if (decision?.skillId != null && decision.skillId != "__VIDEO_GEN__") {
                         _progressText.value = "Skill routé → ${decision.skillId}..."
@@ -762,7 +778,7 @@ $transcript"""
                         refreshCognitiveFlows()
                         _progressText.value = null
                         val sRes = outcome.result
-                        val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Natif"); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur (${decision.skillId})", sRes.message) }
+                        val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Natif", pipelineSteps = turnSteps()); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", filePathToOpen = sRes.paths.firstOrNull(), pipelineSteps = turnSteps()); is SkillResult.Error -> ChatEntry(false, "Erreur (${decision.skillId})", sRes.message, pipelineSteps = turnSteps()) }
                         _chat.update { (it + reply).takeLast(40) }
                     } else if (decision?.nature == ModelNature.IMAGE_GEN && decision.imageCount > 1) {
                         // Génération de N images : la quantité vient de la
@@ -783,9 +799,9 @@ $transcript"""
                             val r = c.aiRouter.generate(imgSubject, mode = AiMode.FAST_ECONOMY, enableOrchestrator = false, decision = decision)
                             r.onSuccess { res ->
                                 turnActions += "Image $i/$imgCount"
-                                _chat.update { (it + ChatEntry(false, "Image $i/$imgCount", res.text, res.modelUsed, imagePath = res.generatedImagePath)).takeLast(40) }
+                                _chat.update { (it + ChatEntry(false, "Image $i/$imgCount", res.text, res.modelUsed, imagePath = res.generatedImagePath, pipelineSteps = turnSteps())).takeLast(40) }
                             }.onFailure { e ->
-                                _chat.update { (it + ChatEntry(false, "Erreur image $i/$imgCount", e.message ?: "Échec")).takeLast(40) }
+                                _chat.update { (it + ChatEntry(false, "Erreur image $i/$imgCount", e.message ?: "Échec", pipelineSteps = turnSteps())).takeLast(40) }
                             }
                         }
                         c.eventStream.finishStep(imageStep, StepState.DONE, "$imgCount image(s)")
@@ -825,8 +841,8 @@ $transcript"""
                                 val toolOut = when (val sRes = c.skillRegistry.executeSkillById(r.preSkillId, r.cleanArg ?: query, c.skillContext)) { is SkillResult.Markdown -> sRes.content; is SkillResult.Files -> "${sRes.message}\n${sRes.paths.joinToString("\n")}"; is SkillResult.Error -> sRes.message }
                                 val finalRes = c.aiRouter.generate("=== RÉSULTAT ${r.preSkillId} ===\n$toolOut\n\nDemande : $query", sysBase, AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, keepLocalConversation = true, enableOrchestrator = false)
                                 _progressText.value = null
-                                finalRes.onSuccess { fr -> _chat.update { (it + ChatEntry(false, "Laya", fr.text, "${r.modelUsed} → ${r.preSkillId}")).takeLast(40) } }
-                                    .onFailure { _chat.update { (it + ChatEntry(false, "Laya (${r.preSkillId})", toolOut, r.modelUsed)).takeLast(40) } }
+                                finalRes.onSuccess { fr -> _chat.update { (it + ChatEntry(false, "Laya", fr.text, "${r.modelUsed} → ${r.preSkillId}", pipelineSteps = turnSteps())).takeLast(40) } }
+                                    .onFailure { _chat.update { (it + ChatEntry(false, "Laya (${r.preSkillId})", toolOut, r.modelUsed, pipelineSteps = turnSteps())).takeLast(40) } }
                             } else if (r.skillDispatchId == "__CREATE_TOOL__") {
                                 _progressText.value = null
                                 createDynamicSkill(query)
@@ -835,22 +851,22 @@ $transcript"""
                                 _progressText.value = "Mise à jour de l'outil..."
                                 c.dynamicFactory.modifySkillFromIntent(curSkill?.id ?: query, query).onSuccess { sk ->
                                     refreshStagedSkills()
-                                    _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été adapté en staging. Il sera actif seulement après ton approbation dans l'écran Assistant.")).takeLast(40) }
-                                }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec")).takeLast(40) } }
+                                    _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été adapté en staging. Il sera actif seulement après ton approbation dans l'écran Assistant.", pipelineSteps = turnSteps())).takeLast(40) }
+                                }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec", pipelineSteps = turnSteps())).takeLast(40) } }
                                 _progressText.value = null
                             } else if (!r.skillDispatchId.isNullOrBlank()) {
                                 _progressText.value = "Skill routé → ${r.skillDispatchId}..."
                                 val sRes = c.skillRegistry.executeSkillById(r.skillDispatchId, r.cleanArg ?: query, c.skillContext)
                                 _progressText.value = null
-                                val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, "${r.modelUsed} → ${sRes.modelUsed ?: "Natif"}"); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", r.modelUsed, filePathToOpen = sRes.paths.firstOrNull()); is SkillResult.Error -> ChatEntry(false, "Erreur (${r.skillDispatchId})", sRes.message) }
+                                val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, "${r.modelUsed} → ${sRes.modelUsed ?: "Natif"}", pipelineSteps = turnSteps()); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", r.modelUsed, filePathToOpen = sRes.paths.firstOrNull(), pipelineSteps = turnSteps()); is SkillResult.Error -> ChatEntry(false, "Erreur (${r.skillDispatchId})", sRes.message, pipelineSteps = turnSteps()) }
                                 _chat.update { (it + reply).takeLast(40) }
                             } else {
                                 _progressText.value = null
-                                val finalMsg = ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath)
+                                val finalMsg = ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath, pipelineSteps = turnSteps())
                                 _chat.update { cur -> if (streamAdded) (cur.dropLast(1) + finalMsg).takeLast(40) else (cur + finalMsg).takeLast(40) }
                                 if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900))
                             }
-                        }.onFailure { e -> c.eventStream.failStep(actionStep, e.message ?: "Échec IA"); refreshCognitiveFlows(); _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA")).takeLast(40) } }
+                        }.onFailure { e -> c.eventStream.failStep(actionStep, e.message ?: "Échec IA"); refreshCognitiveFlows(); _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA", pipelineSteps = turnSteps())).takeLast(40) } }
                     }
                 }
             }

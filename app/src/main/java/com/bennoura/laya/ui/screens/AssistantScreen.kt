@@ -96,11 +96,26 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.bennoura.laya.R
+import com.bennoura.laya.core.agent.CognitivePhase
+import com.bennoura.laya.core.agent.CognitiveStep
 import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.ui.LayaViewModel
 import kotlinx.coroutines.launch
+
+/** Pipeline compact d'une bulle (2026-12-10) : infos importantes
+ *  uniquement — phase • détail — avec le modèle qui a répondu.
+ *  Une seule ligne par étape, séparées par « → ». */
+@Composable
+private fun formatPipeline(steps: List<CognitiveStep>): String {
+    return steps.joinToString(" → ") { step ->
+        val info = if (step.phase == CognitivePhase.PERCEPTION) step.label
+            else step.detail.ifBlank { step.label }
+        "${phaseLabel(step.phase)} • ${info.take(60)}"
+    }.take(240)
+}
 
 @Composable
 fun AssistantScreen(vm: LayaViewModel) {
@@ -253,10 +268,6 @@ fun AssistantScreen(vm: LayaViewModel) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 3.dp))
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            // Index de la dernière réponse de l'assistant : la liste des
-            // pas cognitifs est globale (bus d'événements, pas d'instantané
-            // par message), elle appartient donc à cette bulle-là.
-            val lastAssistantIdx = remember(chat) { chat.indexOfLast { !it.isUser } }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
@@ -266,6 +277,19 @@ fun AssistantScreen(vm: LayaViewModel) {
                     CockpitCard(
                         containerColor = if (item.isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
                     ) {
+                        // Pipeline du tour, en très petits caractères :
+                        // infos importantes + modèle, en haut de la bulle.
+                        if (!item.isUser && item.pipelineSteps.isNotEmpty()) {
+                            Text(
+                                text = formatPipeline(item.pipelineSteps),
+                                fontSize = 9.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(2.dp))
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(item.title, style = MaterialTheme.typography.labelLarge)
                             if (item.isUser && !busy) {
@@ -372,10 +396,6 @@ fun AssistantScreen(vm: LayaViewModel) {
                                         }
                                     }
                                 }
-                            }
-                            if (!item.isUser && index == lastAssistantIdx) {
-                                Spacer(Modifier.height(4.dp))
-                                AssistantThinkingAccordion(vm)
                             }
                         }
                     }
