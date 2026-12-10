@@ -8,102 +8,218 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.util.Base64
 import com.bennoura.laya.core.security.SecretVault
+import com.bennoura.laya.core.storage.LayaLogger
 import com.bennoura.laya.core.storage.StorageGuard
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import okhttp3.*
+import okio.ByteString
 import java.util.concurrent.atomic.AtomicBoolean
 
 class LiveDuplexClient(
     private val http: OkHttpClient,
     private val discovery: DynamicModelDiscovery,
     private val vault: SecretVault,
-    private val storageGuard: StorageGuard
+    private val storageGuard: StorageGuard,
+    private val logger: LayaLogger? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private var ws: WebSocket? = null
     private var audioJob: Job? = null
+    private var fallbackMicJob: Job? = null
     private var track: AudioTrack? = null
     val sessionOpen = AtomicBoolean(false)
-    // Garde de démarrage : évite deux démarrages concurrents sans mentir
-    // sur l'état — sessionOpen ne devient vrai qu'à onOpen.
     private val starting = AtomicBoolean(false)
+    private val setupCompleteReceived = AtomicBoolean(false)
 
     @SuppressLint("MissingPermission")
-    suspend fun start(onStatus: (String) -> Unit, onTranscript: (String) -> Unit): Boolean = withContext(Dispatchers.IO) {
-        // Garde de démarrage atomique : un seul démarrage à la fois.
+    suspend fun start(
+        onStatus: (String) -> Unit,
+        onTranscript: (String) -> Unit,
+        onTurnComplete: () -> Unit = {},
+        onUserTranscript: (String) -> Unit = {}
+    ): Boolean = withContext(Dispatchers.IO) {
         if (!starting.compareAndSet(false, true)) return@withContext sessionOpen.get()
         try {
-        val key = vault.getGeminiApiKeys().firstOrNull() ?: run { starting.set(false); onStatus("Aucune clé Gemini"); return@withContext false }
-        // Choix du modèle Live : un modèle de TRANSCRIPTION seule
-        // (ex. gemini-3.5-transcribe-live) ne fait que transcrire la voix
-        // en texte — il ne répond jamais vocalement. On préfère donc un
-        // modèle Live conversationnel complet ; repli sur le premier
-        // modèle Bidi si aucun autre n'existe. (Tri sur les IDs de
-        // modèles uniquement, jamais sur le texte de l'utilisateur.)
-        val liveModels = discovery.discoverAllModels(key).filter { "bidiGenerateContent" in it.supportedMethods }
-        val spec = liveModels.firstOrNull { "transcribe" !in it.id.lowercase() } ?: liveModels.firstOrNull()
-            ?: run { starting.set(false); onStatus("Aucun modèle Live découvert"); return@withContext false }
-        // Hôte dérivé de la découverte, jamais en dur ; chemin du
-        // service Live via la config (`{version}` substitué) ; clé API
-        // dans l'en-tête HTTP x-goog-api-key, jamais dans l'URL.
-        val bidiPath = vault.getLiveBidiServicePath().replace("{version}", spec.apiVersion)
-        if (bidiPath.isBlank()) { starting.set(false); onStatus("Chemin Live non configuré"); return@withContext false }
-        val url = "wss://${discovery.wsHostFor(spec.apiVersion)}/$bidiPath"
-        val outBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(24000).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setBufferSizeInBytes(outBuf.coerceAtLeast(4096)).build().apply { play() }
-
-        ws = http.newWebSocket(Request.Builder().url(url).header("x-goog-api-key", key).build(), object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                sessionOpen.set(true)
-                val persona = runCatching { storageGuard.personaFile.readText(Charsets.UTF_8) }.getOrDefault("").take((spec.inputLimit * 2).coerceAtLeast(512))
-                val setup = buildJsonObject {
-                    put("setup", buildJsonObject {
-                        put("model", "models/${spec.id}")
-                        put("generationConfig", buildJsonObject { put("responseModalities", buildJsonArray { add("AUDIO"); add("TEXT") }) })
-                        if (persona.isNotBlank()) put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", persona) }) }) })
-                    })
-                }.toString()
-                webSocket.send(setup)
-                onStatus("Live Duplex actif (${spec.id})")
-                startMicLoop(webSocket)
+            val key = vault.getGeminiApiKeys().firstOrNull() ?: run {
+                starting.set(false)
+                onStatus("Aucune clé Gemini")
+                return@withContext false
             }
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                runCatching {
-                    val root = json.parseToJsonElement(text).jsonObject
-                    val parts = root["serverContent"]?.jsonObject?.get("modelTurn")?.jsonObject?.get("parts")?.jsonArray.orEmpty()
-                    for (p in parts) {
-                        val po = p.jsonObject
-                        po["text"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { onTranscript(it) }
-                        val inline = po["inlineData"]?.jsonObject
-                        val mime = inline?.get("mimeType")?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val b64 = inline?.get("data")?.jsonPrimitive?.contentOrNull.orEmpty()
-                        if (mime.startsWith("audio/pcm") && b64.isNotBlank()) {
-                            val pcm = Base64.decode(b64, Base64.DEFAULT)
-                            track?.write(pcm, 0, pcm.size)
+            val liveModels = discovery.discoverAllModels(key).filter { "bidiGenerateContent" in it.supportedMethods }
+            val spec = liveModels.firstOrNull { "transcribe" !in it.id.lowercase() } ?: liveModels.firstOrNull()
+                ?: run {
+                    starting.set(false)
+                    onStatus("Aucun modèle Live découvert")
+                    return@withContext false
+                }
+            val bidiPath = vault.getLiveBidiServicePath().replace("{version}", spec.apiVersion)
+            if (bidiPath.isBlank()) {
+                starting.set(false)
+                onStatus("Chemin Live non configuré")
+                return@withContext false
+            }
+            val url = "wss://${discovery.wsHostFor(spec.apiVersion)}/$bidiPath"
+            val outBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(24000)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(outBuf.coerceAtLeast(16384))
+                .build().apply {
+                    if (state == AudioTrack.STATE_INITIALIZED) play()
+                    else logger?.error("LiveDuplex", "AudioTrack non initialisé (state=$state)")
+                }
+
+            ws = http.newWebSocket(
+                Request.Builder().url(url).header("x-goog-api-key", key).build(),
+                object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        sessionOpen.set(true)
+                        starting.set(false)
+                        setupCompleteReceived.set(false)
+                        val persona = runCatching { storageGuard.personaFile.readText(Charsets.UTF_8) }
+                            .getOrDefault("").take(4000)
+                        // Gemini 2.5 native-audio exige responseModalities = ["AUDIO"]
+                        // (inclure "TEXT" provoque un rejet 1007 Invalid Argument).
+                        // Les transcriptions texte passent par outputAudioTranscription
+                        // et inputAudioTranscription.
+                        val setup = buildJsonObject {
+                            put("setup", buildJsonObject {
+                                put("model", "models/${spec.id}")
+                                put("generationConfig", buildJsonObject {
+                                    put("responseModalities", buildJsonArray { add("AUDIO") })
+                                })
+                                put("outputAudioTranscription", buildJsonObject {})
+                                put("inputAudioTranscription", buildJsonObject {})
+                                if (persona.isNotBlank()) {
+                                    put("systemInstruction", buildJsonObject {
+                                        put("parts", buildJsonArray {
+                                            add(buildJsonObject { put("text", persona) })
+                                        })
+                                    })
+                                }
+                            })
+                        }.toString()
+                        logger?.info("LiveDuplex", "onOpen -> envoi setup (${spec.id}, ${spec.apiVersion})")
+                        webSocket.send(setup)
+                        onStatus("Live : initialisation (${spec.id})...")
+                        fallbackMicJob?.cancel()
+                        fallbackMicJob = CoroutineScope(Dispatchers.IO).launch {
+                            delay(2500L)
+                            if (sessionOpen.get() && setupCompleteReceived.compareAndSet(false, true)) {
+                                logger?.info("LiveDuplex", "setupComplete non reçu sous 2.5s : démarrage micro")
+                                onStatus("Live Duplex actif (${spec.id})")
+                                startMicLoop(webSocket)
+                            }
                         }
                     }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        handleServerMessage(webSocket, text, spec.id, onStatus, onTranscript, onTurnComplete, onUserTranscript)
+                    }
+
+                    // Gemini BidiGenerateContent envoie les réponses JSON en trames binaires (ByteString).
+                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                        handleServerMessage(webSocket, bytes.utf8(), spec.id, onStatus, onTranscript, onTurnComplete, onUserTranscript)
+                    }
+
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                        logger?.info("LiveDuplex", "onClosing code=$code reason=$reason")
+                        runCatching { webSocket.close(code, reason) }
+                        stop()
+                        val detail = reason.takeIf { it.isNotBlank() }?.let { " ($code : $it)" } ?: " ($code)"
+                        onStatus("Live fermé$detail")
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        val code = response?.code?.let { "HTTP $it — " }.orEmpty()
+                        logger?.error("LiveDuplex", "onFailure : $code${t.message ?: "erreur"}", t)
+                        stop()
+                        onStatus("Live arrêté : $code${t.message ?: "erreur"}")
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        logger?.info("LiveDuplex", "onClosed code=$code reason=$reason")
+                        stop()
+                        val detail = reason.takeIf { it.isNotBlank() }?.let { " ($code : $it)" } ?: ""
+                        onStatus("Live fermé$detail")
+                    }
                 }
-            }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                // Le code HTTP du handshake (401/403/404…) est le diagnostic :
-                // il est affiché dans le statut au lieu d'être perdu.
-                val code = response?.code?.let { "HTTP $it — " }.orEmpty()
-                stop(); onStatus("Live arrêté : $code${t.message ?: "erreur"}")
-            }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { stop(); onStatus("Live fermé") }
-        })
-        true
+            )
+            true
         } catch (e: Exception) {
-            // Échec du démarrage (découverte, AudioTrack, URL) : libérer la
-            // garde pour qu'un nouvel essai soit possible, et remonter
-            // l'erreur — startLive l'affiche dans liveStatus.
             starting.set(false)
+            logger?.error("LiveDuplex", "Exception start()", e)
             runCatching { track?.stop(); track?.release() }; track = null
             throw e
+        }
+    }
+
+    private fun handleServerMessage(
+        webSocket: WebSocket,
+        raw: String,
+        modelId: String,
+        onStatus: (String) -> Unit,
+        onTranscript: (String) -> Unit,
+        onTurnComplete: () -> Unit,
+        onUserTranscript: (String) -> Unit
+    ) {
+        runCatching {
+            val root = json.parseToJsonElement(raw).jsonObject
+            root["error"]?.let { err ->
+                val msg = err.toString().take(240)
+                logger?.error("LiveDuplex", "Erreur serveur : $msg")
+                onStatus("Live erreur : $msg")
+                return
+            }
+            if (root.containsKey("setupComplete")) {
+                logger?.info("LiveDuplex", "setupComplete reçu ($modelId)")
+                onStatus("Live Duplex actif ($modelId) — Parle !")
+                if (setupCompleteReceived.compareAndSet(false, true)) {
+                    fallbackMicJob?.cancel()
+                    startMicLoop(webSocket)
+                }
+                return
+            }
+            val sc = root["serverContent"]?.jsonObject ?: return
+            if (sc["interrupted"]?.jsonPrimitive?.booleanOrNull == true) {
+                runCatching { track?.pause(); track?.flush(); track?.play() }
+            }
+            sc["inputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }?.let { onUserTranscript(it) }
+            sc["outputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }?.let { onTranscript(it) }
+            val parts = sc["modelTurn"]?.jsonObject?.get("parts")?.jsonArray.orEmpty()
+            for (p in parts) {
+                val po = p.jsonObject
+                val isThought = po["thought"]?.jsonPrimitive?.booleanOrNull == true
+                if (!isThought) {
+                    po["text"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { onTranscript(it) }
+                }
+                val inline = po["inlineData"]?.jsonObject
+                val mime = inline?.get("mimeType")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val b64 = inline?.get("data")?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (mime.startsWith("audio/pcm") && b64.isNotBlank()) {
+                    val pcm = Base64.decode(b64, Base64.DEFAULT)
+                    track?.write(pcm, 0, pcm.size)
+                }
+            }
+            if (sc["turnComplete"]?.jsonPrimitive?.booleanOrNull == true) {
+                onTurnComplete()
+            }
+        }.onFailure { e ->
+            logger?.error("LiveDuplex", "Erreur parsing message Live", e)
         }
     }
 
@@ -112,30 +228,46 @@ class LiveDuplexClient(
         audioJob?.cancel()
         audioJob = CoroutineScope(Dispatchers.IO).launch {
             val inBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(2048)
-            val rec = runCatching { AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, inBuf) }.getOrNull() ?: return@launch
-            if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); return@launch }
+            val rec = runCatching {
+                AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, inBuf)
+            }.getOrNull() ?: run {
+                logger?.error("LiveDuplex", "AudioRecord null")
+                return@launch
+            }
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                logger?.error("LiveDuplex", "AudioRecord non initialisé (state=${rec.state})")
+                rec.release()
+                return@launch
+            }
             val buf = ByteArray(inBuf)
             runCatching { rec.startRecording() }
             try {
-                while (sessionOpen.get()) {
+                while (sessionOpen.get() && isActive) {
                     val n = rec.read(buf, 0, buf.size)
                     if (n > 0) {
                         val b64 = Base64.encodeToString(buf.copyOf(n), Base64.NO_WRAP)
                         val chunk = buildJsonObject {
                             put("realtimeInput", buildJsonObject {
-                                put("mediaChunks", buildJsonArray { add(buildJsonObject { put("mimeType", "audio/pcm;rate=16000"); put("data", b64) }) })
+                                put("audio", buildJsonObject {
+                                    put("mimeType", "audio/pcm;rate=16000")
+                                    put("data", b64)
+                                })
                             })
                         }.toString()
-                        socket.send(chunk)
+                        if (!socket.send(chunk)) break
                     }
                 }
-            } finally { runCatching { rec.stop(); rec.release() } }
+            } finally {
+                runCatching { rec.stop(); rec.release() }
+            }
         }
     }
 
     fun stop() {
         sessionOpen.set(false)
         starting.set(false)
+        setupCompleteReceived.set(false)
+        fallbackMicJob?.cancel(); fallbackMicJob = null
         audioJob?.cancel(); audioJob = null
         runCatching { ws?.close(1000, "bye") }; ws = null
         runCatching { track?.stop(); track?.release() }; track = null

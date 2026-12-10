@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "confidenceThreshold": 0.62,
   "saveMemoryThreshold": 0.78,
   "webThreshold": 0.65,
@@ -12,7 +12,7 @@
       "criteria": {
         "TEXT_CHAT": "Direct conversation, explanation, simple coding help, translation, or general question without invoking a specialized tool.",
         "IMAGE_GEN": "User asks to draw, paint, design, or generate static image(s), photo(s), or logo(s).",
-        "VIDEO_GEN": "User asks to generate or render an animated video or clip.",
+        "VIDEO_GEN": "User asks solely for a short raw animated video clip WITHOUT asking for a TikTok video, documentary, script, narration, or multi-scene studio production.",
         "TTS_AUDIO": "User asks to read aloud or generate a spoken audio or voice file.",
         "CREATE_TOOL": "User wants to create, learn, or acquire a new reusable tool, workflow, or capability.",
         "MODIFY_TOOL": "User wants to edit, improve, fix, or customize an existing tool or skill.",

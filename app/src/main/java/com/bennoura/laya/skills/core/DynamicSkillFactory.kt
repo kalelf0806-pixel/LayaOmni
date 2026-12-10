@@ -274,6 +274,43 @@ class DynamicSkillFactory(
                 }
                 return@forEach
             }
+            if (prodManifest?.status == SkillStatus.APPROVED) {
+                val parsedSpec = if (mcpText.isNotBlank()) {
+                    runCatching { json.decodeFromString<DynamicWorkflowSpec>(mcpText) }.getOrNull()
+                        ?.takeIf { it.steps.isNotEmpty() }
+                } else null
+                val wfStr = mcpText.ifBlank {
+                    parsedSpec?.let { json.encodeToString(it) } ?: json.encodeToString(
+                        DynamicWorkflowSpec(
+                            mode = "SKILL_ONLY",
+                            steps = listOf(
+                                DynamicWorkflowStep(
+                                    type = "LLM_TRANSFORM",
+                                    promptTemplate = "Applique strictement les instructions de ce SKILL.md :\n$mdText\n\nDemande utilisateur : {{input}}"
+                                )
+                            )
+                        )
+                    )
+                }
+                val modeTag = when (prodManifest.kind) {
+                    SkillKind.CONNECTOR -> "MCP_ONLY"
+                    SkillKind.WORKFLOW -> "SKILL_AND_MCP"
+                    else -> "SKILL_ONLY"
+                }
+                skillDao.upsert(
+                    SkillEntity(
+                        id = cleanId,
+                        name = "${prodManifest.name.ifBlank { cleanId }} [$modeTag]",
+                        domain = prodManifest.domain.ifBlank { "Personnalisé" },
+                        description = prodManifest.description,
+                        isNative = false,
+                        isDynamic = true,
+                        workflowJson = wfStr
+                    )
+                )
+                synced++
+                return@forEach
+            }
             if (staging.readStagedManifest(cleanId) != null) return@forEach
 
             val lines = mdText.lines()

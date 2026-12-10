@@ -260,10 +260,12 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
         val rootCan = root.canonicalFile
         var rel = rawPath.trim()
             .replace("/storage/emulated/0/Download/LayaOmni/", "")
+            .replace("/storage/emulated/0/Download/LayaOmni", "")
             .replace("Download/LayaOmni/", "")
+            .replace("Download/LayaOmni", "")
             .replace("LayaOmni/", "")
-            .trimStart('/')
-        if (rel.isBlank()) return rootCan
+            .trim('/')
+        if (rel.isBlank() || rel.equals("LayaOmni", true) || rel == ".") return rootCan
         val cand = File(rootCan, rel).canonicalFile
         require(cand.path == rootCan.path || cand.path.startsWith(rootCan.path + File.separator)) {
             "Accès refusé hors du périmètre strict LayaOmni/ !"

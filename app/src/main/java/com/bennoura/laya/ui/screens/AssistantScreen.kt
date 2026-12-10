@@ -200,7 +200,7 @@ fun AssistantScreen(vm: LayaViewModel) {
         ) {
             item { FilterChip(selected = webSearch, onClick = { vm.toggleWebSearch() }, label = { Text(stringResource(R.string.assistant_web)) }) }
             item { AssistChip(onClick = { editingIdx = null; vm.newConversation() }, label = { Text("+ ${stringResource(R.string.assistant_new)}") }) }
-            item { AssistChip(onClick = { showToolsModal = true }, label = { Text(stringResource(R.string.assistant_tools, allSkills.count { it.isNative || it.isDynamic })) }) }
+            item { AssistChip(onClick = { showToolsModal = true }, label = { Text(stringResource(R.string.assistant_tools, allSkills.size)) }) }
             item { FilterChip(selected = memEnabled, onClick = { vm.toggleMemoryEnabled() }, label = { Text(stringResource(R.string.assistant_memory)) }) }
             item { AssistChip(onClick = { vm.memorizeCurrentChat() }, enabled = !busy && chat.isNotEmpty(), label = { Text(stringResource(R.string.assistant_memorize)) }) }
             item { AssistChip(onClick = { vm.refreshMemoryTraces(); showMemory = true }, label = { Text(stringResource(R.string.assistant_traces, memTraces.size)) }) }
@@ -647,12 +647,36 @@ fun AssistantScreen(vm: LayaViewModel) {
     }
 
     if (showToolsModal) {
-        val activeList = allSkills.filter { it.isNative || it.isDynamic }
+        var toolQuery by remember { mutableStateOf("") }
+        var toolTab by remember { mutableStateOf(0) }
+        val coreCount = allSkills.count { it.isNative || it.isDynamic }
+        val catalogCount = allSkills.size - coreCount
+        val qClean = toolQuery.trim().lowercase()
+        val displayedSkills = allSkills
+            .filter { sk ->
+                when (toolTab) {
+                    1 -> sk.isNative || sk.isDynamic
+                    2 -> !sk.isNative && !sk.isDynamic
+                    else -> true
+                }
+            }
+            .filter { sk ->
+                qClean.isBlank() ||
+                    qClean in sk.name.lowercase() ||
+                    qClean in sk.id.lowercase() ||
+                    qClean in sk.domain.lowercase() ||
+                    qClean in sk.description.lowercase()
+            }
+            .sortedWith(
+                compareByDescending<com.bennoura.laya.core.db.SkillEntity> { it.isNative || it.isDynamic }
+                    .thenBy { it.domain }
+                    .thenBy { it.name }
+            )
         AlertDialog(
             onDismissRequest = { showToolsModal = false },
-            title = { Text(stringResource(R.string.assistant_tools_title)) },
+            title = { Text("${stringResource(R.string.assistant_tools_title)} (${allSkills.size})") },
             text = {
-                Column(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         "${stringResource(R.string.assistant_storage)} : ${folderStats.joinToString(" • ") { "${it.name}:${it.fileCount}" }}",
                         style = MaterialTheme.typography.labelSmall
@@ -671,12 +695,29 @@ fun AssistantScreen(vm: LayaViewModel) {
                         }
                     }
                     HorizontalDivider()
+                    OutlinedTextField(
+                        value = toolQuery,
+                        onValueChange = { toolQuery = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Filtrer ${allSkills.size} outils...", style = MaterialTheme.typography.labelSmall) },
+                        singleLine = true
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item { FilterChip(selected = toolTab == 0, onClick = { toolTab = 0 }, label = { Text("Tous (${allSkills.size})") }) }
+                        item { FilterChip(selected = toolTab == 1, onClick = { toolTab = 1 }, label = { Text("Natifs & MCP ($coreCount)") }) }
+                        item { FilterChip(selected = toolTab == 2, onClick = { toolTab = 2 }, label = { Text("Catalogue ($catalogCount)") }) }
+                    }
                     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(activeList, key = { it.id }) { sk ->
+                        items(displayedSkills, key = { it.id }) { sk ->
+                            val badge = when {
+                                sk.isNative -> "NATIF"
+                                sk.isDynamic -> "DYNAMIQUE"
+                                else -> sk.domain.ifBlank { "OUTIL" }
+                            }
                             Card(onClick = { showToolsModal = false; vm.activateSkillInChat(sk) }, modifier = Modifier.fillMaxWidth()) {
                                 Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("${sk.name} [${if (sk.isNative) "NATIF" else "DYNAMIQUE"}]", style = MaterialTheme.typography.labelLarge)
+                                        Text("${sk.name} [$badge]", style = MaterialTheme.typography.labelLarge)
                                         Text(sk.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
                                     if (sk.isDynamic) {

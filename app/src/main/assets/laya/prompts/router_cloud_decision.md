@@ -1,5 +1,5 @@
 # LayaOmni — Décision cloud (Gemini Decision, Passe 1)
-# §9.8 — prompt renforcé : exemples concrets par intention, JSON strict.
+# §9.10 — prompt renforcé : TikTok Studio distinct de VIDEO_GEN, JSON strict.
 
 Prompt utilisé par le routeur cloud quand le modèle décisionnel configuré
 n'expose pas l'API de décision structurée. (Quand l'API structurée est
@@ -13,7 +13,7 @@ avant ni après) :
 
 Règles de choix de l'intention :
 - `IMAGE_GEN` dès que la demande est de dessiner, peindre, créer ou générer une image, une photo ou un logo (« dessine un renard réaliste dans la forêt », « génère une image de... », « fais-moi une photo de... ») : `cleanArg` est le sujet de l'image et `imageCount` le nombre d'images demandées (1 par défaut, jamais plus de 20).
-- `VIDEO_GEN` dès que la demande est de générer une vidéo ou un clip animé.
+- `VIDEO_GEN` uniquement pour un court clip animé brut (sans demande de vidéo TikTok, documentaire, script ou narration — dans ces cas choisis `SKILL` avec `tiktok_studio`).
 - `TTS_AUDIO` dès que la demande est de lire à voix haute, de générer un audio ou une voix.
 - `CREATE_TOOL` quand la demande est de créer, apprendre ou acquérir un nouvel outil, workflow ou capacité réutilisable ; `MODIFY_TOOL` quand elle est de modifier, améliorer ou corriger un outil existant.
 - `SKILL` uniquement si la demande correspond exactement à une compétence de la liste fournie (nom + description) ; `skillId` est alors l'id exact de la liste.

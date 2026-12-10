@@ -251,7 +251,7 @@ class StorageGuard(context: Context) {
             // n'est jamais écrasé.
             runCatching {
                 val current = readText(Charsets.UTF_8)
-                if (!current.contains("§9.8") && current.contains("\"skillId\":\"<id exact de la liste ou vide>\"")) {
+                if (!current.contains("§9.10") && (current.contains("# §9.8 — prompt renforcé") || current.contains("\"skillId\":\"<id exact de la liste ou vide>\""))) {
                     appContext.assets.open("laya/prompts/router_cloud_decision.md").use { input ->
                         outputStream().use { output -> input.copyTo(output) }
                     }

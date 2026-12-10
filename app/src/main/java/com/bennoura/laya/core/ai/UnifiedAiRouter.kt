@@ -691,7 +691,7 @@ class UnifiedAiRouter(
         routableTools: List<RoutableToolSpec> = emptyList(),
         hasMedia: Boolean = false,
         allowClarification: Boolean = true
-    ): SemanticDecision {
+    ): SemanticDecision = withContext(Dispatchers.IO) {
         val globalMode = vault.getExecutionMode()
         val apiKeys = vault.getGeminiApiKeys()
         val useLocal = globalMode == ExecutionMode.LOCAL_ONLY || apiKeys.isEmpty()
@@ -1275,6 +1275,9 @@ class UnifiedAiRouter(
                     // classe et le message (jamais de clé API ici).
                     logger?.info("CloudRouter", "Passe 1 structurée (${routerSpec.id}) : appel POST en échec — ${ex::class.simpleName}: ${ex.message?.take(200).orEmpty()} (code 0, aucune réponse)")
                 }
+                if (structuredAttempt.exceptionOrNull()?.let { it is java.net.UnknownHostException || it is java.net.ConnectException } == true) {
+                    return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", null, needsWeb = false)
+                }
                 if (rawStructured.isNotBlank()) {
                     logger?.info("CloudRouter", "Passe 1 structurée (${routerSpec.id}) : ${rawStructured.take(800)}")
                 }
@@ -1437,8 +1440,10 @@ class UnifiedAiRouter(
             // et la décision retombait sur TEXT_CHAT.
             put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", 512) })
         }.toString()
+        val offlineFlag = java.util.concurrent.atomic.AtomicBoolean(false)
         for (candidate in candidates) {
-            classifyViaJsonDecisionOnModel(fastClient, key, candidate, pl, hasMedia)?.let { return it }
+            classifyViaJsonDecisionOnModel(fastClient, key, candidate, pl, hasMedia, offlineFlag)?.let { return it }
+            if (offlineFlag.get()) return null
         }
         return null
     }
@@ -1451,7 +1456,8 @@ class UnifiedAiRouter(
      * d'un timeout ou d'un corps vide à 200).
      */
     private suspend fun classifyViaJsonDecisionOnModel(
-        fastClient: OkHttpClient, key: String, safeSpec: DiscoveredModel, pl: String, hasMedia: Boolean
+        fastClient: OkHttpClient, key: String, safeSpec: DiscoveredModel, pl: String, hasMedia: Boolean,
+        offlineFlag: java.util.concurrent.atomic.AtomicBoolean? = null
     ): SemanticDecision? {
         val jsonUrl = discovery.modelMethodUrl(safeSpec.apiVersion, "generateContent", safeSpec.id)
         if (jsonUrl.isBlank()) {
@@ -1501,6 +1507,7 @@ class UnifiedAiRouter(
                 return SemanticDecision(nat, comp, skillId, cleanArg, imageCount, needsMemory, web, preSkill, shouldSaveMemory = shouldSaveMemory, visualStyle = visualStyle)
             }
         }
+        if (jsonFailure is java.net.UnknownHostException || jsonFailure is java.net.ConnectException) offlineFlag?.set(true)
         if (raw.isBlank()) logger?.info("CloudRouter", "Passe 1 JSON (${safeSpec.id}) : réponse vide (HTTP $jsonCode${jsonFailure?.let { " — ${it::class.simpleName}: ${it.message?.take(200).orEmpty()}" } ?: ""})")
         else logger?.info("CloudRouter", "Passe 1 JSON (${safeSpec.id}) : JSON illisible (${raw.take(200)})")
         return null

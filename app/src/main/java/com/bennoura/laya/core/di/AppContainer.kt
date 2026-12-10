@@ -102,7 +102,7 @@ class AppContainer(context: Context) {
     // (Passe 1) et Gemini Decision cloud — zéro mot-clé, zéro matcher.
     val localDecision = LocalGemmaDecision(localGemma, db.skillDao(), storageGuard)
     val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma, logger, localDecision, storageGuard)
-    val liveDuplex = LiveDuplexClient(liveHttpClient, discovery, vault, storageGuard)
+    val liveDuplex = LiveDuplexClient(liveHttpClient, discovery, vault, storageGuard, logger)
     // ÉTAPE 6 — corps Plug-and-Play : le cerveau ne parle qu'aux contrats.
     val robotBody: RobotBody = AndroidRobotBody(voiceEngine, wavRecorder, storageGuard, hardwareProfiler)
     val pdfRenderer = NativePdfRenderer(appContext)

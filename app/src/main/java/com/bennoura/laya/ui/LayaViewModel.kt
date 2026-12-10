@@ -980,24 +980,70 @@ $transcript"""
     fun cancelSkillFunnel() { _skillFunnel.value = null; funnelHistory.clear() }
 
     /** Live Duplex : conversation vocale continue avec Gemini (Bidi). */
+    private var liveAssistantBubbleOpen = false
+    private var liveUserBubbleOpen = false
+
     fun startLive() {
         if (_isLive.value) return
+        liveAssistantBubbleOpen = false
+        liveUserBubbleOpen = false
         viewModelScope.launch {
             _liveStatus.value = "Connexion Live..."
-            // Aucun échec silencieux : une exception (découverte, AudioTrack,
-            // URL) est affichée dans liveStatus au lieu de mourir sans bruit.
-            runCatching {
+            _isLive.value = true
+            val ok = runCatching {
                 c.liveDuplex.start(
-                    onStatus = { _liveStatus.value = it; _isLive.value = c.liveDuplex.sessionOpen.get() },
-                    onTranscript = { t -> _chat.update { (it + ChatEntry(false, "Laya (Live)", t)).takeLast(40) } }
+                    onStatus = { status ->
+                        _liveStatus.value = status
+                        if (c.liveDuplex.sessionOpen.get()) {
+                            _isLive.value = true
+                        } else if (status.startsWith("Live fermé") || status.startsWith("Live arrêté") ||
+                            status.startsWith("Live erreur") || status.startsWith("Aucune") ||
+                            status.startsWith("Aucun") || status.startsWith("Chemin")
+                        ) {
+                            _isLive.value = false
+                        }
+                    },
+                    onTranscript = { chunk ->
+                        liveUserBubbleOpen = false
+                        _chat.update { list ->
+                            if (liveAssistantBubbleOpen && list.lastOrNull()?.title == "Laya (Live)") {
+                                val prev = list.last()
+                                (list.dropLast(1) + prev.copy(body = prev.body + chunk)).takeLast(40)
+                            } else {
+                                liveAssistantBubbleOpen = true
+                                (list + ChatEntry(false, "Laya (Live)", chunk, "Gemini Live")).takeLast(40)
+                            }
+                        }
+                    },
+                    onTurnComplete = {
+                        liveAssistantBubbleOpen = false
+                    },
+                    onUserTranscript = { chunk ->
+                        _chat.update { list ->
+                            if (liveUserBubbleOpen && list.lastOrNull()?.title == "Toi (Live)") {
+                                val prev = list.last()
+                                (list.dropLast(1) + prev.copy(body = prev.body + chunk)).takeLast(40)
+                            } else {
+                                liveUserBubbleOpen = true
+                                (list + ChatEntry(true, "Toi (Live)", chunk)).takeLast(40)
+                            }
+                        }
+                    }
                 )
-            }.onFailure { e -> _liveStatus.value = "Live erreur : ${e.message ?: "échec"}"; _isLive.value = false }
-            _isLive.value = c.liveDuplex.sessionOpen.get()
+            }.onFailure { e ->
+                _liveStatus.value = "Live erreur : ${e.message ?: "échec"}"
+                _isLive.value = false
+            }.getOrDefault(false)
+            if (!ok && !c.liveDuplex.sessionOpen.get()) {
+                _isLive.value = false
+            }
         }
     }
 
     fun stopLive() {
         c.liveDuplex.stop()
+        liveAssistantBubbleOpen = false
+        liveUserBubbleOpen = false
         _isLive.value = false
         _liveStatus.value = ""
     }

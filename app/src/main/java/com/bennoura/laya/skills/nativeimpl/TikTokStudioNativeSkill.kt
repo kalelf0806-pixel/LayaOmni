@@ -22,6 +22,9 @@ class TikTokStudioNativeSkill : NativeSkill {
         // ZÉRO mot-clé (2026-12-09) : le préfixe à effacer est supprimé.
         // Le sujet est l'entrée telle quelle (cleanArg de la décision
         // sémantique : le sujet en langage naturel, sans verbe d'action).
+        if (!ctx.storageGuard.isStorageReady) {
+            return@withContext SkillResult.Error("Stockage non prêt : accorde l'accès à Download/LayaOmni avant de lancer TikTok Studio.")
+        }
         val topic = input.trim()
 
         val slug = topic.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(28).ifBlank { "sujet" }
@@ -79,7 +82,7 @@ class TikTokStudioNativeSkill : NativeSkill {
             SceneBeat("03:20", "$topic — Le murmure des siècles", "Archivist hand tracing faded runes in the open grimoire with candle wax dripping beside it, dark cavern background, 8k"),
             SceneBeat("03:40", "$topic — L'Archive se referme", "Heavy ancient grimoire closing slowly in a dark cavern as the last candle flame flickers out in smoke, 8k")
         )
-        val scenes = if (scenesRaw.isNotEmpty()) scenesRaw else listOf(SceneBeat("00:00", topic, topic))
+        val scenes = if (scenesRaw.isNotEmpty()) scenesRaw else defaultBeats.take(6)
 
         var narration = raw.substringAfter("[NARRATION]", raw)
             .replace(Regex("""[*#\[\]`~_>]+"""), " ")
