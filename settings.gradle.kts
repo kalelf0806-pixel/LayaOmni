@@ -19,4 +19,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "LayaOmni"
-include(":app")
+include(":app", ":cognition-core")
