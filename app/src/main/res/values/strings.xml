@@ -47,9 +47,7 @@
     <string name="assistant_read">Lire</string>
     <string name="assistant_speak">Parler</string>
     <string name="assistant_speak_send">Envoyer Vocal</string>
-    <string name="assistant_engine">Moteur : %1$s</string>
     <string name="assistant_dictation">Dictée</string>
-    <string name="assistant_dictation_listening">Écoute…</string>
     <string name="assistant_live_start">● Live</string>
     <string name="assistant_live_stop">■ Stop Live</string>
     <string name="assistant_web">Web</string>

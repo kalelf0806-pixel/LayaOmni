@@ -981,10 +981,14 @@ $transcript"""
         if (_isLive.value) return
         viewModelScope.launch {
             _liveStatus.value = "Connexion Live..."
-            c.liveDuplex.start(
-                onStatus = { _liveStatus.value = it; _isLive.value = c.liveDuplex.sessionOpen.get() },
-                onTranscript = { t -> _chat.update { (it + ChatEntry(false, "Laya (Live)", t)).takeLast(40) } }
-            )
+            // Aucun échec silencieux : une exception (découverte, AudioTrack,
+            // URL) est affichée dans liveStatus au lieu de mourir sans bruit.
+            runCatching {
+                c.liveDuplex.start(
+                    onStatus = { _liveStatus.value = it; _isLive.value = c.liveDuplex.sessionOpen.get() },
+                    onTranscript = { t -> _chat.update { (it + ChatEntry(false, "Laya (Live)", t)).takeLast(40) } }
+                )
+            }.onFailure { e -> _liveStatus.value = "Live erreur : ${e.message ?: "échec"}"; _isLive.value = false }
             _isLive.value = c.liveDuplex.sessionOpen.get()
         }
     }
@@ -1083,7 +1087,8 @@ $transcript"""
     fun clearScienceFiles() { _scienceLocalFiles.value = emptyList() }
     fun runMultiScienceResearch(query: String, deliverables: List<String>, sources: List<String>) { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; c.scienceEngine.runMultiResearch(query, deliverables, sources, _scienceLocalFiles.value) { _progressText.value = it }; _progressText.value = null; _busy.value = false } }
     fun runScienceResearch(query: String, deliverableType: String) = runMultiScienceResearch(query, listOf(deliverableType), SciencePipelineEngine.ALL_SOURCES)
-    fun speakLastAnswer() { _chat.value.lastOrNull { !it.isUser }?.let { viewModelScope.launch { c.robotBody.speech.speak(it.body.take(1000)) } } }
+    /** Lecture d'une bulle précise (logo haut-parleur en fin de réponse). */
+    fun speakText(text: String) { viewModelScope.launch { c.robotBody.speech.speak(text.take(1000)) } }
     fun deleteScienceReport(report: ScienceReportEntity) { viewModelScope.launch(Dispatchers.IO) { File(report.markdownPath).delete(); report.pdfPath?.let { File(it).delete() }; c.db.scienceReportDao().deleteById(report.id) } }
     fun saveConfig(geminiKeysRaw: String, gemmaPath: String, medDb: String) { c.vault.setGeminiKeysRaw(geminiKeysRaw); if (gemmaPath.isNotBlank()) c.vault.setLocalModelPath(gemmaPath); if (medDb.isNotBlank()) c.vault.setMedicalDbPath(medDb); c.vault.syncToConfigTxt(); _statusMessage.value = "Config sauvegardée." }
     fun refreshZeroTokenMultiKeyTest() { viewModelScope.launch { _busy.value = true; refreshQuotaDashboard(forceDiscover = true); _busy.value = false } }

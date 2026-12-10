@@ -25,19 +25,23 @@ class LiveDuplexClient(
     private var audioJob: Job? = null
     private var track: AudioTrack? = null
     val sessionOpen = AtomicBoolean(false)
+    // Garde de démarrage : évite deux démarrages concurrents sans mentir
+    // sur l'état — sessionOpen ne devient vrai qu'à onOpen.
+    private val starting = AtomicBoolean(false)
 
     @SuppressLint("MissingPermission")
     suspend fun start(onStatus: (String) -> Unit, onTranscript: (String) -> Unit): Boolean = withContext(Dispatchers.IO) {
         // Garde de démarrage atomique : un seul démarrage à la fois.
-        if (!sessionOpen.compareAndSet(false, true)) return@withContext true
-        val key = vault.getGeminiApiKeys().firstOrNull() ?: run { sessionOpen.set(false); onStatus("Aucune clé Gemini"); return@withContext false }
+        if (!starting.compareAndSet(false, true)) return@withContext sessionOpen.get()
+        try {
+        val key = vault.getGeminiApiKeys().firstOrNull() ?: run { starting.set(false); onStatus("Aucune clé Gemini"); return@withContext false }
         val spec = discovery.discoverAllModels(key).firstOrNull { "bidiGenerateContent" in it.supportedMethods }
-            ?: run { sessionOpen.set(false); onStatus("Aucun modèle Live découvert"); return@withContext false }
+            ?: run { starting.set(false); onStatus("Aucun modèle Live découvert"); return@withContext false }
         // Hôte dérivé de la découverte, jamais en dur ; chemin du
         // service Live via la config (`{version}` substitué) ; clé API
         // dans l'en-tête HTTP x-goog-api-key, jamais dans l'URL.
         val bidiPath = vault.getLiveBidiServicePath().replace("{version}", spec.apiVersion)
-        if (bidiPath.isBlank()) { sessionOpen.set(false); onStatus("Chemin Live non configuré"); return@withContext false }
+        if (bidiPath.isBlank()) { starting.set(false); onStatus("Chemin Live non configuré"); return@withContext false }
         val url = "wss://${discovery.wsHostFor(spec.apiVersion)}/$bidiPath"
         val outBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         track = AudioTrack.Builder()
@@ -77,10 +81,23 @@ class LiveDuplexClient(
                     }
                 }
             }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { stop(); onStatus("Live arrêté : ${t.message ?: "erreur"}") }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                // Le code HTTP du handshake (401/403/404…) est le diagnostic :
+                // il est affiché dans le statut au lieu d'être perdu.
+                val code = response?.code?.let { "HTTP $it — " }.orEmpty()
+                stop(); onStatus("Live arrêté : $code${t.message ?: "erreur"}")
+            }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { stop(); onStatus("Live fermé") }
         })
         true
+        } catch (e: Exception) {
+            // Échec du démarrage (découverte, AudioTrack, URL) : libérer la
+            // garde pour qu'un nouvel essai soit possible, et remonter
+            // l'erreur — startLive l'affiche dans liveStatus.
+            starting.set(false)
+            runCatching { track?.stop(); track?.release() }; track = null
+            throw e
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -111,6 +128,7 @@ class LiveDuplexClient(
 
     fun stop() {
         sessionOpen.set(false)
+        starting.set(false)
         audioJob?.cancel(); audioJob = null
         runCatching { ws?.close(1000, "bye") }; ws = null
         runCatching { track?.stop(); track?.release() }; track = null

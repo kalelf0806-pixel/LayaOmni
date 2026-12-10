@@ -41,12 +41,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
@@ -141,6 +141,7 @@ fun AssistantScreen(vm: LayaViewModel) {
     val recVoice by vm.isRecordingVoice.collectAsState()
     val isDictating by vm.isDictating.collectAsState()
     val isLive by vm.isLive.collectAsState()
+    val liveStatus by vm.liveStatus.collectAsState()
     val capitalizationCandidates by vm.capitalizationCandidates.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -167,6 +168,11 @@ fun AssistantScreen(vm: LayaViewModel) {
     }
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.toggleVoicePushToTalk()
+    }
+    // Dictée : son propre lanceur — à l'octroi, il reprend la DICTÉE
+    // (l'ancien lanceur partagé `micPerm` relançait « Parler »).
+    val dictationPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.toggleVoiceDictation { recognized -> input = if (input.isBlank()) recognized else "$input $recognized" }
     }
     val livePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.startLive()
@@ -200,7 +206,6 @@ fun AssistantScreen(vm: LayaViewModel) {
             item { AssistChip(onClick = { vm.refreshMemoryTraces(); showMemory = true }, label = { Text(stringResource(R.string.assistant_traces, memTraces.size)) }) }
             item { AssistChip(onClick = { vm.saveConversationToDb() }, label = { Text(stringResource(R.string.assistant_save_db)) }) }
             item { AssistChip(onClick = { showSaved = true }, label = { Text(stringResource(R.string.assistant_archives, savedChats.size)) }) }
-            item { AssistChip(onClick = { vm.speakLastAnswer() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(16.dp)) }, label = { Text(stringResource(R.string.assistant_read)) }) }
             item {
                 FilterChip(
                     selected = recVoice,
@@ -210,18 +215,6 @@ fun AssistantScreen(vm: LayaViewModel) {
                     },
                     leadingIcon = { Icon(Icons.Default.Mic, null, Modifier.size(16.dp)) },
                     label = { Text(if (recVoice) stringResource(R.string.assistant_speak_send) else stringResource(R.string.assistant_speak)) }
-                )
-            }
-            item {
-                FilterChip(
-                    selected = isDictating,
-                    onClick = {
-                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            vm.toggleVoiceDictation { recognized -> input = if (input.isBlank()) recognized else "$input $recognized" }
-                        } else micPerm.launch(Manifest.permission.RECORD_AUDIO)
-                    },
-                    leadingIcon = { Icon(Icons.Default.RecordVoiceOver, null, Modifier.size(16.dp)) },
-                    label = { Text(if (isDictating) stringResource(R.string.assistant_dictation_listening) else stringResource(R.string.assistant_dictation)) }
                 )
             }
             item {
@@ -241,6 +234,11 @@ fun AssistantScreen(vm: LayaViewModel) {
             FilterChip(execMode == ExecutionMode.CLOUD_AUTO, { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) }, label = { Text(stringResource(R.string.cockpit_mode_cloud)) })
             Spacer(Modifier.width(6.dp))
             FilterChip(execMode == ExecutionMode.LOCAL_ONLY, { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) }, label = { Text(stringResource(R.string.cockpit_mode_local)) })
+        }
+
+        // Statut Live visible : la raison d'un échec ne doit plus être invisible.
+        if (liveStatus.isNotBlank()) {
+            Text(liveStatus, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
         }
 
         activeSkill?.let { sk ->
@@ -314,7 +312,6 @@ fun AssistantScreen(vm: LayaViewModel) {
                                 }
                             }
                         }
-                        if (item.meta.isNotBlank()) Text(stringResource(R.string.assistant_engine, item.meta), style = MaterialTheme.typography.labelSmall)
                         Spacer(Modifier.height(4.dp))
 
                         if (editingIdx == index) {
@@ -399,6 +396,15 @@ fun AssistantScreen(vm: LayaViewModel) {
                                                 SelectionContainer { Text(part.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp)) }
                                             }
                                         }
+                                    }
+                                }
+                            }
+                            // Lecture à voix haute (façon Gemini) : petit logo
+                            // en fin de réponse, lit le texte de CETTE bulle.
+                            if (!item.isUser) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    IconButton(onClick = { vm.speakText(item.body) }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.AutoMirrored.Filled.VolumeUp, stringResource(R.string.assistant_read), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
@@ -593,7 +599,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                     onClick = {
                         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                             vm.toggleVoiceDictation { recognized -> input = if (input.isBlank()) recognized else "$input $recognized" }
-                        } else micPerm.launch(Manifest.permission.RECORD_AUDIO)
+                        } else dictationPerm.launch(Manifest.permission.RECORD_AUDIO)
                     },
                     modifier = Modifier.size(40.dp)
                 ) {
@@ -605,10 +611,15 @@ fun AssistantScreen(vm: LayaViewModel) {
                 }
                 FilledIconButton(
                     onClick = {
+                        // Bouton dynamique façon Gemini : champ vide = Live,
+                        // texte saisi = envoi simple (arrêt si occupé ou en Live).
                         if (busy) vm.emergencyStopAll()
-                        else { val q = input; input = ""; vm.sendChatMessage(q) }
+                        else if (isLive) vm.stopLive()
+                        else if (input.isBlank() && atts.isEmpty()) {
+                            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLive()
+                            else livePerm.launch(Manifest.permission.RECORD_AUDIO)
+                        } else { val q = input; input = ""; vm.sendChatMessage(q) }
                     },
-                    enabled = busy || input.isNotBlank() || atts.isNotEmpty(),
                     modifier = Modifier.size(44.dp),
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
@@ -619,8 +630,10 @@ fun AssistantScreen(vm: LayaViewModel) {
                     )
                 ) {
                     Icon(
-                        if (busy) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send,
-                        stringResource(if (busy) R.string.assistant_stop else R.string.assistant_send)
+                        if (busy || isLive) Icons.Default.Stop
+                        else if (input.isBlank() && atts.isEmpty()) Icons.Default.GraphicEq
+                        else Icons.AutoMirrored.Filled.Send,
+                        stringResource(if (busy) R.string.assistant_stop else if (isLive) R.string.assistant_live_stop else if (input.isBlank() && atts.isEmpty()) R.string.assistant_live_start else R.string.assistant_send)
                     )
                 }
             }
