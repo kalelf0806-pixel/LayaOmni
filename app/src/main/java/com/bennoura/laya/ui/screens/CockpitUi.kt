@@ -237,7 +237,6 @@ fun phaseLabel(phase: CognitivePhase): String = stringResource(
     }
 )
 
-@Composable
 // ---------------------------------------------------------------------------
 // Carte d'approbation staging : manifeste + aperçu SKILL.md + actions.
 // ---------------------------------------------------------------------------

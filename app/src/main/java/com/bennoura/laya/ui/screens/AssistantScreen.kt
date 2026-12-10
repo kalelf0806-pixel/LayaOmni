@@ -110,11 +110,16 @@ import kotlinx.coroutines.launch
  *  Une seule ligne par étape, séparées par « → ». */
 @Composable
 private fun formatPipeline(steps: List<CognitiveStep>): String {
-    return steps.joinToString(" → ") { step ->
+    // Boucle for (pas de lambda) : phaseLabel() est @Composable et ne peut
+    // pas être appelé dans le lambda de joinToString/map.
+    val sb = StringBuilder()
+    for (step in steps) {
+        if (sb.isNotEmpty()) sb.append(" → ")
         val info = if (step.phase == CognitivePhase.PERCEPTION) step.label
             else step.detail.ifBlank { step.label }
-        "${phaseLabel(step.phase)} • ${info.take(60)}"
-    }.take(240)
+        sb.append(phaseLabel(step.phase)).append(" • ").append(info.take(60))
+    }
+    return sb.toString().take(240)
 }
 
 @Composable
