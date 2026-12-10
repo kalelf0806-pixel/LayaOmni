@@ -102,7 +102,8 @@ class AppContainer(context: Context) {
     // (Passe 1) et Gemini Decision cloud — zéro mot-clé, zéro matcher.
     val localDecision = LocalGemmaDecision(localGemma, db.skillDao(), storageGuard)
     val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma, logger, localDecision, storageGuard)
-    val liveDuplex = LiveDuplexClient(liveHttpClient, discovery, vault, storageGuard, logger)
+    val cognitiveMemory = CognitiveMemoryVault(storageGuard)
+    val liveDuplex = LiveDuplexClient(liveHttpClient, discovery, vault, storageGuard, logger, cognitiveMemory)
     // ÉTAPE 6 — corps Plug-and-Play : le cerveau ne parle qu'aux contrats.
     val robotBody: RobotBody = AndroidRobotBody(voiceEngine, wavRecorder, storageGuard, hardwareProfiler)
     val pdfRenderer = NativePdfRenderer(appContext)
@@ -112,7 +113,6 @@ class AppContainer(context: Context) {
     val scienceEngine = SciencePipelineEngine(httpClient, aiRouter, db.scienceReportDao(), pdfRenderer, storageGuard)
     val medicalAkinator = MedicalAkinatorEngine(vault, offlineReader, aiRouter, pdfRenderer, storageGuard)
     val polyglotCoder = PolyglotCoderEngine(httpClient, vault, aiRouter, storageGuard)
-    val cognitiveMemory = CognitiveMemoryVault(storageGuard)
     val ssrfValidator = com.bennoura.laya.core.security.SsrfUrlValidator(vault)
     val dynamicFactory = DynamicSkillFactory(aiRouter, db.skillDao(), storageGuard, ssrfValidator)
     // Agent autonome (2026-12-09) : mémoire auto-éditable (Letta),

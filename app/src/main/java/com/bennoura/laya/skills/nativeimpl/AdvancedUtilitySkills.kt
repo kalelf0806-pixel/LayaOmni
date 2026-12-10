@@ -287,7 +287,7 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
         val cleanName = queryOrName.substringAfterLast('/').trim().lowercase()
         if (cleanName.isBlank()) return null
         val candidates = root.walkTopDown()
-            .filter { it.isFile && !it.parentFile.name.equals("Temp", true) }
+            .filter { it.isFile && !it.relativeTo(root).path.startsWith("Temp" + File.separator + "slot_") }
             .filter { includeChat || !it.relativeTo(root).path.startsWith("Chat" + File.separator) }
             .toList()
         return candidates.firstOrNull { it.name.equals(cleanName, true) }
@@ -370,10 +370,14 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
                     SkillResult.Markdown("Recherche Fichiers LayaOmni/ ($q)", body, "Sandbox LayaOmni")
                 }
                 "read" -> {
-                    var target = safeResolve(root, opIntent.path)
+                    val rawTarget = opIntent.path.ifBlank { opIntent.query }.trim()
+                    if (rawTarget.isBlank()) {
+                        error("Précise le nom ou le chemin du fichier à lire dans LayaOmni/ (ex. Temp/test.txt).")
+                    }
+                    var target = safeResolve(root, rawTarget)
                     if (!target.isFile) {
-                        target = findBestFileMatch(root, opIntent.path, includeChat = true)
-                            ?: error("Fichier introuvable dans LayaOmni/ : ${opIntent.path}")
+                        target = findBestFileMatch(root, rawTarget, includeChat = true)
+                            ?: error("Fichier introuvable dans LayaOmni/ : $rawTarget")
                     }
                     if (target.extension.equals("db", true) || target.extension.equals("pdf", true)) {
                         return@withContext SkillResult.Files("Fichier binaire", "Ouvrable directement depuis `LayaOmni/${target.relativeTo(root).path}`.", listOf(target.absolutePath))

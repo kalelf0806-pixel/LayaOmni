@@ -734,8 +734,9 @@ $transcript"""
                     val routable = if (atts.isEmpty()) allSkills.value.filter { it.isNative || it.isDynamic }.map { RoutableToolSpec(it.id, it.name, it.description) } else emptyList()
                     val decisionStep = c.eventStream.beginStep(CognitivePhase.DECISION, "Passe 1 : Décision sémantique", query.take(100))
                     refreshCognitiveFlows()
+                    val recentCtx = history.takeLast(2).joinToString("\n") { "${it.role}: ${it.text.take(300)}" }
                     val decision = if (atts.isEmpty()) {
-                        runCatching { c.aiRouter.decide(query, routable, hasMedia = false, allowClarification = !bypassClarification) }.getOrNull()
+                        runCatching { c.aiRouter.decide(query, routable, hasMedia = false, allowClarification = !bypassClarification, recentContext = recentCtx) }.getOrNull()
                     } else null
                     if (decision != null) {
                         c.eventStream.record(

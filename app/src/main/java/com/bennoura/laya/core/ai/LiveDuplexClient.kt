@@ -7,9 +7,11 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.util.Base64
+import com.bennoura.laya.core.db.CognitiveMemoryVault
 import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.LayaLogger
 import com.bennoura.laya.core.storage.StorageGuard
+import java.time.LocalDate
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import okhttp3.*
@@ -21,7 +23,8 @@ class LiveDuplexClient(
     private val discovery: DynamicModelDiscovery,
     private val vault: SecretVault,
     private val storageGuard: StorageGuard,
-    private val logger: LayaLogger? = null
+    private val logger: LayaLogger? = null,
+    private val memoryVault: CognitiveMemoryVault? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private var ws: WebSocket? = null
@@ -59,6 +62,21 @@ class LiveDuplexClient(
                 onStatus("Chemin Live non configuré")
                 return@withContext false
             }
+            val personaText = runCatching { storageGuard.personaFile.readText(Charsets.UTF_8) }
+                .getOrDefault("").take(12_000)
+            val memTraces = runCatching { memoryVault?.listAll(25).orEmpty() }.getOrDefault(emptyList())
+                .filter { it.statut.equals("ACTIF", true) || it.statut.isBlank() }
+            val memBlock = if (memTraces.isNotEmpty()) {
+                buildString {
+                    append("\n\n=== MÉMOIRE PERSONNELLE DE L'UTILISATEUR ===\n")
+                    memTraces.forEach { t -> append("- [${t.domaine}] ${t.contenu}\n") }
+                }.take(4_000)
+            } else ""
+            val liveSystemPrompt = buildString {
+                if (personaText.isNotBlank()) append(personaText).append("\n\n")
+                append("Date du jour : ${LocalDate.now()}.")
+                append(memBlock)
+            }.trim()
             val url = "wss://${discovery.wsHostFor(spec.apiVersion)}/$bidiPath"
             val outBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             track = AudioTrack.Builder()
@@ -88,8 +106,6 @@ class LiveDuplexClient(
                         sessionOpen.set(true)
                         starting.set(false)
                         setupCompleteReceived.set(false)
-                        val persona = runCatching { storageGuard.personaFile.readText(Charsets.UTF_8) }
-                            .getOrDefault("").take(4000)
                         // Gemini 2.5 native-audio exige responseModalities = ["AUDIO"]
                         // (inclure "TEXT" provoque un rejet 1007 Invalid Argument).
                         // Les transcriptions texte passent par outputAudioTranscription
@@ -102,16 +118,16 @@ class LiveDuplexClient(
                                 })
                                 put("outputAudioTranscription", buildJsonObject {})
                                 put("inputAudioTranscription", buildJsonObject {})
-                                if (persona.isNotBlank()) {
+                                if (liveSystemPrompt.isNotBlank()) {
                                     put("systemInstruction", buildJsonObject {
                                         put("parts", buildJsonArray {
-                                            add(buildJsonObject { put("text", persona) })
+                                            add(buildJsonObject { put("text", liveSystemPrompt) })
                                         })
                                     })
                                 }
                             })
                         }.toString()
-                        logger?.info("LiveDuplex", "onOpen -> envoi setup (${spec.id}, ${spec.apiVersion})")
+                        logger?.info("LiveDuplex", "onOpen -> setup (${spec.id}, ${spec.apiVersion}) persona=${personaText.length}c mem=${memTraces.size}")
                         webSocket.send(setup)
                         onStatus("Live : initialisation (${spec.id})...")
                         fallbackMicJob?.cancel()

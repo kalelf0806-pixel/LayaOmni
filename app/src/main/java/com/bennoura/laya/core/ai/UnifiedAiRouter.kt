@@ -690,7 +690,8 @@ class UnifiedAiRouter(
         query: String,
         routableTools: List<RoutableToolSpec> = emptyList(),
         hasMedia: Boolean = false,
-        allowClarification: Boolean = true
+        allowClarification: Boolean = true,
+        recentContext: String = ""
     ): SemanticDecision = withContext(Dispatchers.IO) {
         val globalMode = vault.getExecutionMode()
         val apiKeys = vault.getGeminiApiKeys()
@@ -713,7 +714,7 @@ class UnifiedAiRouter(
             }
             if (chosenOrchestrator.isBlank()) SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE")
             else runCatching {
-                classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, query, hasMedia = hasMedia, routableTools = routableTools)
+                classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, query, hasMedia = hasMedia, routableTools = routableTools, recentContext = recentContext)
             }.getOrDefault(SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE"))
         }
         if (!allowClarification && dec.needsClarification) dec.copy(needsClarification = false) else dec
@@ -1175,8 +1176,22 @@ class UnifiedAiRouter(
      * Renvoie aussi `needsMemory` et `cleanArg` (extrait par un second
      * appel léger quand l'API structurée a choisi un skill).
      */
-    private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String, hasMedia: Boolean, routableTools: List<RoutableToolSpec> = emptyList()): SemanticDecision {
+    private fun thinkingConfigElement(spec: DiscoveredModel): JsonObject? {
+        if (!spec.supportsThinking) return null
+        val verNum = versionRegex.find(spec.id.lowercase())?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+        return when {
+            verNum >= 2.5 && verNum < 3.0 -> buildJsonObject { put("thinkingBudget", 0) }
+            verNum >= 3.0 -> {
+                val lvl = if ("flash" in spec.id.lowercase()) "minimal" else "low"
+                buildJsonObject { put("thinkingLevel", lvl) }
+            }
+            else -> null
+        }
+    }
+
+    private suspend fun classifyWithChosenOrchestrator(apiKeys: List<String>, chosenModelId: String, prompt: String, hasMedia: Boolean, routableTools: List<RoutableToolSpec> = emptyList(), recentContext: String = ""): SemanticDecision {
         val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
+        val skipModelsThisCall = mutableSetOf<String>()
         for (key in apiKeys) {
             val kh = sha8(key)
             val all = discovery.discoverAllModels(key)
@@ -1188,7 +1203,7 @@ class UnifiedAiRouter(
                 val decisionKnown = all.filter { it.nature == ModelNature.DECISION }
                 logger?.info("CloudRouter", "Passe 1 structurée sautée : orchestrateur \"$chosenModelId\" introuvable parmi ${all.size} modèles découverts ; DECISION connus=${decisionKnown.map { it.id }} (santé=${decisionKnown.map { discovery.getPairHealth(kh, it.id) }})")
                 val jsonSpec = bestTextChatSpec(all, kh) ?: continue
-                classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools)?.let { return it }
+                classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools, recentContext, skipModelsThisCall)?.let { return it }
                 continue
             }
             if (discovery.getPairHealth(kh, routerSpec.id) == false) {
@@ -1196,7 +1211,7 @@ class UnifiedAiRouter(
                 // clé : bascule immédiate sur le JSON de décision.
                 logger?.info("CloudRouter", "Passe 1 structurée sautée : orchestrateur \"${routerSpec.id}\" en mauvaise santé sur cette clé (santé=false)")
                 val jsonSpec = bestTextChatSpec(all, kh) ?: continue
-                classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools)?.let { return it }
+                classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools, recentContext, skipModelsThisCall)?.let { return it }
                 continue
             }
 
@@ -1231,7 +1246,7 @@ class UnifiedAiRouter(
                     ).filter { it.second }.map { it.first }
                     logger?.info("CloudRouter", "Passe 1 structurée sautée : schéma decision_schema.json ${if (schemaObj == null) "illisible (parse null)" else "incomplet"} — champs manquants=$missingFields")
                     val jsonSpec = bestTextChatSpec(all, kh) ?: continue
-                    classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools)?.let { return it }
+                    classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools, recentContext, skipModelsThisCall)?.let { return it }
                     continue
                 }
                 // Sonde : version qui liste le modèle décisionnel ;
@@ -1243,7 +1258,7 @@ class UnifiedAiRouter(
                 if (decisionUrl.isBlank()) {
                     logger?.info("CloudRouter", "Passe 1 structurée sautée : decisionUrl vide — decisionVersion()=\"$decisionVer\", apiVersion du modèle=\"${routerSpec.apiVersion}\"")
                     val jsonSpec = bestTextChatSpec(all, kh) ?: continue
-                    classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools)?.let { return it }
+                    classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools, recentContext, skipModelsThisCall)?.let { return it }
                     continue
                 }
                 // Questions lues depuis le schéma externalisé : le
@@ -1323,12 +1338,16 @@ class UnifiedAiRouter(
                     // :generateContent). Échec de sélection → bascule JSON.
                     if (natStr == "USE_SKILL") {
                         if (hasMedia) return SemanticDecision(ModelNature.TEXT_CHAT, comp, null, prompt, 1, needsMemory, shouldSaveMemory = shouldSave, needsWeb = false, visualStyle = visualStyle)
-                        val selected = runCatching { selectSkillViaJson(key, all, prompt, routableTools) }.getOrNull()
+                        val selected = runCatching { selectSkillViaJson(key, all, prompt, routableTools, recentContext, skipModelsThisCall) }.getOrNull()
                         if (selected != null) {
                             return SemanticDecision(ModelNature.TEXT_CHAT, comp, selected.first, selected.second ?: prompt, selected.third, needsMemory, shouldSaveMemory = shouldSave, needsWeb = false, visualStyle = visualStyle)
                         }
+                        if (fileProb >= filesTh && routableTools.any { it.id == "laya_files" }) {
+                            val arg = if (recentContext.isNotBlank()) "Contexte récent :\n$recentContext\n\nDemande : $prompt" else prompt
+                            return SemanticDecision(ModelNature.TEXT_CHAT, comp, "laya_files", arg, 1, needsMemory, shouldSaveMemory = shouldSave, needsWeb = false, visualStyle = visualStyle)
+                        }
                         val jsonSpec = bestTextChatSpec(all, kh) ?: continue
-                        classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools)?.let { return it }
+                        classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools, recentContext, skipModelsThisCall)?.let { return it }
                         continue
                     }
                     val nat = when (natStr) {
@@ -1351,12 +1370,12 @@ class UnifiedAiRouter(
                 // Échec de l'API structurée (HTTP != 200 / timeout) :
                 // bascule immédiate sur le JSON de décision, même clé.
                 val jsonSpec = bestTextChatSpec(all, kh) ?: continue
-                classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools)?.let { return it }
+                classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools, recentContext, skipModelsThisCall)?.let { return it }
                 continue
             }
 
             // Modèle sans API de décision structurée : JSON direct.
-            classifyViaJsonDecision(key, routerSpec, all, prompt, hasMedia, routableTools)?.let { return it }
+            classifyViaJsonDecision(key, routerSpec, all, prompt, hasMedia, routableTools, recentContext, skipModelsThisCall)?.let { return it }
         }
         return SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", null, needsWeb = false)
     }
@@ -1407,21 +1426,19 @@ class UnifiedAiRouter(
      */
     private suspend fun classifyViaJsonDecision(
         key: String, spec: DiscoveredModel, all: List<DiscoveredModel>,
-        prompt: String, hasMedia: Boolean, routableTools: List<RoutableToolSpec>
+        prompt: String, hasMedia: Boolean, routableTools: List<RoutableToolSpec>,
+        recentContext: String = "",
+        skipModelsThisCall: MutableSet<String> = mutableSetOf()
     ): SemanticDecision? {
         val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
         val keyHash = sha8(key)
-        // Candidats ordonnés : le modèle demandé d'abord (s'il fait
-        // du TEXT_CHAT), puis les autres TEXT_CHAT découverts.
-        // Un modèle DECISION ne supporte pas :generateContent — le
-        // repli ne l'appelle jamais (garde-fou conservé).
-        val candidates = if (spec.nature == ModelNature.TEXT_CHAT) {
+        val candidates = (if (spec.nature == ModelNature.TEXT_CHAT) {
             (listOf(spec) + bestTextChatCandidates(all, keyHash)).distinctBy { it.id }
         } else {
             bestTextChatCandidates(all, keyHash)
-        }
+        }).filter { it.id !in skipModelsThisCall }
         if (candidates.isEmpty()) {
-            logger?.info("CloudRouter", "Passe 1 JSON : aucun candidat TEXT_CHAT découvert (${all.size} modèles)")
+            logger?.info("CloudRouter", "Passe 1 JSON : aucun candidat TEXT_CHAT disponible (${all.size} modèles)")
             return null
         }
         val allByNature = all.groupBy { it.nature }
@@ -1433,31 +1450,28 @@ class UnifiedAiRouter(
             logger?.info("CloudRouter", "Passe 1 JSON : prompt router_cloud_decision.md illisible/vide — repli abandonné")
             return null
         }
-        val pl = buildJsonObject {
-            put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$decisionPrompt\n$table$skillsBlock\nDemande : ${prompt.take(1500)}\nJSON :") }) }) }) })
-            // §9.8 : JSON garanti par le MIME type + 512 tokens — avec
-            // 128 tokens, le modèle épuisait son budget avant le `{`
-            // et la décision retombait sur TEXT_CHAT.
-            put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", 512) })
-        }.toString()
+        val ctxBlock = if (recentContext.isNotBlank()) "\nContexte récent :\n${recentContext.take(600)}\n" else ""
+        val promptText = "$decisionPrompt\n$table$skillsBlock$ctxBlock\nDemande : ${prompt.take(1500)}\nJSON :"
         val offlineFlag = java.util.concurrent.atomic.AtomicBoolean(false)
         for (candidate in candidates) {
-            classifyViaJsonDecisionOnModel(fastClient, key, candidate, pl, hasMedia, offlineFlag)?.let { return it }
+            val pl = buildJsonObject {
+                put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", promptText) }) }) }) })
+                put("generationConfig", buildJsonObject {
+                    put("responseMimeType", "application/json")
+                    put("maxOutputTokens", 2048)
+                    thinkingConfigElement(candidate)?.let { put("thinkingConfig", it) }
+                })
+            }.toString()
+            classifyViaJsonDecisionOnModel(fastClient, key, keyHash, candidate, pl, hasMedia, offlineFlag, skipModelsThisCall)?.let { return it }
             if (offlineFlag.get()) return null
         }
         return null
     }
 
-    /**
-     * Une tentative JSON sur UN modèle TEXT_CHAT. Renvoie null si
-     * l'appel ou le parsing échoue — l'appelant essaie alors le
-     * candidat suivant. Le code HTTP est toujours journalisé quand
-     * la réponse est vide (c'est lui qui distingue un 404/400/429
-     * d'un timeout ou d'un corps vide à 200).
-     */
     private suspend fun classifyViaJsonDecisionOnModel(
-        fastClient: OkHttpClient, key: String, safeSpec: DiscoveredModel, pl: String, hasMedia: Boolean,
-        offlineFlag: java.util.concurrent.atomic.AtomicBoolean? = null
+        fastClient: OkHttpClient, key: String, keyHash: String, safeSpec: DiscoveredModel, pl: String, hasMedia: Boolean,
+        offlineFlag: java.util.concurrent.atomic.AtomicBoolean? = null,
+        skipModelsThisCall: MutableSet<String> = mutableSetOf()
     ): SemanticDecision? {
         val jsonUrl = discovery.modelMethodUrl(safeSpec.apiVersion, "generateContent", safeSpec.id)
         if (jsonUrl.isBlank()) {
@@ -1468,14 +1482,18 @@ class UnifiedAiRouter(
             .addHeader("x-goog-api-key", key).post(pl.toRequestBody("application/json".toMediaType())).build()
         var jsonCode = 0
         var jsonFailure: Throwable? = null
+        val t0 = System.currentTimeMillis()
         val raw = runCatching {
             fastClient.newCall(rq).execute().use { resp ->
                 jsonCode = resp.code
-                if (!resp.isSuccessful) null else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["candidates"]?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray?.lastOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+                if (!resp.isSuccessful) null else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["candidates"]?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray
+                    ?.mapNotNull { part ->
+                        val po = part.jsonObject
+                        if (po["thought"]?.jsonPrimitive?.booleanOrNull == true) null else po["text"]?.jsonPrimitive?.contentOrNull
+                    }?.joinToString("").orEmpty()
             }
         }.onFailure { jsonFailure = it }.getOrNull().orEmpty()
-        // Traçabilité Passe 1 : la décision brute est toujours
-        // consignée (System/laya_debug.log) pour le diagnostic.
+        val lat = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
         if (raw.isNotBlank()) logger?.info("CloudRouter", "Passe 1 JSON (${safeSpec.id}) : ${raw.take(500)}")
 
         if (raw.isNotBlank()) {
@@ -1483,6 +1501,7 @@ class UnifiedAiRouter(
             val e = raw.lastIndexOf('}')
             val obj = if (s >= 0 && e > s) runCatching { json.parseToJsonElement(raw.substring(s, e + 1)).jsonObject }.getOrNull() else null
             if (obj != null) {
+                discovery.recordOutcome(keyHash, safeSpec.id, true, lat, 200)
                 val intent = obj["intent"]?.jsonPrimitive?.contentOrNull?.uppercase().orEmpty()
                 val skillId = obj["skillId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && !hasMedia }
                 val cleanArg = obj["cleanArg"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -1508,56 +1527,92 @@ class UnifiedAiRouter(
             }
         }
         if (jsonFailure is java.net.UnknownHostException || jsonFailure is java.net.ConnectException) offlineFlag?.set(true)
+        if (jsonCode == 404) {
+            discovery.recordOutcome(keyHash, safeSpec.id, false, lat, 404)
+            skipModelsThisCall += safeSpec.id
+        } else if (jsonCode != 0 && jsonCode != 200) {
+            discovery.recordOutcome(keyHash, safeSpec.id, false, lat, jsonCode)
+        }
         if (raw.isBlank()) logger?.info("CloudRouter", "Passe 1 JSON (${safeSpec.id}) : réponse vide (HTTP $jsonCode${jsonFailure?.let { " — ${it::class.simpleName}: ${it.message?.take(200).orEmpty()}" } ?: ""})")
         else logger?.info("CloudRouter", "Passe 1 JSON (${safeSpec.id}) : JSON illisible (${raw.take(200)})")
         return null
     }
 
-
-    /**
-     * Sélection du skill (+ `cleanArg`, `imageCount`) par un appel JSON
-     * léger — second temps de la Passe 1 structurée quand
-     * `createDecision` a choisi USE_SKILL. Tourne sur le meilleur
-     * modèle TEXT_CHAT de la clé (un modèle DECISION ne fait pas de
-     * `:generateContent`), avec `responseMimeType = "application/json"`.
-     * Prompt externalisé (`router_cloud_extract.md`). Renvoie null si
-     * aucun skill de la liste ne correspond — l'appelant bascule
-     * alors sur le JSON de décision.
-     */
     private suspend fun selectSkillViaJson(
         apiKey: String,
         all: List<DiscoveredModel>,
         prompt: String,
-        routableTools: List<RoutableToolSpec>
+        routableTools: List<RoutableToolSpec>,
+        recentContext: String = "",
+        skipModelsThisCall: MutableSet<String> = mutableSetOf()
     ): Triple<String, String?, Int>? {
         if (routableTools.isEmpty()) return null
-        val textSpec = bestTextChatSpec(all, sha8(apiKey)) ?: return null
+        val kh = sha8(apiKey)
+        val candidates = bestTextChatCandidates(all, kh).filter { it.id !in skipModelsThisCall }
+        if (candidates.isEmpty()) return null
         val selectPrompt = storageGuard?.readRouterCloudExtractPrompt()?.takeIf { it.isNotBlank() } ?: return null
         val fastClient = http.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
         val skillsBlock = routableTools.joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(120)}" }
-        val pl = buildJsonObject {
-            put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", "$selectPrompt\n\nCompétences disponibles :\n$skillsBlock\n\nDemande : ${prompt.take(1500)}\nJSON :") }) }) }) })
-            put("generationConfig", buildJsonObject { put("responseMimeType", "application/json"); put("maxOutputTokens", 256) })
-        }.toString()
-        val selectUrl = discovery.modelMethodUrl(textSpec.apiVersion, "generateContent", textSpec.id)
-        if (selectUrl.isBlank()) return null
-        val rq = Request.Builder().url(selectUrl)
-            .addHeader("x-goog-api-key", apiKey).post(pl.toRequestBody("application/json".toMediaType())).build()
-        val raw = runCatching {
-            fastClient.newCall(rq).execute().use { resp ->
-                if (!resp.isSuccessful) null else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["candidates"]?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray?.lastOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+        val ctxBlock = if (recentContext.isNotBlank()) "\nContexte récent (résous les références comme 'le fichier' depuis ce contexte) :\n${recentContext.take(600)}\n" else ""
+        val userText = "$selectPrompt\n\nCompétences disponibles :\n$skillsBlock$ctxBlock\n\nDemande : ${prompt.take(1500)}\nJSON :"
+
+        for (textSpec in candidates) {
+            val selectUrl = discovery.modelMethodUrl(textSpec.apiVersion, "generateContent", textSpec.id)
+            if (selectUrl.isBlank()) continue
+            val pl = buildJsonObject {
+                put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", userText) }) }) }) })
+                put("generationConfig", buildJsonObject {
+                    put("responseMimeType", "application/json")
+                    put("maxOutputTokens", 2048)
+                    thinkingConfigElement(textSpec)?.let { put("thinkingConfig", it) }
+                })
+            }.toString()
+            val rq = Request.Builder().url(selectUrl)
+                .addHeader("x-goog-api-key", apiKey).post(pl.toRequestBody("application/json".toMediaType())).build()
+            var code = 0
+            var fail: Throwable? = null
+            val t0 = System.currentTimeMillis()
+            val raw = runCatching {
+                fastClient.newCall(rq).execute().use { resp ->
+                    code = resp.code
+                    if (!resp.isSuccessful) null else json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["candidates"]?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray
+                        ?.mapNotNull { part ->
+                            val po = part.jsonObject
+                            if (po["thought"]?.jsonPrimitive?.booleanOrNull == true) null else po["text"]?.jsonPrimitive?.contentOrNull
+                        }?.joinToString("").orEmpty()
+                }
+            }.onFailure { fail = it }.getOrNull().orEmpty()
+            val lat = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+            if (fail is java.net.UnknownHostException || fail is java.net.ConnectException) break
+            if (code == 404) {
+                discovery.recordOutcome(kh, textSpec.id, false, lat, 404)
+                skipModelsThisCall += textSpec.id
+                logger?.info("CloudRouter", "selectSkillViaJson (${textSpec.id}) : HTTP 404")
+                continue
             }
-        }.getOrNull().orEmpty()
-        if (raw.isBlank()) return null
-        val s = raw.indexOf('{')
-        val e = raw.lastIndexOf('}')
-        if (s < 0 || e <= s) return null
-        val obj = runCatching { json.parseToJsonElement(raw.substring(s, e + 1)).jsonObject }.getOrNull() ?: return null
-        val skillId = obj["skillId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
-        if (routableTools.none { it.id == skillId }) return null
-        val cleanArg = obj["cleanArg"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-        val imageCount = obj["imageCount"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 1
-        return Triple(skillId, cleanArg, imageCount)
+            if (code != 200 || raw.isBlank()) {
+                if (code != 0) discovery.recordOutcome(kh, textSpec.id, false, lat, code)
+                logger?.info("CloudRouter", "selectSkillViaJson (${textSpec.id}) : vide (HTTP $code)")
+                continue
+            }
+            val s = raw.indexOf('{')
+            val e = raw.lastIndexOf('}')
+            if (s < 0 || e <= s) {
+                logger?.info("CloudRouter", "selectSkillViaJson (${textSpec.id}) : JSON tronqué (${raw.take(150)})")
+                continue
+            }
+            val obj = runCatching { json.parseToJsonElement(raw.substring(s, e + 1)).jsonObject }.getOrNull() ?: continue
+            val skillId = obj["skillId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: run {
+                discovery.recordOutcome(kh, textSpec.id, true, lat, 200)
+                return null
+            }
+            if (routableTools.none { it.id == skillId }) continue
+            discovery.recordOutcome(kh, textSpec.id, true, lat, 200)
+            val cleanArg = obj["cleanArg"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val imageCount = obj["imageCount"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 1
+            return Triple(skillId, cleanArg, imageCount)
+        }
+        return null
     }
 
     internal fun fetchFreeWebContext(query: String): String = runCatching {
