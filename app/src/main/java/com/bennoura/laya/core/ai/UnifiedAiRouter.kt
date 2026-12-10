@@ -716,7 +716,7 @@ class UnifiedAiRouter(
                 classifyWithChosenOrchestrator(apiKeys, chosenOrchestrator, query, hasMedia = hasMedia, routableTools = routableTools)
             }.getOrDefault(SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE"))
         }
-        return if (!allowClarification && dec.needsClarification) dec.copy(needsClarification = false) else dec
+        if (!allowClarification && dec.needsClarification) dec.copy(needsClarification = false) else dec
     }
 
     /**
