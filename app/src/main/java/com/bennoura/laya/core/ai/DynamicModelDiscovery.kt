@@ -2,6 +2,7 @@ package com.bennoura.laya.core.ai
 
 import com.bennoura.laya.core.db.AiModelStateEntity
 import com.bennoura.laya.core.db.AiQuotaDao
+import com.bennoura.laya.core.storage.LayaLogger
 import com.bennoura.laya.core.storage.StorageGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -118,11 +119,15 @@ class DynamicModelDiscovery(
     private val discoveryApiName: String = "",
     private val discoveryDocUrls: List<String> = emptyList(),
     private val discoveryMaxPages: Int = 0,
-    private val decisionsEndpointPath: String = ""
+    private val decisionsEndpointPath: String = "",
+    /** Journal partagé si AppContainer l'injecte ; sinon construit sur le StorageGuard (même `laya_debug.log`). */
+    private val logger: LayaLogger? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private val versionRegex = Regex("""(\d+(?:\.\d+)?)""")
     private val probeClient = http.newBuilder().readTimeout(12, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
+    /** Journal diagnostics — jamais de clé API dans les messages. */
+    private val log: LayaLogger? by lazy { logger ?: storageGuard?.let { LayaLogger(it) } }
 
     private val cacheByKey = ConcurrentHashMap<String, Pair<Long, List<DiscoveredModel>>>()
     /** Dernier inventaire de modèles connu (toutes clés confondues), pour la sonde de version décisions. */
@@ -234,8 +239,12 @@ class DynamicModelDiscovery(
      * (1) L'annuaire configuré est interrogé : ses `items[]` publient les
      * `discoveryRestUrl` des API. (2) Chaque document de découverte
      * (URLs configurées + celles de l'annuaire) est fetché et parsé :
-     * `version`, `baseUrl`, `servicePath`, méthodes des modèles. Seules
-     * les versions présentes dans un document fetché sont conservées.
+     * `version`, `baseUrl`, `servicePath`, méthodes des modèles. Un
+     * fetch partiel ne fait perdre aucune version connue : les docs
+     * frais fusionnent avec les docs connus (cache persistant ou fetch
+     * précédent), les frais gagnent en cas de conflit — sinon un doc
+     * en échec transitoire ferait perdre sa `baseUrl` à
+     * `decisionUrlFor` et le cache persistant serait réécrit dégradé.
      * Aucun seed, aucune boucle de versions devinées, aucune URL en dur.
      * En échec total (hors-ligne), l'état précédent est conservé ; sans
      * état, la liste reste vide (le cache persistant prend le relais
@@ -249,12 +258,32 @@ class DynamicModelDiscovery(
         val directoryUrls = fetchDirectoryDocUrls()
         val docUrls = (discoveryDocUrls + directoryUrls).distinct().filter { it.isNotBlank() }
         val docs = coroutineScope {
-            docUrls.map { url -> async { fetchDiscoveryDoc(url)?.let { parseDiscoveryDoc(it, url) } } }.awaitAll()
+            docUrls.map { url ->
+                async {
+                    val parsed = fetchDiscoveryDoc(url)?.let { parseDiscoveryDoc(it, url) }
+                    if (parsed == null) {
+                        log?.info("Discovery", "Doc de découverte inaccessible ou illisible : $url")
+                    }
+                    parsed
+                }
+            }.awaitAll()
         }.filterNotNull()
         if (docs.isNotEmpty()) {
-            docByVersion = docs.associateBy { it.version }
-            activeApiVersions = docs.map { it.version }
+            // Fusion, jamais de remplacement sec (voir KDoc) : base =
+            // union des docs en mémoire et de ceux du cache persistant
+            // (les frais gagnent ensuite en cas de conflit).
+            val freshVersions = docs.map { it.version }.toSet()
+            val inMemoryDocs = docByVersion.values.toList()
+            val cachedDocs = loadPersistedCache()?.versions.orEmpty()
+            val baseDocs = (inMemoryDocs + cachedDocs).distinctBy { it.version }
+            val kept = baseDocs.filter { it.version !in freshVersions }
+            val merged = docs + kept
+            docByVersion = merged.associateBy { it.version }
+            activeApiVersions = merged.map { it.version }.distinct()
             lastVersionScanMs = now
+            log?.info("Discovery", "Versions actives : ${activeApiVersions.joinToString(", ")} (annuaire : ${directoryUrls.size} URL(s), docs frais : ${docs.size}, conservés : ${kept.size})")
+        } else if (docUrls.isNotEmpty()) {
+            log?.info("Discovery", "Aucun doc de découverte fetché (${docUrls.size} URL(s)) — état précédent conservé, cache persistant en repli")
         }
         activeApiVersions
     }
@@ -275,7 +304,11 @@ class DynamicModelDiscovery(
             probeClient.newCall(Request.Builder().url(url).build()).execute().use {
                 if (it.isSuccessful) it.body?.string() else null
             }
-        }.getOrNull() ?: return emptyList()
+        }.getOrNull()
+        if (body == null) {
+            log?.info("Discovery", "Annuaire de découverte inaccessible : $url")
+            return emptyList()
+        }
         return runCatching {
             json.parseToJsonElement(body).jsonObject["items"]?.jsonArray.orEmpty().mapNotNull { el ->
                 val o = el.jsonObject
@@ -375,11 +408,17 @@ class DynamicModelDiscovery(
      */
     fun decisionUrlFor(ver: String): String {
         val base = apiBaseUrl(ver).trimEnd('/')
-        if (base.isBlank()) return ""
+        if (base.isBlank()) {
+            log?.error("Discovery", "decisionUrlFor vide : version demandée=$ver, versions connues=${docByVersion.keys.sorted()}, baseUrl absente")
+            return ""
+        }
         val docPath = docByVersion[ver]?.methods?.get("createDecision")?.trim()?.trimStart('/')
             ?.takeIf { it.isNotBlank() && '{' !in it }
         val path = docPath ?: decisionsEndpointPath.trim().trimStart('/')
-        if (path.isBlank()) return ""
+        if (path.isBlank()) {
+            log?.error("Discovery", "decisionUrlFor vide : version demandée=$ver, aucun chemin (ni doc ni config)")
+            return ""
+        }
         return "$base/$path"
     }
 
@@ -419,6 +458,10 @@ class DynamicModelDiscovery(
         if (cache.versions.isNotEmpty()) {
             docByVersion = cache.versions.associateBy { it.version }
             if (activeApiVersions.isEmpty()) activeApiVersions = cache.versions.map { it.version }
+            // Restauration réussie = état valide : le TTL de 15 min
+            // s'applique dès lors, sinon chaque décision retenterait
+            // le fetch live et risquerait de réintroduire un état partiel.
+            lastVersionScanMs = System.currentTimeMillis()
         }
     }
 
@@ -521,10 +564,14 @@ class DynamicModelDiscovery(
             val foundLive = linkedSetOf<String>()
             for (ver in versions) {
                 val baseListUrl = modelMethodUrl(ver, "list", "")
-                if (baseListUrl.isBlank()) continue
+                if (baseListUrl.isBlank()) {
+                    log?.info("Discovery", "Listage $ver ignoré : pas de chemin `list` dans le doc")
+                    continue
+                }
                 var pageToken: String? = null
                 var pages = 0
                 val seenTokens = mutableSetOf<String>()
+                val modelsBefore = byId.size
                 while (true) {
                     if (discoveryMaxPages > 0 && pages >= discoveryMaxPages) break
                     val url = buildString {
@@ -538,19 +585,36 @@ class DynamicModelDiscovery(
                             append(URLEncoder.encode(pageToken, "UTF-8"))
                         }
                     }
-                    val body = runCatching {
-                        http.newCall(
-                            Request.Builder().url(url).addHeader("x-goog-api-key", apiKey.trim()).build()
-                        ).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
-                    }.getOrNull() ?: break
+                    // Un échec de page ne doit pas amputer le listage en
+                    // silence : un seul nouvel essai, puis abandon de la
+                    // version (les pages déjà lues sont gardées).
+                    var body: String? = null
+                    var attempts = 0
+                    while (body == null && attempts < 2) {
+                        attempts++
+                        body = runCatching {
+                            http.newCall(
+                                Request.Builder().url(url).addHeader("x-goog-api-key", apiKey.trim()).build()
+                            ).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+                        }.getOrNull()
+                    }
+                    if (body == null) {
+                        log?.info("Discovery", "Listage $ver : page ${pages + 1} inaccessible après $attempts essai(s) — abandon de la version ($pages page(s) lue(s))")
+                        break
+                    }
                     pages++
-                    val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: break
+                    val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                    if (root == null) {
+                        log?.info("Discovery", "Listage $ver : page $pages illisible — abandon de la version")
+                        break
+                    }
                     parseModelsPage(root, ver, byId, foundLive)
                     val next = root["nextPageToken"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                     if (next == null || next in seenTokens) break
                     seenTokens += next
                     pageToken = next
                 }
+                log?.info("Discovery", "Listage $ver : ${byId.size - modelsBefore} modèle(s), $pages page(s)")
             }
             if (foundLive.isNotEmpty()) liveAudioModels = foundLive.toList()
             val discovered = byId.values.toList()
