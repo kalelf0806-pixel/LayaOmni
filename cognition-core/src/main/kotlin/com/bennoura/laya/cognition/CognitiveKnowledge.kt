@@ -14,7 +14,8 @@ public enum class CognitiveSourceKind {
     EXTERNAL_SERVICE,
     MODEL_OUTPUT,
     TOOL_OUTPUT,
-    HUMAN_TESTIMONY
+    HUMAN_TESTIMONY,
+    UNKNOWN
 }
 
 /** Stable, attributable origin for one or more evidence items. */
