@@ -40,7 +40,7 @@ public class LexiqueV4StreamingImporter(
                 "Lexique header exceeds the configured maximum line length"
             }
             val delimiter = DelimitedTextParser.detectDelimiter(headerLine)
-            val headers = DelimitedTextParser.parseRow(headerLine, delimiter).map(::normalizeHeader)
+            val headers = DelimitedTextParser.parseRow(headerLine, delimiter).map(DelimitedTextParser::normalizeHeader)
             val formIndex = headers.indexOfFirst { it in FORM_HEADERS }
             val lemmaIndex = headers.indexOfFirst { it in LEMMA_HEADERS }
             val categoryIndex = headers.indexOfFirst { it in CATEGORY_HEADERS }
