@@ -113,9 +113,9 @@ class RomeCompetencyImporterTest {
     fun delimitedRomeStreamIsLazySinglePassAndReportsProgress() {
         val stream = importer.streamDelimited(
             sequenceOf(
-                "code_rome\\tintitule\\tdefinition\\tsavoir_faire",
-                "A1414\\tMaraîchage\\tCulture de légumes.\\tSemer",
-                "I1604\\tMécanique\\tRépare des véhicules.\\tDiagnostiquer"
+                "code_rome\tintitule\tdefinition\tsavoir_faire",
+                "A1414\tMaraîchage\tCulture de légumes.\tSemer",
+                "I1604\tMécanique\tRépare des véhicules.\tDiagnostiquer"
             ),
             importedAt
         )
