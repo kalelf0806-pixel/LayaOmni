@@ -75,13 +75,7 @@ class LocalGemmaDecision(
         val needsMemory = obj.optBoolean("needsMemory", false)
         val skillId = obj.optString("skillId", "").trim()
         val cleanArg = obj.optString("cleanArg", "").trim().ifBlank { null }
-        val imageCount = obj.optInt("imageCount", 1).coerceIn(1, 20)
-        // Style visuel décidé par le sens (Passe 1 locale) — aucun mot
-        // en dur ne lit la demande dans le code.
-        val visualStyle = VisualStyle.fromModelValue(obj.optString("visualStyle", "").takeIf { it.isNotBlank() })
         return when (intent) {
-            "IMAGE_GEN" -> SemanticDecision(ModelNature.IMAGE_GEN, "SIMPLE", cleanArg = cleanArg, imageCount = imageCount, needsMemory = needsMemory, visualStyle = visualStyle)
-            "VIDEO_GEN" -> SemanticDecision(ModelNature.VIDEO_GEN, "SIMPLE", skillId = "__VIDEO_GEN__", needsMemory = needsMemory, visualStyle = visualStyle)
             "TTS_AUDIO" -> SemanticDecision(ModelNature.TTS_AUDIO, "SIMPLE", needsMemory = needsMemory)
             "CREATE_TOOL" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__CREATE_TOOL__", needsMemory = needsMemory)
             "MODIFY_TOOL" -> SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE", skillId = "__MODIFY_TOOL__", needsMemory = needsMemory)
