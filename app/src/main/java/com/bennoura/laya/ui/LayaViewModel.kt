@@ -1218,7 +1218,7 @@ $transcript"""
     }
     fun removeScienceFile(index: Int) { _scienceLocalFiles.update { it.filterIndexed { i, _ -> i != index } } }
     fun clearScienceFiles() { _scienceLocalFiles.value = emptyList() }
-    fun runMultiScienceResearch(query: String, deliverables: List<String>, sources: List<String>) { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; c.scienceEngine.runMultiResearch(query, deliverables, sources, _scienceLocalFiles.value) { _progressText.value = it }; _progressText.value = null; _busy.value = false } }
+    fun runMultiScienceResearch(query: String, deliverables: List<String>, sources: List<String>, debateEnabled: Boolean = false) { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; try { c.scienceEngine.runMultiResearch(query, deliverables, sources, _scienceLocalFiles.value, debateEnabled) { _progressText.value = it } } finally { _progressText.value = null; _busy.value = false } } }
     fun runScienceResearch(query: String, deliverableType: String) = runMultiScienceResearch(query, listOf(deliverableType), SciencePipelineEngine.ALL_SOURCES)
     /** Lecture d'une bulle précise (logo haut-parleur en fin de réponse). */
     fun speakText(text: String) { viewModelScope.launch { c.robotBody.speech.speak(text.take(1000)) } }
