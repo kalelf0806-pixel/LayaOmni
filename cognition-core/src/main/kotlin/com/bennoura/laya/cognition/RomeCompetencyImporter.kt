@@ -58,6 +58,9 @@ public class RomeCompetencyImporter(
     public constructor(occupationBaseUri: String) : this(RomeImportConfig(occupationBaseUri))
 
     public fun importJson(json: String, importedAt: Instant): RomeImportResult {
+        require(json.length <= config.maximumJsonCharacters) {
+            "ROME JSON export exceeds the configured character limit of " + config.maximumJsonCharacters
+        }
         val root = try {
             Json.parseToJsonElement(json)
         } catch (failure: RuntimeException) {
