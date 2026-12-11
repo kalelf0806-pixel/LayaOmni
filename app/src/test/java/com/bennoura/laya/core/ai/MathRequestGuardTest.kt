@@ -21,6 +21,7 @@ class MathRequestGuardTest {
         assertTrue(isExplicitMathRequest("Résous (2 + 3) * 4"))
         assertTrue(isExplicitMathRequest("x = 25"))
         assertTrue(isExplicitMathRequest("√144"))
+        assertTrue(isExplicitMathRequest("√(144)"))
     }
 
     @Test
