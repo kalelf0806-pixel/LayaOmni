@@ -61,7 +61,7 @@ class ConversationalPrefilterAndResolverTest {
         assertEquals("A1101", result.occupations.single().romeCode)
         assertTrue(result.plan.steps.isNotEmpty())
         assertTrue(result.plan.requiredToolsAndResources.contains("pompe d'irrigation"))
-        assertTrue(result.plan.requiredKnowledge.contains("hydraulique agricole"))
+        assertTrue(result.plan.requiredKnowledge.contains("Hydraulique agricole"), "requiredKnowledge=${result.plan.requiredKnowledge}; conceptDefinitions=${result.occupations.single().concept.definitions}")
         assertTrue(result.plan.safetyRisksAndPrecautions.contains("Risque électrique en milieu humide"))
         assertTrue(result.plan.spatialAndQuantitativeConstraints.any { it.primitiveId == "ABOVE" })
         assertEquals(ExecutionReadinessStatus.GUIDANCE_ONLY_UNAPPROVED, result.plan.executionReadiness)
