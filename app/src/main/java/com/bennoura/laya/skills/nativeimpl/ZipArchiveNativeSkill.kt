@@ -2,6 +2,7 @@ package com.bennoura.laya.skills.nativeimpl
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.OpenableColumns
 import com.bennoura.laya.core.pdf.NativePdfRenderer
 import com.bennoura.laya.skills.core.NativeSkill
@@ -55,7 +56,7 @@ class ZipArchiveNativeSkill(
         }
 
         if (raw.startsWith("content://") || raw.startsWith("file://")) {
-            return@withContext extractFromUri(Uri.parse(raw), unzippedRoot).fold(
+            return@withContext extractFromUri(raw.toUri(), unzippedRoot).fold(
                 onSuccess = { sum -> formatSummaryResult(sum) },
                 onFailure = { SkillResult.Error("Erreur décompression URI : ${it.message}") }
             )
