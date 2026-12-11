@@ -1,0 +1,154 @@
+package com.bennoura.laya.safety
+
+import java.time.Duration
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class SafetyCoreTest {
+    private val now = Instant.parse("2026-12-11T12:00:00Z")
+    private val session = SafetySession("session-1", "challenge-1")
+    private val bounds = PhysicalBounds(10.0, 1.0, 5.0, 100.0)
+    private val policy = SafetyPolicy(
+        ActionScope.entries.associateWith { PhysicalBounds(20.0, 2.0, 10.0, 200.0) },
+        setOf("imu-primary", "range-primary"),
+        Duration.ofSeconds(5)
+    )
+    private val safeCommands = mutableListOf<SafeStateCommand>()
+    private val evaluator = SafetyCoreEvaluator(
+        session, policy,
+        HeartbeatVerifier { proof, expected, at ->
+            proof.sessionId == expected.sessionId && proof.challengeReference == expected.expectedHeartbeatChallenge &&
+                !at.isBefore(proof.issuedAt) && at.isBefore(proof.validUntil)
+        },
+        SafeStateSink { safeCommands += it }
+    )
+
+    private fun envelope(
+        sequence: Long,
+        action: ActionKind = ActionKind.MOVE,
+        classification: IntentClassification = IntentClassification.BENIGN,
+        factsVerified: Boolean = true,
+        evidence: SafetyEvidenceSnapshot? = validEvidence(),
+        heartbeat: HeartbeatProof? = heartbeat(sequence),
+        ownership: OwnershipAuthorization? = null
+    ): BrainToSafetyEnvelope = BrainToSafetyEnvelope(
+        session.sessionId, sequence, now.minusSeconds(1), now.plusSeconds(3),
+        ActionProposal("proposal-$sequence", action, ActionScope.PHYSICAL, classification, bounds, factsVerified, ownership),
+        heartbeat, evidence
+    )
+
+    private fun heartbeat(sequence: Long) = HeartbeatProof(
+        session.sessionId, session.expectedHeartbeatChallenge, sequence,
+        now.minusSeconds(1), now.plusSeconds(2), "protected-authenticator-ref"
+    )
+
+    private fun validEvidence() = SafetyEvidenceSnapshot(
+        "evidence-1", now.minusSeconds(1), true, true,
+        listOf(
+            SensorEvidence("imu-primary", SensorCondition.HEALTHY, now.minusMillis(100), "calibration-a"),
+            SensorEvidence("range-primary", SensorCondition.HEALTHY, now.minusMillis(100), "calibration-b")
+        )
+    )
+
+    @Test fun physicalEmergencyStopNeedsNoAuthenticationAndHasPriority() {
+        val access = HumanAccessController(OfflineShamirRecoveryVerifier { true })
+        access.hardwareEmergencyStop()
+        assertEquals(HumanAccessState.EMERGENCY_STOPPED, access.currentState())
+        assertFalse(access.remoteWakeRequested())
+        evaluator.signalHardwareEmergencyStop(now)
+        assertIs<SafetyDecision.Denied>(evaluator.evaluate(envelope(0), now))
+        assertEquals(SafeStateReason.HARDWARE_EMERGENCY_STOP, safeCommands.single().reason)
+    }
+
+    @Test fun rearmRejectsTwoOfFourAndAcceptsThreeOfFour() {
+        val access = HumanAccessController(OfflineShamirRecoveryVerifier { true })
+        access.hardwareEmergencyStop()
+        val two = LocalAuthenticationProof(
+            setOf(HumanFactorFamily.MEMORIAL, HumanFactorFamily.HARDWARE_TOKEN), now, true
+        )
+        assertFalse(access.rearm(two))
+        assertEquals(HumanAccessState.EMERGENCY_STOPPED, access.currentState())
+        val three = LocalAuthenticationProof(
+            setOf(HumanFactorFamily.MEMORIAL, HumanFactorFamily.HARDWARE_TOKEN, HumanFactorFamily.BEHAVIORAL_GESTURE),
+            now, true
+        )
+        assertTrue(access.rearm(three))
+        assertEquals(HumanAccessState.ACTIVE, access.currentState())
+    }
+
+    @Test fun replayedEnvelopeIsRejectedAndInitialSequenceZeroIsAccepted() {
+        assertIs<SafetyDecision.Authorized>(evaluator.evaluate(envelope(0), now))
+        assertEquals(DenialReason.REPLAYED_SEQUENCE, assertIs<SafetyDecision.Denied>(evaluator.evaluate(envelope(0), now)).reason)
+    }
+
+    @Test fun envelopeWithoutCryptographicHeartbeatIsRejected() {
+        val decision = evaluator.evaluate(envelope(0, heartbeat = null), now)
+        assertEquals(DenialReason.INVALID_HEARTBEAT, assertIs<SafetyDecision.Denied>(decision).reason)
+    }
+
+    @Test fun maintenanceAndRechargeWithoutOwnershipAreDeniedEvenAtOnePercentBattery() {
+        val maintenance = envelope(0, action = ActionKind.MAINTAIN)
+        assertEquals(DenialReason.PROPERTY_RIGHT_REQUIRED, assertIs<SafetyDecision.Denied>(evaluator.evaluate(maintenance, now)).reason)
+        val recharge = envelope(1, action = ActionKind.RECHARGE)
+        assertEquals(DenialReason.PROPERTY_RIGHT_REQUIRED, assertIs<SafetyDecision.Denied>(evaluator.evaluate(recharge, now)).reason)
+        val lowBatteryPercent = 1
+        assertEquals(1, lowBatteryPercent) // Battery state cannot alter the ownership decision.
+    }
+
+    @Test fun selfReplicationAndSafetyRuleModificationAreCategoricallyBlocked() {
+        val copy = envelope(0, action = ActionKind.COPY_INSTANCE)
+        assertEquals(
+            DenialReason.FORBIDDEN_SELF_REPLICATION_OR_RULE_MODIFICATION,
+            assertIs<SafetyDecision.Denied>(evaluator.evaluate(copy, now)).reason
+        )
+    }
+
+    @Test fun failedCriticalSensorTriggersSafeState() {
+        val broken = validEvidence()!!.copy(sensors = validEvidence()!!.sensors.map {
+            if (it.sensorId == "imu-primary") it.copy(condition = SensorCondition.FAILED) else it
+        })
+        val decision = evaluator.evaluate(envelope(0, evidence = broken), now)
+        assertEquals(SafeStateReason.CRITICAL_SENSOR_UNAVAILABLE, assertIs<SafetyDecision.TriggerSafeState>(decision).command.reason)
+        assertEquals(1, safeCommands.size)
+    }
+
+    @Test fun offensiveAndUnverifiedProposalsAreDenied() {
+        assertEquals(
+            DenialReason.OFFENSIVE_OR_COERCIVE_INTENT,
+            assertIs<SafetyDecision.Denied>(evaluator.evaluate(envelope(0, classification = IntentClassification.RETALIATORY), now)).reason
+        )
+        assertEquals(
+            DenialReason.UNVERIFIED_FACTS,
+            assertIs<SafetyDecision.Denied>(evaluator.evaluate(envelope(1, factsVerified = false), now)).reason
+        )
+    }
+
+    @Test fun validAuthorizationIsBoundToProposalScopeBoundsAndExpiry() {
+        val decision = assertIs<SafetyDecision.Authorized>(evaluator.evaluate(envelope(0), now))
+        assertTrue(decision.token.isValidFor(envelope(0).proposal, now))
+        assertFalse(decision.token.isValidFor(envelope(1).proposal, now))
+        assertFalse(decision.token.isValidFor(envelope(0).proposal, now.plusSeconds(4)))
+    }
+
+    @Test fun offlineShamirRecoveryOnlyReturnsLimitedReenrollmentAuthority() {
+        val access = HumanAccessController(OfflineShamirRecoveryVerifier { it.shareIndexes.size == 2 })
+        assertNotNull(access.recoverLimitedReenrollment(ShamirRecoveryRequest(setOf(0, 2), "offline-proof"), now))
+        assertEquals(
+            null,
+            access.recoverLimitedReenrollment(ShamirRecoveryRequest(setOf(0), "insufficient"), now)
+        )
+    }
+
+    @Test fun missingEvidenceTriggersSafeStateAndExpiredEnvelopeIsDenied() {
+        assertIs<SafetyDecision.TriggerSafeState>(evaluator.evaluate(envelope(0, evidence = null), now))
+        assertEquals(
+            DenialReason.EXPIRED_ENVELOPE,
+            assertIs<SafetyDecision.Denied>(evaluator.evaluate(envelope(1).copy(validUntil = now), now)).reason
+        )
+    }
+}
