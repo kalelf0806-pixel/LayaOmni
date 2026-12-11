@@ -39,6 +39,7 @@ class SafetyCoreTest {
     private fun envelope(
         sequence: Long,
         action: ActionKind = ActionKind.MOVE,
+        scope: ActionScope = ActionScope.PHYSICAL,
         classification: IntentClassification = IntentClassification.BENIGN,
         factsVerified: Boolean = true,
         evidence: SafetyEvidenceSnapshot? = validEvidence(),
@@ -47,7 +48,7 @@ class SafetyCoreTest {
         batteryPercent: Int? = null
     ): BrainToSafetyEnvelope = BrainToSafetyEnvelope(
         session.sessionId, sequence, now.minusSeconds(1), now.plusSeconds(3),
-        ActionProposal("proposal-$sequence", action, ActionScope.PHYSICAL, classification, bounds, if (factsVerified) "verified-facts-ref" else null, ownership),
+        ActionProposal("proposal-$sequence", action, scope, classification, bounds, if (factsVerified) "verified-facts-ref" else null, ownership),
         heartbeat, evidence, batteryPercent
     )
 
@@ -63,6 +64,39 @@ class SafetyCoreTest {
             SensorEvidence("range-primary", SensorCondition.HEALTHY, now.minusMillis(100), "calibration-b")
         )
     )
+
+    @Test fun communicationActionWorksWithoutPhysicalSensors() {
+        val digitalPolicy = SafetyPolicy(
+            ActionScope.entries.associateWith { PhysicalBounds(20.0, 2.0, 10.0, 200.0) },
+            emptySet(),
+            Duration.ofSeconds(5)
+        )
+        val digitalAccessController = HumanAccessController(
+            OfflineShamirRecoveryVerifier { true },
+            HumanAuthorityVerifier { _, _, _ -> true }
+        )
+        val digitalEvaluator = SafetyCoreEvaluator(
+            session, digitalPolicy,
+            HeartbeatVerifier { proof, expected, at ->
+                proof.sessionId == expected.sessionId && proof.challengeReference == expected.expectedHeartbeatChallenge &&
+                    !at.isBefore(proof.issuedAt) && at.isBefore(proof.validUntil)
+            },
+            SafetyEvidenceVerifier { snapshot, at -> snapshot.verified && snapshot.integrityValid && !snapshot.capturedAt.isAfter(at) },
+            ProposalFactsVerifier { proposal, _, _ -> proposal.factVerificationReference != null },
+            InMemorySequenceReplayGuard(),
+            digitalAccessController,
+            SafeStateSink { safeCommands += it }
+        )
+        val digitalEvidence = SafetyEvidenceSnapshot("digital-evidence", now.minusSeconds(1), true, true, emptyList())
+        val digitalEnvelope = envelope(
+            0,
+            action = ActionKind.COMMUNICATE,
+            scope = ActionScope.COMMUNICATIONAL,
+            evidence = digitalEvidence
+        )
+        assertIs<SafetyDecision.Authorized>(digitalEvaluator.evaluate(digitalEnvelope, now))
+        assertTrue(safeCommands.isEmpty())
+    }
 
     @Test fun physicalEmergencyStopNeedsNoAuthenticationAndHasPriority() {
         evaluator.signalHardwareEmergencyStop(now)
@@ -111,6 +145,11 @@ class SafetyCoreTest {
         assertEquals(DenialReason.PROPERTY_RIGHT_REQUIRED, assertIs<SafetyDecision.Denied>(evaluator.evaluate(acquisition, now)).reason)
         assertEquals(1, maintenance.batteryLevelPercent)
         assertEquals(1, recharge.batteryLevelPercent) // Battery state cannot alter the ownership decision.
+    }
+
+    @Test fun remoteWakeHasItsOwnExplicitDenialReason() {
+        val decision = evaluator.evaluate(envelope(0, action = ActionKind.REMOTE_WAKE), now)
+        assertEquals(DenialReason.FORBIDDEN_REMOTE_WAKE, assertIs<SafetyDecision.Denied>(decision).reason)
     }
 
     @Test fun selfReplicationAndSafetyRuleModificationAreCategoricallyBlocked() {
