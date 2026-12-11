@@ -302,6 +302,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         val roomSwitched = granted && c.switchDatabaseToDiskIfReady()
         if (roomSwitched) _dbVersion.value += 1
         if (granted) {
+            c.cognitiveKnowledge.refresh()
             c.vault.importLegacySecretsIfPresent()
             _execMode.value = c.vault.getExecutionMode()
             _themeMode.value = c.vault.getThemeMode()
@@ -748,42 +749,42 @@ $transcript"""
                 result.occupations.isNotEmpty() || result.plan.spatialAndQuantitativeConstraints.isNotEmpty()
             }?.let { result ->
                 buildString {
-                    append("## Contexte documentaire ROME / Lexique\\n")
-                    append("Objectif : ").append(result.plan.goalSummary.take(500)).append("\\n")
+                    append("## Contexte documentaire ROME / Lexique\n")
+                    append("Objectif : ").append(result.plan.goalSummary.take(500)).append("\n")
                     if (result.occupations.isNotEmpty()) {
-                        append("Métiers et compétences ROME (toutes DRAFT / NOT_RUN) :\\n")
+                        append("Métiers et compétences ROME (toutes DRAFT / NOT_RUN) :\n")
                         result.occupations.take(6).forEach { occupation ->
                             append("- ").append(occupation.romeCode).append(" — ")
-                                .append(occupation.concept.labels["fr"] ?: occupation.romeCode).append("\\n")
+                                .append(occupation.concept.labels["fr"] ?: occupation.romeCode).append("\n")
                             occupation.competencies.take(8).forEach { competency ->
                                 append("  - ").append(competency.name).append(" [")
                                     .append(competency.approvalStatus.name).append(" / ")
-                                    .append(competency.validationTests.joinToString { it.outcome.name }).append("]\\n")
+                                    .append(competency.validationTests.joinToString { it.outcome.name }).append("]\n")
                             }
                         }
                     }
                     if (result.plan.steps.isNotEmpty()) {
-                        append("Étapes ordonnées :\\n")
+                        append("Étapes ordonnées :\n")
                         result.plan.steps.take(8).forEach { step ->
                             append(step.order).append(". ").append(step.title).append(" — ")
-                                .append(step.description.take(260)).append("\\n")
+                                .append(step.description.take(260)).append("\n")
                         }
                     }
                     if (result.plan.requiredToolsAndResources.isNotEmpty()) {
                         append("Ressources / outils : ")
-                            .append(result.plan.requiredToolsAndResources.take(12).joinToString("; ")).append("\\n")
+                            .append(result.plan.requiredToolsAndResources.take(12).joinToString("; ")).append("\n")
                     }
                     if (result.plan.requiredKnowledge.isNotEmpty()) {
                         append("Savoirs théoriques : ")
-                            .append(result.plan.requiredKnowledge.take(12).joinToString("; ")).append("\\n")
+                            .append(result.plan.requiredKnowledge.take(12).joinToString("; ")).append("\n")
                     }
                     if (result.plan.spatialAndQuantitativeConstraints.isNotEmpty()) {
                         append("Primitives spatiales / quantitatives : ")
-                            .append(result.plan.spatialAndQuantitativeConstraints.take(12).joinToString("; ")).append("\\n")
+                            .append(result.plan.spatialAndQuantitativeConstraints.take(12).joinToString("; ")).append("\n")
                     }
                     if (result.plan.safetyRisksAndPrecautions.isNotEmpty()) {
                         append("Risques / précautions : ")
-                            .append(result.plan.safetyRisksAndPrecautions.take(12).joinToString("; ")).append("\\n")
+                            .append(result.plan.safetyRisksAndPrecautions.take(12).joinToString("; ")).append("\n")
                     }
                     append("GUIDANCE_ONLY_UNAPPROVED — compétences DRAFT / NOT_RUN. Aucune exécution physique autorisée.")
                 }.take(8_000)
