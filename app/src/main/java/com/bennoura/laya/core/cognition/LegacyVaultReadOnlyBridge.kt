@@ -62,11 +62,11 @@ private class BundledLegacyMemoryFtsReadOnlyRowReader : LegacyMemoryFtsReadOnlyR
 
 public class LegacyVaultReadOnlyBridge(
     private val zoneId: ZoneId,
-    private val config: LegacyVaultReadOnlyBridgeConfig = LegacyVaultReadOnlyBridgeConfig(),
     private val evaluator: LegacyVaultComparativeEvaluator = LegacyVaultComparativeEvaluator(
         LegacyMemoryTraceMapper(zoneId)
     ),
-    private val rowReader: LegacyMemoryFtsReadOnlyRowReader = BundledLegacyMemoryFtsReadOnlyRowReader()
+    private val rowReader: LegacyMemoryFtsReadOnlyRowReader = BundledLegacyMemoryFtsReadOnlyRowReader(),
+    private val config: LegacyVaultReadOnlyBridgeConfig = LegacyVaultReadOnlyBridgeConfig()
 ) {
 
     public fun evaluate(
