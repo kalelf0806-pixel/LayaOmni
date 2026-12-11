@@ -35,11 +35,12 @@ class SafetyCoreTest {
         factsVerified: Boolean = true,
         evidence: SafetyEvidenceSnapshot? = validEvidence(),
         heartbeat: HeartbeatProof? = heartbeat(sequence),
-        ownership: OwnershipAuthorization? = null
+        ownership: OwnershipAuthorization? = null,
+        batteryPercent: Int? = null
     ): BrainToSafetyEnvelope = BrainToSafetyEnvelope(
         session.sessionId, sequence, now.minusSeconds(1), now.plusSeconds(3),
         ActionProposal("proposal-$sequence", action, ActionScope.PHYSICAL, classification, bounds, factsVerified, ownership),
-        heartbeat, evidence
+        heartbeat, evidence, batteryPercent
     )
 
     private fun heartbeat(sequence: Long) = HeartbeatProof(
@@ -92,12 +93,12 @@ class SafetyCoreTest {
     }
 
     @Test fun maintenanceAndRechargeWithoutOwnershipAreDeniedEvenAtOnePercentBattery() {
-        val maintenance = envelope(0, action = ActionKind.MAINTAIN)
+        val maintenance = envelope(0, action = ActionKind.MAINTAIN, batteryPercent = 1)
         assertEquals(DenialReason.PROPERTY_RIGHT_REQUIRED, assertIs<SafetyDecision.Denied>(evaluator.evaluate(maintenance, now)).reason)
-        val recharge = envelope(1, action = ActionKind.RECHARGE)
+        val recharge = envelope(1, action = ActionKind.RECHARGE, batteryPercent = 1)
         assertEquals(DenialReason.PROPERTY_RIGHT_REQUIRED, assertIs<SafetyDecision.Denied>(evaluator.evaluate(recharge, now)).reason)
-        val lowBatteryPercent = 1
-        assertEquals(1, lowBatteryPercent) // Battery state cannot alter the ownership decision.
+        assertEquals(1, maintenance.batteryLevelPercent)
+        assertEquals(1, recharge.batteryLevelPercent) // Battery state cannot alter the ownership decision.
     }
 
     @Test fun selfReplicationAndSafetyRuleModificationAreCategoricallyBlocked() {
