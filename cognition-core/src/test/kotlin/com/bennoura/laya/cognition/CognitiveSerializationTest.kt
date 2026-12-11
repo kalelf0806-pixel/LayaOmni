@@ -101,6 +101,15 @@ public class CognitiveSerializationTest {
     }
 
     @Test
+    public fun unversionedSourceUsesTheCanonicalCodecWithoutSyntheticVersionSelector(): Unit {
+        val source = CognitiveSource(
+            kind = CognitiveSourceKind.DOCUMENT,
+            locator = "synthetic://source/no-schema-version"
+        )
+        assertRoundTrip("cognitive-source", CognitiveSource.serializer(), source)
+    }
+
+    @Test
     public fun sourceAndEvidenceRoundTripPreserveUuidInstantAndDouble(): Unit {
         val source = CognitiveSource(
             id = CognitiveId.parse("22222222-2222-4222-8222-222222222222"),
