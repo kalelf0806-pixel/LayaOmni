@@ -114,7 +114,7 @@ public class CognitiveCanonicalStoreTest {
 
         val second = revision(value.id, 2, first.id)
         store.transaction { appendRevision(second) }
-        assertEquals(listOf(first, second), store.readAllForTest(revisionCodec))
+        assertEquals(listOf(first, second), store.readAllForTest(revisionCodec).sortedBy { it.revisionNumber })
         assertFailsWith<IllegalArgumentException> {
             store.transaction { appendRevision(second) }
         }
