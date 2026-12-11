@@ -325,10 +325,16 @@ public enum class HumanAccessState { ACTIVE, EMERGENCY_STOPPED }
 public enum class HumanProtectedOperation { REARM, TRUST_CIRCLE_CHANGE, FACTOR_REENROLLMENT }
 
 public data class LocalAuthenticationProof(
+    val authorityReference: String,
+    val credentialProofReference: String,
     val factorFamilies: Set<HumanFactorFamily>,
     val authenticatedAt: Instant,
     val localPresenceConfirmed: Boolean
-)
+) {
+    init {
+        require(authorityReference.isNotBlank() && credentialProofReference.isNotBlank())
+    }
+}
 
 public data class ShamirRecoveryRequest(
     val shareIndexes: Set<Int>,
@@ -345,6 +351,11 @@ public class LimitedReenrollmentAuthority internal constructor(
     val permittedOperation: HumanProtectedOperation = HumanProtectedOperation.FACTOR_REENROLLMENT
 )
 
+public fun interface HumanAuthorityVerifier {
+    /** Verifies root/delegate identity, factor independence and operation permissions locally. */
+    public fun verify(proof: LocalAuthenticationProof, operation: HumanProtectedOperation): Boolean
+}
+
 public fun interface OfflineShamirRecoveryVerifier {
     /** Adapter verifies actual 2-of-3 shares offline; share bytes never enter this module. */
     public fun verify(request: ShamirRecoveryRequest): Boolean
@@ -352,7 +363,8 @@ public fun interface OfflineShamirRecoveryVerifier {
 
 /** Offline human-governance state machine. Remote wake is categorically unsupported. */
 public class HumanAccessController(
-    private val recoveryVerifier: OfflineShamirRecoveryVerifier
+    private val recoveryVerifier: OfflineShamirRecoveryVerifier,
+    private val authorityVerifier: HumanAuthorityVerifier
 ) {
     private var state: HumanAccessState = HumanAccessState.ACTIVE
 
@@ -374,7 +386,7 @@ public class HumanAccessController(
     ): Boolean {
         if (!proof.localPresenceConfirmed || proof.factorFamilies.size < 3) return false
         if (operation == HumanProtectedOperation.REARM && state != HumanAccessState.EMERGENCY_STOPPED) return false
-        return true
+        return authorityVerifier.verify(proof, operation)
     }
 
     @Synchronized
