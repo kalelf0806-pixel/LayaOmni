@@ -147,9 +147,16 @@ class UnifiedAiRouter(
         // la Passe 1 (décision) est déjà faite par l'appelant si `decision`
         // est fourni, sinon elle est calculée ici. Aucune détection par
         // mot-clé/regex : l'intention vient du modèle décisionnel.
-        val dec = if (decision != null) decision else if (enableOrchestrator && !jsonOutput && hintQ.isNotBlank() && mode == AiMode.FAST_ECONOMY) {
+        val modelDecision = if (decision != null) decision else if (enableOrchestrator && !jsonOutput && hintQ.isNotBlank() && mode == AiMode.FAST_ECONOMY) {
             runCatching { decide(hintQ, routableTools, hasAttachments) }.getOrNull()
         } else null
+        // Never dispatch a math skill merely because the model copied a prompt example.
+        // Apply the same guard to supplied decisions and decisions produced locally or in Cloud.
+        val dec = modelDecision?.let { candidate ->
+            if (candidate.skillId == "math_calc" && !isExplicitMathRequest(hintQ)) {
+                candidate.copy(nature = ModelNature.TEXT_CHAT, skillId = null, cleanArg = null, preSkillId = null)
+            } else candidate
+        }
 
         if (mode == AiMode.OFFLINE_LOCAL || globalMode == ExecutionMode.LOCAL_ONLY) {
             onProgress?.invoke("Pipeline Local Gemma 4...")
@@ -1224,6 +1231,12 @@ class UnifiedAiRouter(
         }
         out.joinToString("\n").take(4000)
     }.getOrDefault("")
+
+    private fun isExplicitMathRequest(query: String): Boolean {
+        if (query.any { it in '0'..'9' }) return true
+        return Regex("""(?i)\\b(calcul\\w*|combien|racine|sqrt|sin|cos|tan|log|pi)\\b|%""")
+            .containsMatchIn(query)
+    }
 
     private suspend fun runLocal(sys: String, prompt: String, keepConv: Boolean, media: List<MultimodalMedia>): Result<RouterResponse> {
         val localAtts = media.mapNotNull { m ->
