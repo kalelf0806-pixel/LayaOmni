@@ -95,10 +95,10 @@ class SqliteKnowledgeRepositoriesTest {
     @Test
     fun malformedRomeJsonFailsClosedInsteadOfSilentlyDroppingSafetyMetadata() {
         val connection = romeDatabase()
-        val repository = SqliteRomeRepository(SqliteReadOnlyDatabase(connection))
         connection.createStatement().use { statement ->
             statement.executeUpdate("UPDATE metiers SET contextes_json = '{' WHERE code_rome = 'M1805'")
         }
+        val repository = SqliteRomeRepository(SqliteReadOnlyDatabase(connection))
         assertFailsWith<IllegalArgumentException> {
             repository.occupationByCode("M1805", Instant.parse("2026-12-11T12:00:00Z"))
         }
