@@ -175,7 +175,7 @@ public class LoterreThesaurusImporter(
     private fun extractNodes(root: JsonElement): List<JsonObject> {
         val candidate = when (root) {
             is JsonArray -> root
-            is JsonObject -> root["@graph"] ?: root["graph"] ?: root["concepts"] ?: root
+            is JsonObject -> root["@graph"] ?: root["graph"] ?: root["concepts"] ?: root["noeuds"] ?: root
             else -> throw LoterreImportException("The terminology graph root must be an object or array")
         }
         val values = when (candidate) {
@@ -300,7 +300,7 @@ public class LoterreThesaurusImporter(
 
     private fun metadataValues(element: JsonElement?): List<String> = when (element) {
         null -> emptyList()
-        is JsonArray -> element.flatMap(::metadataValues).distinct().sorted()
+        is JsonArray -> element.flatMap(::metadataValues)
         is JsonPrimitive -> if (element.isString && element.content.isNotBlank()) {
             listOf(element.content)
         } else listOf(element.toString())
