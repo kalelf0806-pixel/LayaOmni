@@ -143,10 +143,10 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     // ------------------------------------------------------------------
 
     /** Fichier de clé en clair -> clé du coffre. `multi` = plusieurs tokens par fichier. */
-    private val keyImportMap: List<Triple<String, String, Boolean>> = listOf(
-        Triple("groq.txt", "groq_key", false),
-        Triple("openrouter.txt", "openrouter_key", false),
-        Triple("here.txt", "here_api_key", false),
+    private val keyImportMap: List<Pair<String, String>> = listOf(
+        "groq.txt" to "groq_key",
+        "openrouter.txt" to "openrouter_key",
+        "here.txt" to "here_api_key",
     )
 
     private fun readKeyLinesFromDir(dir: File, fileName: String): List<String> = runCatching {
@@ -169,7 +169,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
      *   de `Download/Sauvegarde_pour_Laya/Keys/` (auto-restauration).
      * - `onlyIfAbsent = true` : une clé déjà présente dans le coffre
      *   n'est jamais écrasée (la sauvegarde ne fait que combler les
-     *   manques) ; les clés multi-tokens (HF, Gemini) sont fusionnées
+     *   manques) ; les clés Gemini sont fusionnées
      *   par union, sans doublon.
      */
     private fun importKeysFromKeysDir(
@@ -180,27 +180,15 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         val imported = mutableListOf<String>()
         val wiped = mutableListOf<String>()
         if (!dir.exists()) return SecretImportReport()
-        for ((fileName, vaultKey, multi) in keyImportMap) {
+        for ((fileName, vaultKey) in keyImportMap) {
             val lines = readKeyLinesFromDir(dir, fileName)
             if (lines.isEmpty()) continue
-            if (multi) {
-                val tokens = lines.flatMap { it.split(Regex("[,;\\s]+")) }
-                    .map { it.trim() }.filter { it.isNotBlank() }
-                val merged = (getSecret(vaultKey).orEmpty()
-                    .split(Regex("[,;\\r\\n\\s]+")).map { it.trim() }.filter { it.isNotBlank() } + tokens)
-                    .distinct()
-                if (merged.isNotEmpty()) {
-                    putSecret(vaultKey, merged.joinToString(","))
-                    imported += vaultKey
-                }
-            } else {
-                if (onlyIfAbsent && hasSecret(vaultKey)) continue
-                val value = lines.firstOrNull().orEmpty()
-                if (value.isNotBlank()) {
-                    // Un fichier déposé explicitement fait foi (rotation de clé).
-                    putSecret(vaultKey, value)
-                    imported += vaultKey
-                }
+            if (onlyIfAbsent && hasSecret(vaultKey)) continue
+            val value = lines.firstOrNull().orEmpty()
+            if (value.isNotBlank()) {
+                // Un fichier déposé explicitement fait foi (rotation de clé).
+                putSecret(vaultKey, value)
+                imported += vaultKey
             }
             if (wipe) {
                 // Effacement sécurisé du fichier en clair, que l'import ait réussi ou non.
