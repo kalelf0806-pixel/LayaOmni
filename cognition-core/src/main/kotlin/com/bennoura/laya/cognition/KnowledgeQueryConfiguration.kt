@@ -188,13 +188,15 @@ public data class LexiqueImportConfig(
     init {
         require(defaultLanguageTag.isNotBlank())
         require(maximumLineLength > 0)
+        require(maximumJsonCharacters > 0)
     }
 }
 
 public data class RomeImportConfig(
     public val occupationBaseUri: String = "https://candidat.francetravail.fr/metierscope/fiche-metier/",
     public val occupationCodePattern: Regex = Regex("[A-Z][0-9]{4,5}"),
-    public val maximumLineLength: Int = 1_048_576
+    public val maximumLineLength: Int = 1_048_576,
+    public val maximumJsonCharacters: Int = 67_108_864
 ) {
     init {
         val uri = runCatching { java.net.URI.create(occupationBaseUri) }.getOrNull()
