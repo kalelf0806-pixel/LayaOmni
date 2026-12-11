@@ -7,13 +7,13 @@ import kotlinx.coroutines.coroutineScope
 /** Détection fondée uniquement sur les termes réellement présents dans les résumés du corpus. */
 object ScienceDisciplineDetector {
     private val signals = linkedMapOf(
-        "Mathématiques" to Regex("""\\b(mathématique|algèbre|équation|théorème|optimisation|statistique|probabilité|numérique)\\w*""", RegexOption.IGNORE_CASE),
-        "Physique / Astrophysique" to Regex("""\\b(physique|quantique|relativité|astrophysique|particule|champ électromagnétique|mécanique)\\w*""", RegexOption.IGNORE_CASE),
-        "Thermodynamique" to Regex("""\\b(thermodynamique|thermique|chaleur|entropie|dissipation|conduction|convection)\\w*""", RegexOption.IGNORE_CASE),
-        "Électronique / Informatique" to Regex("""\\b(électronique|semi-conducteur|puce|processeur|informatique|algorithme|réseau|architecture)\\w*""", RegexOption.IGNORE_CASE),
-        "Électrochimie / Matériaux" to Regex("""\\b(électrochimie|batterie|électrolyte|matériau|alliage|polymère|catalyse)\\w*""", RegexOption.IGNORE_CASE),
-        "Biologie / Médecine" to Regex("""\\b(biologie|cellule|protéine|génome|médecine|clinique|physiologie|biomédical)\\w*""", RegexOption.IGNORE_CASE),
-        "Robotique / Mécatronique" to Regex("""\\b(robotique|robot|actionneur|capteur|mécatronique|automatique|commande)\\w*""", RegexOption.IGNORE_CASE)
+        "Mathématiques" to Regex("""\b(mathématique|algèbre|équation|théorème|optimisation|statistique|probabilité|numérique)\w*""", RegexOption.IGNORE_CASE),
+        "Physique / Astrophysique" to Regex("""\b(physique|quantique|relativité|astrophysique|particule|champ électromagnétique|mécanique)\w*""", RegexOption.IGNORE_CASE),
+        "Thermodynamique" to Regex("""\b(thermodynamique|thermique|chaleur|entropie|dissipation|conduction|convection)\w*""", RegexOption.IGNORE_CASE),
+        "Électronique / Informatique" to Regex("""\b(électronique|semi-conducteur|puce|processeur|informatique|algorithme|réseau|architecture)\w*""", RegexOption.IGNORE_CASE),
+        "Électrochimie / Matériaux" to Regex("""\b(électrochimie|batterie|électrolyte|matériau|alliage|polymère|catalyse)\w*""", RegexOption.IGNORE_CASE),
+        "Biologie / Médecine" to Regex("""\b(biologie|cellule|protéine|génome|médecine|clinique|physiologie|biomédical)\w*""", RegexOption.IGNORE_CASE),
+        "Robotique / Mécatronique" to Regex("""\b(robotique|robot|actionneur|capteur|mécatronique|automatique|commande)\w*""", RegexOption.IGNORE_CASE)
     )
 
     fun detect(corpus: String): List<String> =
@@ -80,7 +80,7 @@ class ScienceExpertDebateOrchestrator(
                     async {
                         val own = round1.first { it.discipline == expert.discipline }
                         val peers = round1.filterNot { it.discipline == expert.discipline }
-                            .joinToString("\\n\\n") { "### ${it.discipline} (clé #${it.keyIndex + 1})\\n${it.text}" }
+                            .joinToString("\n\n") { "### ${it.discipline} (clé #${it.keyIndex + 1})\n${it.text}" }
                         val prompt = """
                             Tu es l'expert de discipline : ${expert.discipline}.
                             Même modèle pour tous les experts : $modelId. Tu es épinglé à la clé #${expert.pinnedKeyIndex + 1}.
@@ -124,21 +124,21 @@ class ScienceExpertDebateOrchestrator(
             Sépare strictement faits, interprétations et hypothèses. N'affirme aucune validation expérimentale non présente dans le corpus.
             DISCIPLINES : ${experts.joinToString { it.discipline }}
             ANALYSES DU TOUR 1 :
-            ${round1.joinToString("\\n\\n") { "### ${it.discipline} [clé #${it.keyIndex + 1}]\\n${it.text}" }}
+            ${round1.joinToString("\n\n") { "### ${it.discipline} [clé #${it.keyIndex + 1}]\n${it.text}" }}
             CONFRONTATIONS DU TOUR 2 :
-            ${round2.joinToString("\\n\\n") { "### ${it.discipline} [clé #${it.keyIndex + 1}]\\n${it.text}" }}
+            ${round2.joinToString("\n\n") { "### ${it.discipline} [clé #${it.keyIndex + 1}]\n${it.text}" }}
         """.trimIndent()
         val final = aiRouter.generatePinned(arbitrationPrompt, modelId, experts.first().pinnedKeyIndex, temperature = 0.15)
             .getOrThrow()
 
         buildString {
-            append("Modèle commun : ").append(modelId).append("\\n")
-            append("Experts : ").append(experts.joinToString { "${it.discipline} (clé #${it.pinnedKeyIndex + 1})" }).append("\\n\\n")
-            append("## Tour 1 — Analyses disciplinaires isolées\\n")
-            round1.forEach { append("### ").append(it.discipline).append("\\n").append(it.text).append("\\n\\n") }
-            append("## Tour 2 — Confrontations croisées\\n")
-            round2.forEach { append("### ").append(it.discipline).append("\\n").append(it.text).append("\\n\\n") }
-            append("## Tour 3 — Arbitrage et pistes sûres\\n").append(final.text)
+            append("Modèle commun : ").append(modelId).append("\n")
+            append("Experts : ").append(experts.joinToString { "${it.discipline} (clé #${it.pinnedKeyIndex + 1})" }).append("\n\n")
+            append("## Tour 1 — Analyses disciplinaires isolées\n")
+            round1.forEach { append("### ").append(it.discipline).append("\n").append(it.text).append("\n\n") }
+            append("## Tour 2 — Confrontations croisées\n")
+            round2.forEach { append("### ").append(it.discipline).append("\n").append(it.text).append("\n\n") }
+            append("## Tour 3 — Arbitrage et pistes sûres\n").append(final.text)
         }
     }
 
