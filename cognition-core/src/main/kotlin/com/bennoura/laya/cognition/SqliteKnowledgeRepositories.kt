@@ -485,29 +485,6 @@ public class SqliteRomeRepository(
         val sectors = linkedSetOf<String>()
         val mobilities = linkedSetOf<String>()
         val risks = linkedSetOf<String>()
-        val labelKeys = setOf("libelle", "label", "intitule", "nom", "description", "texte", "detail")
-        val idKeys = setOf(
-            "code_ogr", "codeogr", "competence_id", "id_competence", "savoir_id", "id_savoir",
-            "context_id", "id_context", "contexte_id", "id_contexte"
-        )
-
-        fun category(path: String): String = when (column) {
-            RomeJsonColumn.COMPETENCIES -> when {
-                path.contains("ressource") || path.contains("outil") ||
-                    path.contains("materiel") || path.contains("equipement") -> "resource"
-                path.contains("savoir") && !path.contains("savoir_faire") &&
-                    !path.contains("savoir-faire") -> "knowledge"
-                path.contains("compet") || path.contains("savoir_faire") ||
-                    path.contains("savoir-faire") -> "competency"
-                else -> "other"
-            }
-            RomeJsonColumn.CONTEXTS -> if (listOf(
-                "risque", "danger", "exposition", "contrainte", "securite"
-            ).any(path::contains)) "risk" else "context"
-            RomeJsonColumn.SECTORS -> "sector"
-            RomeJsonColumn.MOBILITIES -> "mobility"
-        }
-
         fun addValue(target: String, value: String) {
             val clean = value.trim().takeIf(String::isNotBlank) ?: return
             when (target) {
@@ -522,21 +499,19 @@ public class SqliteRomeRepository(
 
         fun walk(element: JsonElement, path: String) {
             val normalizedPath = LexicalTokenPolicy.normalize(path).replace(' ', '_')
-            val target = category(normalizedPath)
+            val target = jsonCategory(column, normalizedPath)
             when (element) {
                 is JsonObject -> {
                     val normalizedKeys = element.keys.associateBy {
                         LexicalTokenPolicy.normalize(it).replace(' ', '_')
                     }
-                    val id = idKeys.firstNotNullOfOrNull { key ->
+                    val id = JSON_ID_KEYS.firstNotNullOfOrNull { key ->
                         normalizedKeys[key]?.let { element[it]?.jsonLongOrNull() }
                     }
-                    val label = listOf("libelle", "label", "intitule", "nom", "texte", "description", "detail")
-                        .firstNotNullOfOrNull { key ->
+                    val label = JSON_LABEL_PRIORITY.firstNotNullOfOrNull { key ->
                             normalizedKeys[key]?.let { element[it]?.jsonText() }
                         }
-                    val description = listOf("definition", "description", "detail")
-                        .firstNotNullOfOrNull { key ->
+                    val description = JSON_DESCRIPTION_PRIORITY.firstNotNullOfOrNull { key ->
                             normalizedKeys[key]?.let { element[it]?.jsonText() }
                         }
                     if (target == "competency" && (id != null || label != null)) {
@@ -551,7 +526,8 @@ public class SqliteRomeRepository(
                         addValue(target, label)
                     }
                     element.forEach { (key, value) ->
-                        if (key.lowercase() !in labelKeys && key.lowercase() !in idKeys) {
+                        val normalizedKey = LexicalTokenPolicy.normalize(key).replace(' ', '_')
+                        if (normalizedKey !in JSON_LABEL_KEYS && normalizedKey !in JSON_ID_KEYS) {
                             walk(value, path + "/" + key.lowercase())
                         }
                     }
@@ -582,6 +558,34 @@ public class SqliteRomeRepository(
             mobilities = mobilities.toList(),
             risks = risks.toList()
         )
+    }
+
+    private fun jsonCategory(column: RomeJsonColumn, path: String): String = when (column) {
+        RomeJsonColumn.COMPETENCIES -> when {
+            path.contains("ressource") || path.contains("outil") ||
+                path.contains("materiel") || path.contains("equipement") -> "resource"
+            path.contains("savoir") && !path.contains("savoir_faire") -> "knowledge"
+            path.contains("compet") || path.contains("savoir_faire") -> "competency"
+            else -> "other"
+        }
+        RomeJsonColumn.CONTEXTS -> if (RISK_PATH_SEGMENTS.any(path::contains)) "risk" else "context"
+        RomeJsonColumn.SECTORS -> "sector"
+        RomeJsonColumn.MOBILITIES -> "mobility"
+    }
+
+    private companion object {
+        val JSON_LABEL_KEYS: Set<String> = setOf(
+            "libelle", "label", "intitule", "nom", "description", "texte", "detail"
+        )
+        val JSON_LABEL_PRIORITY: List<String> =
+            listOf("libelle", "label", "intitule", "nom", "texte", "description", "detail")
+        val JSON_DESCRIPTION_PRIORITY: List<String> = listOf("definition", "description", "detail")
+        val JSON_ID_KEYS: Set<String> = setOf(
+            "code_ogr", "codeogr", "competence_id", "id_competence", "savoir_id", "id_savoir",
+            "context_id", "id_context", "contexte_id", "id_contexte"
+        )
+        val RISK_PATH_SEGMENTS: List<String> =
+            listOf("risque", "danger", "exposition", "contrainte", "securite")
     }
 
     private fun stableLong(value: String): Long =
