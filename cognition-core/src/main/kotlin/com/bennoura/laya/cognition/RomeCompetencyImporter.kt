@@ -14,6 +14,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.contentOrNull
 
+private data class RomeSkill(
+    val name: String,
+    val description: String,
+    val method: String
+)
+
 /** One imported ROME occupation and its strictly non-executable competency drafts. */
 public data class RomeImportedOccupation(
     public val romeCode: String,
@@ -147,7 +153,7 @@ public class RomeCompetencyImporter(
             ?: error("ROME title is missing")
         val definition = row.string("definition", "définition", "description")
             ?: error("ROME definition is missing")
-        val skills = row.strings("savoir_faire", "savoirFaire", "savoir-faire", "skills", "competences")
+        val skills = row.skills("savoir_faire", "savoirFaire", "savoir-faire", "skills", "competences")
         val knowledge = row.strings("savoirs", "savoir", "knowledge")
         val tools = row.strings("outils", "ressources", "tools", "resources")
         val contexts = row.strings("contextes", "environnements", "contexts")
@@ -170,7 +176,7 @@ public class RomeCompetencyImporter(
             .orEmpty()
         return createOccupation(
             code, title, definition,
-            split("savoir_faire", "skills"),
+            split("savoir_faire", "skills").map { RomeSkill(it, it, it) },
             split("savoirs", "knowledge"),
             split("outils", "ressources", "tools"),
             split("contextes", "contexts"),
@@ -183,7 +189,7 @@ public class RomeCompetencyImporter(
         rawCode: String,
         title: String,
         definition: String,
-        skills: List<String>,
+        skills: List<RomeSkill>,
         knowledge: List<String>,
         tools: List<String>,
         contexts: List<String>,
@@ -202,15 +208,15 @@ public class RomeCompetencyImporter(
             definitions = mapOf("fr" to definition.trim()),
             externalUris = mapOf("rome" to uri)
         )
-        val distinctSkills = skills.map(String::trim).filter(String::isNotEmpty).distinct()
+        val distinctSkills = skills.filter { it.name.isNotBlank() }.distinctBy { it.name }
         val competencies = distinctSkills.mapIndexed { index, skill ->
-            val id = stableId("rome:competency:$code:$index:$skill")
+            val id = stableId("rome:competency:$code:$index:${skill.name}")
             CognitiveCompetency(
                 id = id,
-                name = skill,
+                name = skill.name,
                 domain = "ROME:$code",
-                description = skill,
-                method = skill,
+                description = skill.description,
+                method = skill.method,
                 preconditions = contexts,
                 requiredResources = tools,
                 risks = risks,
@@ -241,6 +247,30 @@ public class RomeCompetencyImporter(
                 else -> null
             }
         } }
+
+    private fun JsonObject.skills(vararg names: String): List<RomeSkill> {
+        val element = names.firstNotNullOfOrNull { this[it] } ?: return emptyList()
+        return when (element) {
+            is JsonPrimitive -> element.contentOrNull?.split("||", "|", "\\n")
+                ?.map(String::trim)?.filter(String::isNotEmpty)
+                ?.map { RomeSkill(it, it, it) }.orEmpty()
+            is JsonArray -> element.mapNotNull { item ->
+                when (item) {
+                    is JsonPrimitive -> item.contentOrNull?.takeIf(String::isNotBlank)
+                        ?.let { RomeSkill(it, it, it) }
+                    is JsonObject -> {
+                        val name = item.string("intitule", "intitulé", "nom", "label", "name", "titre")
+                        val description = item.string("description", "definition", "définition", "detail") ?: name
+                        val method = item.string("methode", "method", "mise_en_oeuvre", "modalites") ?: description
+                        if (name == null || description == null || method == null) null
+                        else RomeSkill(name, description, method)
+                    }
+                    else -> null
+                }
+            }
+            else -> emptyList()
+        }
+    }
 
     private fun JsonObject.strings(vararg names: String): List<String> {
         val element = names.firstNotNullOfOrNull { this[it] } ?: return emptyList()
