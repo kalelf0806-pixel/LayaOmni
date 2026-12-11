@@ -239,6 +239,12 @@ public class CanonicalCognitiveCodec<T>(
  * points explicit and prevent callers from accidentally omitting that selector.
  */
 public object CanonicalCognitiveCodecs {
+    public fun forSource(): CanonicalCognitiveCodec<CognitiveSource> =
+        CanonicalCognitiveCodec("cognitive-source", CognitiveSource.serializer())
+
+    public fun forEvidence(): CanonicalCognitiveCodec<CognitiveEvidence> =
+        CanonicalCognitiveCodec("cognitive-evidence", CognitiveEvidence.serializer())
+
     public fun forClaim(): CanonicalCognitiveCodec<CognitiveClaim> =
         CanonicalCognitiveCodec("cognitive-claim", CognitiveClaim.serializer()) { it.schemaVersion }
 
