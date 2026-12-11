@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import androidx.lifecycle.*
 import com.bennoura.laya.core.agent.CapitalizationCandidate
 import com.bennoura.laya.core.agent.CognitiveEvent
@@ -600,7 +602,7 @@ $transcript"""
         val outFile = ephemeralFileFor("${sanitizeFileName(originalName).substringBeforeLast('.')}.jpg")
         try {
             val w = bmp.width; val h = bmp.height
-            val finalBmp = if (maxOf(w, h) > 1280) { val r = 1280f / maxOf(w, h); Bitmap.createScaledBitmap(bmp, (w * r).toInt().coerceAtLeast(1), (h * r).toInt().coerceAtLeast(1), true) } else bmp
+            val finalBmp = if (maxOf(w, h) > 1280) { val r = 1280f / maxOf(w, h); bmp.scale((w * r).toInt().coerceAtLeast(1), (h * r).toInt().coerceAtLeast(1), true) } else bmp
             FileOutputStream(outFile).use { out -> finalBmp.compress(Bitmap.CompressFormat.JPEG, 78, out) }
             if (finalBmp !== bmp) finalBmp.recycle()
         } finally { bmp.recycle() }
@@ -1169,7 +1171,7 @@ $transcript"""
     fun purgeRamAndTemp() { c.localGemma.unload(); c.voiceEngine.stopAndRelease(); c.storageGuard.cleanOrphanedTempFiles(); System.gc(); _hwReport.value = c.hardwareProfiler.inspect(); _statusMessage.value = "RAM libérée." }
     fun clearStatus() { _statusMessage.value = null }
     fun openFile(context: Context, path: String, mime: String) { val f = File(path); if (f.exists()) runCatching { val u = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f); context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } }
-    fun openUrl(context: Context, url: String) { if (url.isNotBlank()) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+    fun openUrl(context: Context, url: String) { if (url.isNotBlank()) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } }
     fun copyText(context: Context, label: String, text: String) { (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, text)); _statusMessage.value = "$label copié !" }
     override fun onCleared() { super.onCleared(); clearAllPendingAttachments() }
     companion object { fun factory(container: AppContainer, context: Context) = object : ViewModelProvider.Factory { @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = LayaViewModel(container, context.applicationContext) as T } }
