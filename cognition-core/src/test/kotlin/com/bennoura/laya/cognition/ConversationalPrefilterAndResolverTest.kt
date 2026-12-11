@@ -85,6 +85,7 @@ class ConversationalPrefilterAndResolverTest {
         assertTrue(result.plan.requiredToolsAndResources.contains("pompe d'irrigation"))
         assertTrue(result.plan.requiredKnowledge.contains("Hydraulique agricole"), "requiredKnowledge=${result.plan.requiredKnowledge}; conceptDefinitions=${result.occupations.single().concept.definitions}")
         assertTrue(result.plan.safetyRisksAndPrecautions.contains("Risque électrique en milieu humide"))
+        assertTrue(result.plan.steps.any { it.preconditions.contains("Serre agricole") })
         assertTrue(result.plan.spatialAndQuantitativeConstraints.any { it.primitiveId == "ABOVE" })
         assertEquals(ExecutionReadinessStatus.GUIDANCE_ONLY_UNAPPROVED, result.plan.executionReadiness)
         result.occupations.flatMap { it.competencies }.forEach { competency ->
@@ -170,7 +171,7 @@ class ConversationalPrefilterAndResolverTest {
                     "acces_metier" to null, "transition_eco" to null, "transition_num" to null,
                     "transition_demo" to null, "emploi_reglemente" to null, "emploi_cadre" to null,
                     "competences_json" to """{"competences":[{"code_ogr":11,"libelle":"Utiliser une pompe","outils":["pompe d'irrigation"]}],"savoirs":[{"code_ogr":22,"libelle":"Hydraulique agricole"}]}""",
-                    "contextes_json" to """{"risques":["Risque électrique en milieu humide"],"libelle":"Travail extérieur"}""",
+                    "contextes_json" to """{"risques":["Risque électrique en milieu humide"],"libelle":"Travail extérieur","contextes":[{"code_ogr":33}]}""",
                     "secteurs_json" to "[]", "mobilites_json" to "[]")
             )
             if (sql.contains("FROM appellations")) return emptyList()
@@ -181,6 +182,9 @@ class ConversationalPrefilterAndResolverTest {
                     "transition_eco" to null, "transition_num" to null)
             )
             if (sql.contains("FROM savoirs")) return listOf(row("code_ogr" to 22L, "libelle" to "Hydraulique agricole"))
+            if (sql.contains("FROM contextes_travail")) return listOf(
+                row("code_ogr" to 33L, "libelle" to "Serre agricole", "type_contexte" to "milieu humide")
+            )
             return emptyList()
         }
 
