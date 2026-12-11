@@ -24,8 +24,8 @@ public data class SqliteRow(private val values: Map<String, Any?>) {
     }
     public fun double(column: String): Double? = when (val value = values[column]) {
         null -> null
-        is Number -> value.toDouble()
-        else -> value.toString().toDoubleOrNull()
+        is Number -> value.toDouble().takeIf { it.isFinite() }
+        else -> value.toString().toDoubleOrNull()?.takeIf { it.isFinite() }
     }
 }
 
@@ -75,7 +75,7 @@ public class SqliteReadOnlyDatabase(private val port: SqliteReadOnlyQueryPort) :
         ): SqliteReadOnlyDatabase {
             val absolute = path.toAbsolutePath().normalize()
             require(absolute.toFile().isFile) { "SQLite database does not exist: " + absolute }
-            val connection = DriverManager.getConnection("jdbc:sqlite:file:" + absolute + "?mode=ro")
+            val connection = DriverManager.getConnection("jdbc:sqlite:" + absolute.toUri().toASCIIString() + "?mode=ro")
             return try {
                 SqliteReadOnlyDatabase(JdbcSqliteReadOnlyQueryPort(connection, closeConnection = true, config = config))
             } catch (failure: Throwable) {
