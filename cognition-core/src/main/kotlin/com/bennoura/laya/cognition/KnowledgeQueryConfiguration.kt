@@ -168,7 +168,8 @@ public data class LegacyVaultReadOnlyBridgeConfig(public val maximumRows: Int = 
 
 /** Explicit default source URI for the standalone ROME export importer. */
 public data class RomeImportConfig(
-    public val occupationBaseUri: String = "https://candidat.francetravail.fr/metierscope/fiche-metier/"
+    public val occupationBaseUri: String = "https://candidat.francetravail.fr/metierscope/fiche-metier/",
+    public val occupationCodePattern: Regex = Regex("[A-Z][0-9]{4,5}")
 ) {
     init {
         val uri = runCatching { java.net.URI.create(occupationBaseUri) }.getOrNull()
