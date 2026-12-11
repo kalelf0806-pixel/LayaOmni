@@ -1,5 +1,6 @@
 package com.bennoura.laya.cognition
 
+import java.net.URI
 import java.time.Instant
 
 public enum class InferenceMethod {
@@ -52,7 +53,7 @@ public data class CognitiveInference(
     val uncertainty: Double? = null,
     val cost: InferenceCost? = null,
     val status: InferenceValidationStatus = InferenceValidationStatus.UNVALIDATED,
-    val createdAt: Instant = Instant.now(),
+    val createdAt: Instant,
     val schemaVersion: Int = 1
 ) {
     init {
@@ -136,7 +137,7 @@ public data class MemoryEpisode(
     val objective: String? = null,
     val occurredAt: Instant,
     val acquiredAt: Instant? = null,
-    val recordedAt: Instant = Instant.now(),
+    val recordedAt: Instant,
     val evidenceIds: List<CognitiveId> = emptyList(),
     val actions: List<EpisodeAction> = emptyList(),
     val consequences: List<EpisodeConsequence> = emptyList(),
@@ -169,8 +170,9 @@ public data class CognitiveConcept(
             language.isNotBlank() && definition.isNotBlank()
         }) { "Concept definitions must have language tags and non-blank text" }
         require(externalUris.all { (provider, uri) ->
-            provider.isNotBlank() && uri.isNotBlank()
-        }) { "External concept references must have a provider and URI" }
+            provider.isNotBlank() && uri.isNotBlank() &&
+                runCatching { URI.create(uri).scheme != null }.getOrDefault(false)
+        }) { "External concept references must have a provider and a syntactically valid absolute URI" }
         require(schemaVersion > 0 && revision > 0) { "Concept versions must be positive" }
     }
 }
@@ -196,7 +198,7 @@ public data class RelationProvenance(
     val sourceId: CognitiveId,
     val evidenceId: CognitiveId? = null,
     val rationale: String? = null,
-    val recordedAt: Instant = Instant.now()
+    val recordedAt: Instant
 ) {
     init {
         require(rationale == null || rationale.isNotBlank()) {
