@@ -5,6 +5,7 @@ import com.bennoura.laya.cognition.IterativeKnowledgeResolver
 import com.bennoura.laya.cognition.SqliteLexiconRepository
 import com.bennoura.laya.cognition.SqliteReadOnlyDatabase
 import com.bennoura.laya.cognition.SqliteReadOnlyQueryPort
+import com.bennoura.laya.cognition.SafeFts5Query
 import com.bennoura.laya.cognition.SqliteRomeRepository
 import com.bennoura.laya.core.storage.StorageGuard
 import java.io.File
@@ -89,15 +90,12 @@ class CognitiveKnowledgeBridge(
     @Synchronized
     fun searchCognitionReference(query: String, limit: Int = 5): List<CognitionReferenceHit> {
         if (query.isBlank() || closed || !storageReady()) return emptyList()
-        val terms = FTS_TERM.findAll(query.take(MAX_QUERY_LENGTH)).map { it.value }.distinct().take(MAX_QUERY_TERMS).toList()
-        if (terms.isEmpty()) return emptyList()
+        val expressions = SafeFts5Query.candidates(query.take(MAX_QUERY_LENGTH), MAX_QUERY_TERMS)
+        if (expressions.isEmpty()) return emptyList()
         val root = runCatching(directory).getOrNull() ?: return emptyList()
         if (referenceDatabase == null) openCognitionReference(File(root, COGNITION_REFERENCE_FILE))
         val port = referenceDatabase ?: return emptyList()
         val boundedLimit = limit.coerceIn(1, MAX_REFERENCE_RESULTS)
-        val quotedTerms = terms.joinToString(" ") { "\\\"" + it + "\\\"" }
-        val andExpression = quotedTerms.replace(" ", " AND ")
-        val orExpression = quotedTerms.replace(" ", " OR ")
         fun execute(expression: String): List<CognitionReferenceHit> = port.query(
             "SELECT type_entite, titre, contenu FROM fts_cognition WHERE fts_cognition MATCH ? ORDER BY bm25(fts_cognition) ASC LIMIT ?",
             listOf(expression, boundedLimit)
@@ -105,8 +103,11 @@ class CognitiveKnowledgeBridge(
             val title = row.string("titre") ?: return@mapNotNull null
             CognitionReferenceHit(row.string("type_entite").orEmpty(), title, row.string("contenu").orEmpty())
         }
-        val strict = runCatching { execute(andExpression) }.getOrDefault(emptyList())
-        return if (strict.isNotEmpty() || terms.size == 1) strict else runCatching { execute(orExpression) }.getOrDefault(emptyList())
+        for (expression in expressions) {
+            val hits = runCatching { execute(expression) }.getOrDefault(emptyList())
+            if (hits.isNotEmpty()) return hits
+        }
+        return emptyList()
     }
 
     private fun openCognitionReference(file: File) {
@@ -194,7 +195,6 @@ class CognitiveKnowledgeBridge(
         private const val MAX_QUERY_LENGTH = 512
         private const val MAX_QUERY_TERMS = 12
         private const val MAX_REFERENCE_RESULTS = 50
-        private val FTS_TERM = Regex("[\\\\p{L}\\\\p{N}_]+")
         const val LEXICON_FILE = "lexicon_fr.db"
         const val ROME_FILE = "annuaire_rom.db"
     }
