@@ -45,8 +45,9 @@ public class FileBackedCognitiveCanonicalStore(
         lock.withLock {
             withFileLock {
                 if (Files.exists(normalizedStoreFile)) {
-                delegate.restoreBackup(readSnapshot(normalizedStoreFile))
-                storeInitialized = true
+                    delegate.restoreBackup(readSnapshot(normalizedStoreFile))
+                    storeInitialized = true
+                }
             }
         }
     }
