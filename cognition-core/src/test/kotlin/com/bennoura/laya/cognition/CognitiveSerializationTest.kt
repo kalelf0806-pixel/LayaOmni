@@ -114,9 +114,11 @@ public class CognitiveSerializationTest {
         val malformedEnvelopes = listOf(
             encoded.replaceFirst("\"formatVersion\":1", "\"formatVersion\":\"1\""),
             encoded.replaceFirst("\"objectType\":\"cognitive-claim\"", "\"objectType\":42"),
-            encoded.replaceFirst("\"schemaVersion\":1", "\"schemaVersion\":\"1\""),
-            encoded.replaceFirst("\"sha256\":\"", "\"sha256\":true,\"unused\":\""),
-            encoded.replaceFirst("\"schemaVersion\":1", "\"schemaVersion\":\"1\"")
+            encoded.replace(
+                "\"schemaVersion\":1,\"sha256\"",
+                "\"schemaVersion\":\"1\",\"sha256\""
+            ),
+            encoded.substringBefore("\"sha256\":") + "\"sha256\":true}"
         )
         malformedEnvelopes.forEach { malformed ->
             assertFailsWith<SerializationException> {
