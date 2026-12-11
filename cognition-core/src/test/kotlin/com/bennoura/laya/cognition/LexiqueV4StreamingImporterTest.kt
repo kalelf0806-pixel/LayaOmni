@@ -119,6 +119,22 @@ class LexiqueV4StreamingImporterTest {
     }
 
     @Test
+    fun headerBomIsIgnoredAndDuplicateNormalizedColumnsAreRejected() {
+        val records = importer.importLines(sequenceOf(
+            "\uFEFFforme\tlemme\tcgram",
+            "outil\toutil\tNOM"
+        )).records.toList()
+        assertEquals("outil", records.single().lemma)
+
+        assertFailsWith<IllegalArgumentException> {
+            importer.importLines(sequenceOf(
+                "forme\tforme\tcgram",
+                "outil\toutil\tNOM"
+            )).records.toList()
+        }
+    }
+
+    @Test
     fun malformedHeaderIsRejectedAndEmptyStreamProducesAnEmptyReport() {
         assertFailsWith<IllegalArgumentException> {
             importer.importLines(sequenceOf("forme\tlemme", "mot\tmot")).records.toList()
