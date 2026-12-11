@@ -21,7 +21,7 @@ class SafetyCoreTest {
     private val safeCommands = mutableListOf<SafeStateCommand>()
     private val accessController = HumanAccessController(
         OfflineShamirRecoveryVerifier { true },
-        HumanAuthorityVerifier { proof, _ -> proof.authorityReference == "root-authority" && proof.credentialProofReference == "verified-local-proof" }
+        HumanAuthorityVerifier { proof, _, at -> proof.authorityReference == "root-authority" && proof.credentialProofReference == "verified-local-proof" && !proof.authenticatedAt.isAfter(at) }
     )
     private val evaluator = SafetyCoreEvaluator(
         session, policy,
@@ -78,18 +78,18 @@ class SafetyCoreTest {
             "root-authority", "verified-local-proof",
             setOf(HumanFactorFamily.MEMORIAL, HumanFactorFamily.HARDWARE_TOKEN), now, true
         )
-        assertFalse(evaluator.rearmAfterEmergencyStop(two))
+        assertFalse(evaluator.rearmAfterEmergencyStop(two, now))
         assertEquals(HumanAccessState.EMERGENCY_STOPPED, accessController.currentState())
         val three = LocalAuthenticationProof(
             "root-authority", "verified-local-proof",
             setOf(HumanFactorFamily.MEMORIAL, HumanFactorFamily.HARDWARE_TOKEN, HumanFactorFamily.BEHAVIORAL_GESTURE),
             now, true
         )
-        assertTrue(evaluator.rearmAfterEmergencyStop(three))
+        assertTrue(evaluator.rearmAfterEmergencyStop(three, now))
         assertEquals(HumanAccessState.ACTIVE, accessController.currentState())
         assertIs<SafetyDecision.Authorized>(evaluator.evaluate(envelope(0), now))
-        assertFalse(accessController.authorizeProtectedOperation(HumanProtectedOperation.TRUST_CIRCLE_CHANGE, two))
-        assertTrue(accessController.authorizeProtectedOperation(HumanProtectedOperation.TRUST_CIRCLE_CHANGE, three))
+        assertFalse(accessController.authorizeProtectedOperation(HumanProtectedOperation.TRUST_CIRCLE_CHANGE, two, now))
+        assertTrue(accessController.authorizeProtectedOperation(HumanProtectedOperation.TRUST_CIRCLE_CHANGE, three, now))
     }
 
     @Test fun replayedEnvelopeIsRejectedAndInitialSequenceZeroIsAccepted() {
@@ -155,13 +155,14 @@ class SafetyCoreTest {
     @Test fun offlineShamirRecoveryOnlyReturnsLimitedReenrollmentAuthority() {
         val access = HumanAccessController(
             OfflineShamirRecoveryVerifier { it.shareIndexes.size == 2 },
-            HumanAuthorityVerifier { _, _ -> true }
+            HumanAuthorityVerifier { _, _, _ -> true }
         )
         assertNotNull(access.recoverLimitedReenrollment(ShamirRecoveryRequest(setOf(0, 2), "offline-proof"), now))
         assertEquals(
             null,
             access.recoverLimitedReenrollment(ShamirRecoveryRequest(setOf(0), "insufficient"), now)
         )
+        assertEquals(null, runCatching { ShamirRecoveryRequest(setOf(0, 3), "out-of-range") }.getOrNull())
     }
 
     @Test fun missingEvidenceTriggersSafeStateAndExpiredEnvelopeIsDenied() {
