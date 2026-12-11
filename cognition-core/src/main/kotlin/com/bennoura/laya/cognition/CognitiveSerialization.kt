@@ -30,8 +30,18 @@ public object CognitiveIdSerializer : KSerializer<CognitiveId> {
         encoder.encodeString(value.value)
     }
 
-    override fun deserialize(decoder: Decoder): CognitiveId =
-        CognitiveId.parse(decoder.decodeString())
+    override fun deserialize(decoder: Decoder): CognitiveId {
+        val raw = decoder.decodeString()
+        val parsed = try {
+            CognitiveId.parse(raw)
+        } catch (failure: RuntimeException) {
+            throw SerializationException("Invalid canonical CognitiveId UUID: $raw", failure)
+        }
+        if (parsed.value != raw) {
+            throw SerializationException("CognitiveId must use lowercase canonical UUID form")
+        }
+        return parsed
+    }
 }
 
 /** ISO-8601 UTC Instant representation retaining the full nanosecond precision. */
