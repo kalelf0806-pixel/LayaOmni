@@ -37,7 +37,7 @@ Comparer des affirmations déjà regroupées explicitement comme portant sur une
 
 ## Résultat
 
-Chaque paire reçoit une comparaison par dimension et l'un des états suivants : dominance du premier, dominance du second, compromis, équivalence, incomparabilité ou données insuffisantes. Le rapport expose les profils complets et les affirmations non dominées.
+Chaque paire reçoit une comparaison par dimension et l'un des états suivants : dominance du premier, dominance du second, avance partielle sans dominance, compromis, équivalence, incomparabilité ou données insuffisantes. Le rapport expose les profils disponibles, les explications et l'ensemble des affirmations non dominées.
 
 ## Limites de cette tranche
 
