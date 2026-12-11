@@ -158,7 +158,9 @@ class AdaptiveSafetyPlatformBridgeTest {
             guard.accept("session-b", 1)
         }
         assertFalse(guard.accept("session-a", 1))
-        assertFalse(guard.accept("session-b", 1))
+        assertFailsWith<IllegalArgumentException> {
+            guard.accept("session-b", 1)
+        }
     }
 
     @Test
