@@ -117,6 +117,9 @@ public class RomeCompetencyImporter(
             }
             val separator = delimiter ?: DelimitedTextParser.detectDelimiter(headerLine)
             val headers = DelimitedTextParser.parseRow(headerLine, separator).map(::normalizeHeader)
+            require(headers.distinct().size == headers.size) {
+                "Delimited header contains duplicate normalized column names"
+            }
             require("code_rome" in headers && ("intitule" in headers || "titre" in headers)) {
                 "ROME export header requires code_rome and intitule"
             }
