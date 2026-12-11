@@ -6,6 +6,9 @@ plugins {
 kotlin {
     jvmToolchain(17)
     explicitApi()
+    compilerOptions {
+        allWarningsAsErrors.set(true)
+    }
 }
 
 dependencies {
