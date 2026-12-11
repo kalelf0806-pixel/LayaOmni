@@ -40,35 +40,27 @@ jobs:
         with:
           gradle-version: "8.14.4"
 
-      # GitHub-hosted Android runners expose ANDROID_HOME when the SDK is installed.
-      # Do not invoke sdkmanager's removed legacy "tools" package.
-      - name: Detect installed Android SDK
-        id: android-sdk
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 35
         shell: bash
         run: |
-          sdk_path="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          if [ -d "$sdk_path/platforms/android-35" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-            echo "ANDROID_HOME=$sdk_path" >> "$GITHUB_ENV"
-            echo "ANDROID_SDK_ROOT=$sdk_path" >> "$GITHUB_ENV"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "Android SDK platform 35 is not installed; app JVM tests will be skipped."
-          fi
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          echo "ANDROID_HOME=${ANDROID_HOME}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_HOME}" >> "$GITHUB_ENV"
 
       - name: Run platform-independent cognitive and safety tests
         run: gradle :cognition-core:test :safety-core:test --no-daemon --stacktrace
 
-      - name: Run app JVM unit tests when Android SDK is available
-        if: steps.android-sdk.outputs.available == 'true'
+      - name: Run app JVM unit tests
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Run Android lint when Android SDK is available
-        if: steps.android-sdk.outputs.available == 'true'
+      - name: Run Android lint
         run: gradle :app:lintDebug --no-daemon --stacktrace
 
       - name: Print complete Android lint report
-        if: always() && steps.android-sdk.outputs.available == 'true'
+        if: always()
         shell: bash
         run: |
           report="app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
