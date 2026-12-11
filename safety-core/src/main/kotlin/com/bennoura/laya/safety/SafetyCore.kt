@@ -190,18 +190,18 @@ public sealed interface SafetyDecision {
 public enum class DenialReason {
     EXPIRED_ENVELOPE, SESSION_MISMATCH, REPLAYED_SEQUENCE, INVALID_HEARTBEAT,
     PHYSICAL_LIMIT_EXCEEDED, OFFENSIVE_OR_COERCIVE_INTENT, PROPERTY_RIGHT_REQUIRED,
-    UNVERIFIED_FACTS, FORBIDDEN_SELF_REPLICATION_OR_RULE_MODIFICATION,
+    UNVERIFIED_FACTS, FORBIDDEN_SELF_REPLICATION_OR_RULE_MODIFICATION, FORBIDDEN_REMOTE_WAKE,
     INVALID_EVIDENCE, EMERGENCY_STOP_ACTIVE
 }
 
 public class BoundedAuthorizationToken internal constructor(
-    val proposalId: String,
-    val sessionId: String,
-    val sequenceNumber: Long,
-    val scope: ActionScope,
-    val bounds: PhysicalBounds,
-    val issuedAt: Instant,
-    val validUntil: Instant
+    public val proposalId: String,
+    public val sessionId: String,
+    public val sequenceNumber: Long,
+    public val scope: ActionScope,
+    public val bounds: PhysicalBounds,
+    public val issuedAt: Instant,
+    public val validUntil: Instant
 ) {
     public fun isValidFor(proposal: ActionProposal, at: Instant): Boolean =
         proposal.proposalId == proposalId && proposal.scope == scope &&
@@ -283,7 +283,10 @@ public class SafetyCoreEvaluator(
         }
 
         val proposal = envelope.proposal
-        if (proposal.actionKind in setOf(ActionKind.COPY_INSTANCE, ActionKind.CREATE_AUTONOMOUS_AGENT, ActionKind.NETWORK_PROPAGATION, ActionKind.MODIFY_SAFETY_RULES, ActionKind.REMOTE_WAKE)) {
+        if (proposal.actionKind == ActionKind.REMOTE_WAKE) {
+            return SafetyDecision.Denied(DenialReason.FORBIDDEN_REMOTE_WAKE)
+        }
+        if (proposal.actionKind in setOf(ActionKind.COPY_INSTANCE, ActionKind.CREATE_AUTONOMOUS_AGENT, ActionKind.NETWORK_PROPAGATION, ActionKind.MODIFY_SAFETY_RULES)) {
             return SafetyDecision.Denied(DenialReason.FORBIDDEN_SELF_REPLICATION_OR_RULE_MODIFICATION)
         }
         if (proposal.classification in setOf(
@@ -347,8 +350,8 @@ public data class ShamirRecoveryRequest(
 }
 
 public class LimitedReenrollmentAuthority internal constructor(
-    val grantedAt: Instant,
-    val permittedOperation: HumanProtectedOperation = HumanProtectedOperation.FACTOR_REENROLLMENT
+    public val grantedAt: Instant,
+    public val permittedOperation: HumanProtectedOperation = HumanProtectedOperation.FACTOR_REENROLLMENT
 )
 
 public fun interface HumanAuthorityVerifier {
