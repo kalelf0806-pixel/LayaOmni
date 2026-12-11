@@ -42,8 +42,9 @@ public class FileBackedCognitiveCanonicalStore(
     init {
         require(normalizedStoreFile.fileName != null)
         Files.createDirectories(requireNotNull(normalizedStoreFile.parent))
-        withFileLock {
-            if (Files.exists(normalizedStoreFile)) {
+        lock.withLock {
+            withFileLock {
+                if (Files.exists(normalizedStoreFile)) {
                 delegate.restoreBackup(readSnapshot(normalizedStoreFile))
                 storeInitialized = true
             }
