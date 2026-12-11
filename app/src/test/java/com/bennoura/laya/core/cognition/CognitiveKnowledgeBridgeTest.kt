@@ -124,6 +124,8 @@ class CognitiveKnowledgeBridgeTest {
             assertEquals("SOAR architecture", hits.first().titre, "BM25 must rank the more relevant reference first")
             assertEquals("concept", hits.first().typeEntite)
             assertTrue(hits.first().contenu.contains("working memory"))
+            assertTrue(bridge.searchCognitionReference("SOAR memory nonexistent", limit = 5).isNotEmpty(),
+                "the OR candidate must recover partial matches when the strict AND candidate is empty")
             assertTrue(bridge.searchCognitionReference("SOAR OR *", limit = 5).isNotEmpty(),
                 "FTS operators supplied by the user must be treated as literal-safe terms")
         } finally {
