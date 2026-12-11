@@ -12,6 +12,18 @@ class ConversationalPrefilterAndResolverTest {
     private val evaluatedAt = Instant.parse("2026-12-11T12:00:00Z")
 
     @Test
+    fun prefilterRemovesIntentWordsButRetainsSpatialPrimitives() {
+        val engine = ConversationalPrefilterEngine(lexiconRepository())
+        val result = engine.analyze(
+            "Comment puis-je faire pour placer la pompe au-dessus du réservoir ?",
+            emptySet(),
+            Instant.parse("2026-12-11T12:00:00Z")
+        )
+        assertFalse(result.lemmas.any { it in LexicalTokenPolicy.intentionWords })
+        assertTrue(result.spatialAndQuantitativeConstraints.any { it.primitiveId == "ABOVE" })
+    }
+
+    @Test
     fun phaticNoiseIsDiscardedAndKnownConceptIsMergedAsRevision() {
         val lexicon = SqliteLexiconRepository(SqliteReadOnlyDatabase(FixturePort()))
         val engine = ConversationalPrefilterEngine(lexicon)
