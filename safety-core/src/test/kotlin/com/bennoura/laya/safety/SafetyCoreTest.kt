@@ -136,6 +136,20 @@ class SafetyCoreTest {
         assertEquals(DenialReason.INVALID_HEARTBEAT, assertIs<SafetyDecision.Denied>(decision).reason)
     }
 
+    @Test fun invalidHighSequenceHeartbeatCannotBlockTheNextLegitimateEnvelope() {
+        val forgedHighSequence = envelope(
+            999_999,
+            heartbeat = heartbeat(999_999).copy(challengeReference = "forged-challenge")
+        )
+        assertEquals(
+            DenialReason.INVALID_HEARTBEAT,
+            assertIs<SafetyDecision.Denied>(evaluator.evaluate(forgedHighSequence, now)).reason
+        )
+
+        // The rejected unauthenticated sequence must not have advanced replay state.
+        assertIs<SafetyDecision.Authorized>(evaluator.evaluate(envelope(0), now))
+    }
+
     @Test fun maintenanceAndRechargeWithoutOwnershipAreDeniedEvenAtOnePercentBattery() {
         val maintenance = envelope(0, action = ActionKind.MAINTAIN, batteryPercent = 1)
         assertEquals(DenialReason.PROPERTY_RIGHT_REQUIRED, assertIs<SafetyDecision.Denied>(evaluator.evaluate(maintenance, now)).reason)
