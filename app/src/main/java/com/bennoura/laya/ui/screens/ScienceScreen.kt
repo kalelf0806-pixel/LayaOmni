@@ -46,6 +46,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.bennoura.laya.R
 import com.bennoura.laya.skills.science.SciencePipelineEngine
+import com.bennoura.laya.skills.science.ScienceDeliverableType
 import com.bennoura.laya.ui.LayaViewModel
 
 @Composable
