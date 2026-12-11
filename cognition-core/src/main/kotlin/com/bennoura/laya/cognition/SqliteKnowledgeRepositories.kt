@@ -331,7 +331,7 @@ public class SqliteRomeRepository(
         }
         val skills = (dbSkills + inlineSkills).distinctBy { it.id }.sortedBy { it.id }
 
-        val contexts = contextJson.contexts
+        val contexts = (contextJson.contexts + dbContexts).distinct().sorted()
         val sectors = sectorJson.sectors
         val mobility = mobilityJson.mobilities
         val metadata = listOfNotNull(
@@ -416,6 +416,14 @@ public class SqliteRomeRepository(
             string("categorie"), string("sous_categorie"), string("definition")
         )
     }
+
+    private fun loadContexts(ids: List<Long>): List<String> = loadRows(
+        ids,
+        "SELECT code_ogr, libelle, type_contexte FROM contextes_travail WHERE code_ogr IN (",
+        ") ORDER BY code_ogr"
+    ) {
+        listOfNotNull(string("libelle"), string("type_contexte")).distinct()
+    }.flatten().distinct()
 
     private fun loadKnowledge(ids: List<Long>): List<RomeKnowledgeRow> = loadRows(
         ids, "SELECT code_ogr, libelle FROM savoirs WHERE code_ogr IN (", ") ORDER BY code_ogr"
@@ -522,6 +530,10 @@ public class SqliteRomeRepository(
                     if (element.isString) addValue(target, element.content)
                     else if (target == "competency") {
                         element.contentOrNull?.toLongOrNull()?.let { linked += RomeLinkedItem(it, null, null) }
+                    } else if (target == "knowledge") {
+                        element.contentOrNull?.toLongOrNull()?.let(knowledgeIds::add)
+                    } else if (target == "context") {
+                        element.contentOrNull?.toLongOrNull()?.let(contextIds::add)
                     }
                 }
             }
