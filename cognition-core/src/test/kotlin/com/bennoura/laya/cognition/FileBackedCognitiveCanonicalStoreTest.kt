@@ -72,6 +72,42 @@ class FileBackedCognitiveCanonicalStoreTest {
         assertEquals(1, reopened.exportBackup(now).records.size)
     }
 
+
+    @Test
+    fun corruptBackupIsRejectedWithoutReplacingExistingDurableRecords() {
+        val directory = Files.createTempDirectory("laya-canonical-backup-corrupt")
+        val access = CanonicalStoreAccessController { }
+        val source = FileBackedCognitiveCanonicalStore(directory.resolve("source.store"), registry(), access)
+        val original = claim("backup original")
+        source.transaction { put(original.id, codec, original) }
+        val backup = source.exportBackup(now)
+
+        val targetPath = directory.resolve("target.store")
+        val target = FileBackedCognitiveCanonicalStore(targetPath, registry(), access)
+        val retained = claim("must survive rejected restore")
+        target.transaction { put(retained.id, codec, retained) }
+        val key = CanonicalRecordKey(codec.objectType, original.id)
+        val altered = backup.corruptedCopy(key, backup.records.getValue(key).replace("backup original", "tampered"))
+        assertFailsWith<CanonicalStoreIntegrityException> { target.restoreBackup(altered) }
+        val reopened = FileBackedCognitiveCanonicalStore(targetPath, registry(), access)
+        assertEquals(retained, reopened.read(retained.id, codec))
+        assertNull(reopened.read(original.id, codec))
+    }
+
+    @Test
+    fun durableFormatSupportsCanonicalRecordsLargerThanUtfDataOutputLimit() {
+        val directory = Files.createTempDirectory("laya-canonical-large")
+        val path = directory.resolve("large.store")
+        val value = claim("x".repeat(90_000))
+        FileBackedCognitiveCanonicalStore(path, registry(), CanonicalStoreAccessController { })
+            .transaction { put(value.id, codec, value) }
+        assertEquals(
+            value,
+            FileBackedCognitiveCanonicalStore(path, registry(), CanonicalStoreAccessController { })
+                .read(value.id, codec)
+        )
+    }
+
     @Test
     fun deniedWriteDoesNotCreateOrChangeDurableStore() {
         val dir = Files.createTempDirectory("laya-canonical-denied")
