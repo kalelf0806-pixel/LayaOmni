@@ -38,4 +38,4 @@ jobs:
           gradle-version: "8.14.3"
 
       - name: Run platform-independent cognitive tests
-        run: gradle :cognition-core:test --no-daemon
+        run: gradle :cognition-core:test --no-daemon --stacktrace
