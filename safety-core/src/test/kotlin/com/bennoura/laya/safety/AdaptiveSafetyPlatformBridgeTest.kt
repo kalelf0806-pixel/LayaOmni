@@ -28,7 +28,12 @@ class AdaptiveSafetyPlatformBridgeTest {
             setOf(HumanFactorFamily.MEMORIAL, HumanFactorFamily.HARDWARE_TOKEN),
             mapOf("battery-main" to HardwareSensorRole.BATTERY, "thermal-soc" to HardwareSensorRole.THERMAL)
         )
-        assertEquals(setOf("battery-main", "thermal-soc"), bridge.derivePolicy(profile).criticalSensorIds)
+        val policy = bridge.derivePolicy(profile)
+        assertEquals(setOf("battery-main", "thermal-soc"), policy.criticalSensorIds)
+        assertEquals("mobile", policy.hardwareProfileId)
+        assertEquals(profile.availableSensorIds, policy.availableSensorIds)
+        assertTrue(policy.hasBattery && policy.hasThermalSensor && policy.hasNetwork && policy.hasHardwareKeystore)
+        assertEquals(profile.supportedAuthFamilies, policy.supportedAuthFamilies)
     }
 
     @Test
@@ -45,10 +50,13 @@ class AdaptiveSafetyPlatformBridgeTest {
                 "bumper-front" to HardwareSensorRole.COLLISION
             )
         )
+        val policy = bridge.derivePolicy(profile)
         assertEquals(
             setOf("battery", "thermal", "left-force", "bumper-front"),
-            bridge.derivePolicy(profile).criticalSensorIds
+            policy.criticalSensorIds
         )
+        assertTrue(policy.hasPhysicalActuators)
+        assertEquals("humanoid", policy.hardwareProfileId)
         assertTrue(bridge.supportsAuthentication(profile, setOf(HumanFactorFamily.MEMORIAL, HumanFactorFamily.HARDWARE_TOKEN)))
     }
 
