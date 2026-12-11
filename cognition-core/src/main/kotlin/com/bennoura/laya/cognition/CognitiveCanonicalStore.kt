@@ -370,6 +370,10 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             require(revision.changeKind != RevisionChangeKind.CREATED) {
                 "An existing record cannot be assigned a CREATED revision"
             }
+            val objectRevision = (value as? CognitiveRevisioned)?.revision
+            require(objectRevision == null || objectRevision == revision.revisionNumber) {
+                "The replaced object's revision must match the appended revision number"
+            }
             val encoded = codec.encode(value)
             codecs.verify(key, encoded.json)
             appendRevision(revision)
@@ -416,7 +420,7 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             val idsToErase = ownedRecordIds + subjectId
             val revisionCodec = CanonicalCognitiveCodecs.forRevision()
             val revisionHistory = readAll(revisionCodec)
-                .filter { it.subjectId == subjectId }
+                .filter { it.subjectId in idsToErase }
                 .map { it.id }
                 .toSet()
             val keysToErase = working.records.keys.filter { key ->
