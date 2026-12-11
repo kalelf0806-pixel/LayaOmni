@@ -93,7 +93,7 @@ class CognitiveClaimComparatorTest {
                 ClaimEvidenceLink(evidenceB.id, EvidenceRelation.SUPPORTS)
             ), EpistemicStatus.CORROBORATED),
             listOf(sourceA, sourceB).associateBy { it.id },
-            listOf(evidenceA, evidenceB).associateBy { it.id },
+            listOf(evidenceA, evidenceMirror, evidenceB).associateBy { it.id },
             listOf(authority(sourceA, "publisher-A"), authority(sourceB, "instrument-B"))
         )
         assertEquals(2, report.candidates.single().independentSupportingSourceGroups.size)
