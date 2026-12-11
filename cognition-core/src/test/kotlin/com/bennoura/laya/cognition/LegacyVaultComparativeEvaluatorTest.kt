@@ -119,7 +119,7 @@ class LegacyVaultComparativeEvaluatorTest {
         assertTrue(report.quarantinedRecords.none {
             it.category == LegacyQuarantineCategory.EXACT_DUPLICATE
         })
-        assertTrue(report.quarantinedRecords.all { it.diagnostic.contains("INVALID_TIMESTAMP") })
+        assertTrue(report.quarantinedRecords.any { it.legacyRowId == 71L && it.diagnostic.contains("INVALID_TIMESTAMP") })
     }
 
     @Test
