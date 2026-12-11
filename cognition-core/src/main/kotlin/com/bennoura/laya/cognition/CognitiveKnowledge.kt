@@ -3,7 +3,7 @@ package com.bennoura.laya.cognition
 import java.time.Instant
 
 /** Describes where information originated; a source alone is not evidence. */
-enum class CognitiveSourceKind {
+public enum class CognitiveSourceKind {
     DOCUMENT,
     PUBLICATION,
     INTERACTION,
@@ -15,7 +15,7 @@ enum class CognitiveSourceKind {
 }
 
 /** Stable, attributable origin for one or more evidence items. */
-data class CognitiveSource(
+public data class CognitiveSource(
     val id: CognitiveId = CognitiveId.generate(),
     val kind: CognitiveSourceKind,
     val locator: String,
@@ -36,7 +36,7 @@ data class CognitiveSource(
     }
 }
 
-enum class EvidenceKind {
+public enum class EvidenceKind {
     EXCERPT,
     MEASUREMENT,
     OBSERVATION,
@@ -49,7 +49,7 @@ enum class EvidenceKind {
  * A precise, locatable item from a source. Measurement values are expressed
  * in an explicit unit; uncertainty is optional but, when supplied, non-negative.
  */
-data class CognitiveEvidence(
+public data class CognitiveEvidence(
     val id: CognitiveId = CognitiveId.generate(),
     val sourceId: CognitiveId,
     val kind: EvidenceKind,
@@ -81,7 +81,7 @@ data class CognitiveEvidence(
     }
 }
 
-enum class EpistemicStatus {
+public enum class EpistemicStatus {
     OBSERVATION,
     TESTIMONY,
     DOCUMENTARY_CONTENT,
@@ -92,13 +92,13 @@ enum class EpistemicStatus {
     OBSOLETE
 }
 
-enum class EvidenceRelation {
+public enum class EvidenceRelation {
     SUPPORTS,
     CONTRADICTS
 }
 
 /** Typed and traceable link between a claim and one evidence item. */
-data class ClaimEvidenceLink(
+public data class ClaimEvidenceLink(
     val evidenceId: CognitiveId,
     val relation: EvidenceRelation,
     val rationale: String? = null
@@ -114,7 +114,7 @@ data class ClaimEvidenceLink(
  * A proposition kept separate from generated answer text and from the
  * observations or documents used to evaluate it.
  */
-data class CognitiveClaim(
+public data class CognitiveClaim(
     val id: CognitiveId = CognitiveId.generate(),
     val statement: String,
     val domain: String,
