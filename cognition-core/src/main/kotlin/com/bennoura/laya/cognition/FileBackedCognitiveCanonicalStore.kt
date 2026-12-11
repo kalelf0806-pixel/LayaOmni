@@ -11,6 +11,9 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Durable JVM file adapter. The supplied directory must be dedicated to the canonical
@@ -20,77 +23,125 @@ import java.security.MessageDigest
  * forces it to stable storage, then atomically replaces the store file. No legacy files
  * are opened or modified by this adapter.
  */
+private object CanonicalStoreFileLocks {
+    private val locks = ConcurrentHashMap<Path, ReentrantLock>()
+    fun lockFor(path: Path): ReentrantLock = locks.computeIfAbsent(path) { ReentrantLock() }
+}
+
 public class FileBackedCognitiveCanonicalStore(
     private val storeFile: Path,
     private val codecs: CanonicalCodecRegistry,
     private val accessController: CanonicalStoreAccessController,
     private val config: CanonicalStoreFileConfig = CanonicalStoreFileConfig()
 ) : CognitiveCanonicalStore {
-    private val lock: Any = Any()
+    private val normalizedStoreFile = storeFile.toAbsolutePath().normalize()
+    private val lock = CanonicalStoreFileLocks.lockFor(normalizedStoreFile)
     private var delegate: InMemoryTransactionalCognitiveCanonicalStore = newEmptyStore()
+    private var storeInitialized: Boolean = false
 
     init {
-        require(storeFile.fileName != null)
-        Files.createDirectories(storeFile.toAbsolutePath().parent)
-        if (Files.exists(storeFile)) {
-            val backup = readSnapshot(storeFile)
-            delegate.restoreBackup(backup)
+        require(normalizedStoreFile.fileName != null)
+        Files.createDirectories(requireNotNull(normalizedStoreFile.parent))
+        withFileLock {
+            if (Files.exists(normalizedStoreFile)) {
+                delegate.restoreBackup(readSnapshot(normalizedStoreFile))
+                storeInitialized = true
+            }
         }
     }
 
-    override fun <T> transaction(block: CognitiveCanonicalTransaction.() -> T): T = synchronized(lock) {
-        val candidate = newEmptyStore()
-        candidate.restoreBackup(delegate.exportBackup(java.time.Instant.EPOCH))
-        val result = candidate.transaction {
-            val guarded = GuardedTransaction(this, accessController)
-            guarded.block()
+    override fun <T> transaction(block: CognitiveCanonicalTransaction.() -> T): T = lock.withLock {
+        withFileLock {
+            refreshFromDisk()
+            val candidate = newEmptyStore()
+            candidate.restoreBackup(delegate.exportBackup(java.time.Instant.EPOCH))
+            val result = candidate.transaction {
+                val guarded = GuardedTransaction(this, accessController)
+                guarded.block()
+            }
+            val snapshot = candidate.exportBackup(java.time.Instant.EPOCH)
+            persist(snapshot)
+            delegate = candidate
+            storeInitialized = true
+            result
         }
-        val snapshot = candidate.exportBackup(java.time.Instant.EPOCH)
-        persist(snapshot)
-        delegate = candidate
-        result
     }
 
-    override fun <T : Any> read(id: CognitiveId, codec: CanonicalCognitiveCodec<T>): T? =
-        synchronized(lock) {
-            accessController.requireAuthorized(CanonicalStoreAction.READ)
+    override fun <T : Any> read(id: CognitiveId, codec: CanonicalCognitiveCodec<T>): T? = lock.withLock {
+        accessController.requireAuthorized(CanonicalStoreAction.READ)
+        withFileLock {
+            refreshFromDisk()
             delegate.read(id, codec)
         }
+    }
 
-    override fun exportBackup(createdAt: java.time.Instant): CanonicalBackup =
-        synchronized(lock) {
-            accessController.requireAuthorized(CanonicalStoreAction.EXPORT_BACKUP)
+    override fun exportBackup(createdAt: java.time.Instant): CanonicalBackup = lock.withLock {
+        accessController.requireAuthorized(CanonicalStoreAction.EXPORT_BACKUP)
+        withFileLock {
+            refreshFromDisk()
             delegate.exportBackup(createdAt)
         }
+    }
 
-    override fun restoreBackup(backup: CanonicalBackup): Unit = synchronized(lock) {
+    override fun restoreBackup(backup: CanonicalBackup): Unit = lock.withLock {
         accessController.requireAuthorized(CanonicalStoreAction.RESTORE_BACKUP)
-        val candidate = newEmptyStore()
-        candidate.restoreBackup(backup)
-        persist(backup)
-        delegate = candidate
+        withFileLock {
+            val candidate = newEmptyStore()
+            candidate.restoreBackup(backup)
+            persist(backup)
+            delegate = candidate
+            storeInitialized = true
+        }
     }
 
     /** Writes a separately restorable, integrity-manifested backup file. */
-    public fun exportBackupTo(backupFile: Path, createdAt: java.time.Instant): Unit = synchronized(lock) {
+    public fun exportBackupTo(backupFile: Path, createdAt: java.time.Instant): Unit = lock.withLock {
         accessController.requireAuthorized(CanonicalStoreAction.EXPORT_BACKUP)
-        require(backupFile.toAbsolutePath().normalize() != storeFile.toAbsolutePath().normalize()) {
-            "Backup destination must not replace the live canonical store"
+        withFileLock {
+            refreshFromDisk()
+            require(backupFile.toAbsolutePath().normalize() != normalizedStoreFile) {
+                "Backup destination must not replace the live canonical store"
+            }
+            persist(delegate.exportBackup(createdAt), backupFile)
         }
-        persist(delegate.exportBackup(createdAt), backupFile)
     }
 
     /** Validates a complete backup file before atomically replacing the live store. */
-    public fun restoreBackupFrom(backupFile: Path): Unit = synchronized(lock) {
+    public fun restoreBackupFrom(backupFile: Path): Unit = lock.withLock {
         accessController.requireAuthorized(CanonicalStoreAction.RESTORE_BACKUP)
-        require(backupFile.toAbsolutePath().normalize() != storeFile.toAbsolutePath().normalize()) {
-            "Backup source must be separate from the live canonical store"
+        withFileLock {
+            require(backupFile.toAbsolutePath().normalize() != normalizedStoreFile) {
+                "Backup source must be separate from the live canonical store"
+            }
+            val backup = readSnapshot(backupFile)
+            val candidate = newEmptyStore()
+            candidate.restoreBackup(backup)
+            persist(backup)
+            delegate = candidate
+            storeInitialized = true
         }
-        val backup = readSnapshot(backupFile)
-        val candidate = newEmptyStore()
-        candidate.restoreBackup(backup)
-        persist(backup)
-        delegate = candidate
+    }
+
+    private fun refreshFromDisk(): Unit {
+        if (Files.exists(normalizedStoreFile)) {
+            val candidate = newEmptyStore()
+            candidate.restoreBackup(readSnapshot(normalizedStoreFile))
+            delegate = candidate
+            storeInitialized = true
+        } else if (storeInitialized) {
+            throw CanonicalStoreIntegrityException("Canonical store file disappeared after initialization")
+        } else {
+            delegate = newEmptyStore()
+        }
+    }
+
+    private fun <T> withFileLock(block: () -> T): T {
+        val parent = requireNotNull(normalizedStoreFile.parent)
+        Files.createDirectories(parent)
+        val lockPath = normalizedStoreFile.resolveSibling(normalizedStoreFile.fileName.toString() + ".lock")
+        return FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use { block() }
+        }
     }
 
     private fun newEmptyStore(): InMemoryTransactionalCognitiveCanonicalStore =
@@ -98,9 +149,9 @@ public class FileBackedCognitiveCanonicalStore(
 
     private fun persist(
         backup: CanonicalBackup,
-        destination: Path = storeFile
+        destination: Path = normalizedStoreFile
     ): Unit {
-        val absolute = destination.toAbsolutePath()
+        val absolute = destination.toAbsolutePath().normalize()
         val parent = absolute.parent
         Files.createDirectories(parent)
         val temp = Files.createTempFile(parent, absolute.fileName.toString().padEnd(3, '_'), ".pending")
