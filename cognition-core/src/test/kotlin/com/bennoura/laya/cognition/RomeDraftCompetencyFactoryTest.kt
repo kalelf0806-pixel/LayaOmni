@@ -63,7 +63,11 @@ class RomeDraftCompetencyFactoryTest {
             createdAt = createdAt,
             conceptIds = listOf(concept.id)
         )
-        val approved = first.copy(approvalStatus = CompetencyApprovalStatus.APPROVED, reviewedAt = createdAt)
+        val approved = first.copy(
+            approvalStatus = CompetencyApprovalStatus.APPROVED,
+            passedTests = 1,
+            reviewedAt = Instant.parse("2026-12-11T12:00:00Z")
+        )
         val occupation = RomeImportedOccupation("I1604", concept, listOf(approved))
         val safeOccupation = RomeDraftCompetencyFactory.enforceDraft(occupation)
 
