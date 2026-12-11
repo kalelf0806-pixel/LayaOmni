@@ -383,20 +383,16 @@ public class SqliteRomeRepository(
         val risks = contextJson.risks
         val resources = competencyJson.resources
         val competencies = skills.map { skill ->
-            CognitiveCompetency(
+            RomeDraftCompetencyFactory.create(
                 id = stableId("rome:v463:competency:" + code + ":" + skill.id),
-                name = skill.label, domain = "ROME:" + code,
+                name = skill.label,
+                domain = "ROME:" + code,
                 description = skill.definition?.takeIf(String::isNotBlank) ?: skill.label,
                 method = skill.definition?.takeIf(String::isNotBlank) ?: skill.label,
-                preconditions = (contexts + listOfNotNull(skill.category, skill.subCategory)).distinct(),
-                requiredResources = resources.distinct(), risks = risks.distinct(),
-                validationTests = listOf(CompetencyValidationTest(
-                    name = "Revue humaine de la compétence ROME",
-                    description = "Vérifier la méthode, les préconditions, les ressources et les risques dans le contexte réel avant toute exécution.",
-                    expectedResult = "Validation humaine explicite et vérification indépendante des contraintes de sûreté.",
-                    outcome = CompetencyTestOutcome.NOT_RUN
-                )),
-                approvalStatus = CompetencyApprovalStatus.DRAFT, createdAt = importedAt,
+                preconditions = contexts + listOfNotNull(skill.category, skill.subCategory),
+                requiredResources = resources,
+                risks = risks,
+                createdAt = importedAt,
                 conceptIds = listOf(conceptId)
             )
         }
