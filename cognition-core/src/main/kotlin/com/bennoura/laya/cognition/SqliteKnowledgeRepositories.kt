@@ -310,7 +310,9 @@ public class SqliteRomeRepository(private val database: SqliteReadOnlyDatabase) 
             row.demographic?.takeIf(String::isNotBlank)?.let { "Transition démographique : " + it },
             row.regulated?.takeIf(String::isNotBlank)?.let { "Emploi réglementé : " + it },
             row.executive?.takeIf(String::isNotBlank)?.let { "Emploi cadre : " + it },
-            if (dbKnowledge.isEmpty()) null else "Savoirs associés : " + dbKnowledge.joinToString("; ") { it.label }
+            (dbKnowledge.map { it.label } + extractKnowledgeLabels(row.competenciesJson))
+                .distinct().takeIf { it.isNotEmpty() }
+                ?.let { "Savoirs associés : " + it.joinToString("; ") }
         )
         val conceptDefinition = listOf(
             row.definition.orEmpty(), metadata.joinToString("\n"),
@@ -429,6 +431,33 @@ public class SqliteRomeRepository(private val database: SqliteReadOnlyDatabase) 
         }
         walk(root, "")
         return result.distinct()
+    }
+
+    private fun extractKnowledgeLabels(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val root = runCatching { Json.parseToJsonElement(raw) }.getOrNull() ?: return emptyList()
+        val labels = linkedSetOf<String>()
+        fun walk(element: JsonElement, path: String) {
+            when (element) {
+                is JsonObject -> {
+                    val knowledgePath = path.split('/').any {
+                        it.contains("savoir", ignoreCase = true) || it.contains("knowledge", ignoreCase = true)
+                    }
+                    if (knowledgePath) {
+                        val label = element.entries.firstNotNullOfOrNull { (key, value) ->
+                            if (key.lowercase() in setOf("libelle", "label", "intitule", "nom")) value.jsonText()
+                            else null
+                        }
+                        label?.trim()?.takeIf(String::isNotBlank)?.let(labels::add)
+                    }
+                    element.forEach { (key, value) -> walk(value, path + "/" + key.lowercase()) }
+                }
+                is JsonArray -> element.forEach { walk(it, path) }
+                else -> Unit
+            }
+        }
+        walk(root, "")
+        return labels.toList()
     }
 
     private fun extractNamedValues(raw: String?, acceptedKeys: Set<String>): List<String> {
