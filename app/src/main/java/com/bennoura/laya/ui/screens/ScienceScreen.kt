@@ -136,7 +136,7 @@ fun ScienceScreen(vm: LayaViewModel) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
                 items(SciencePipelineEngine.ALL_DELIVERABLES) { t ->
                     val sel = t in selectedDeliverables
-                    FilterChip(selected = sel, onClick = { selectedDeliverables = if (sel && selectedDeliverables.size > 1) selectedDeliverables - t else selectedDeliverables + t }, label = { Text(t.replace("_", " ")) })
+                    FilterChip(selected = sel, onClick = { selectedDeliverables = if (sel && selectedDeliverables.size > 1) selectedDeliverables - t else selectedDeliverables + t }, label = { Text(ScienceDeliverableType.fromId(t).label) })
                 }
             }
 
