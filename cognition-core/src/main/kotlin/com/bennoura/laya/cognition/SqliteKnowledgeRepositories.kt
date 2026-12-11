@@ -471,6 +471,10 @@ public class SqliteRomeRepository(
 
     private fun parseRomeJson(raw: String?, column: RomeJsonColumn): RomeJsonProjection {
         if (raw.isNullOrBlank()) return RomeJsonProjection()
+        require(raw.length <= config.maximumJsonCharacters) {
+            "ROME " + column.name.lowercase(Locale.ROOT) +
+                " JSON exceeds the configured character limit of " + config.maximumJsonCharacters
+        }
         val root = try {
             Json.parseToJsonElement(raw)
         } catch (failure: RuntimeException) {
