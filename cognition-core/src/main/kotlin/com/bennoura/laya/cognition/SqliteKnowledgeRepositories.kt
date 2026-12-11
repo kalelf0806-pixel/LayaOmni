@@ -325,7 +325,7 @@ public class SqliteRomeRepository(
         val linked = competencyJson.linkedItems
         val ids = linked.mapNotNull { it.referenceId }.distinct()
         val dbSkills = loadCompetencies(ids)
-        val dbKnowledge = loadKnowledge(ids)
+        val dbKnowledge = loadKnowledge(competencyJson.knowledgeIds)
         val inlineSkills = linked.filter { it.label != null }.map {
             RomeCompetencyRow(it.referenceId ?: stableLong(it.label!!), it.label!!, null, null, it.description)
         }
@@ -435,6 +435,7 @@ public class SqliteRomeRepository(
 
     private data class RomeJsonProjection(
         val linkedItems: List<RomeLinkedItem> = emptyList(),
+        val knowledgeIds: List<Long> = emptyList(),
         val knowledge: List<String> = emptyList(),
         val resources: List<String> = emptyList(),
         val contexts: List<String> = emptyList(),
@@ -448,6 +449,7 @@ public class SqliteRomeRepository(
         val root = runCatching { Json.parseToJsonElement(raw) }.getOrNull()
             ?: return RomeJsonProjection()
         val linked = linkedSetOf<RomeLinkedItem>()
+        val knowledgeIds = linkedSetOf<Long>()
         val knowledge = linkedSetOf<String>()
         val resources = linkedSetOf<String>()
         val contexts = linkedSetOf<String>()
@@ -487,10 +489,13 @@ public class SqliteRomeRepository(
         }
 
         fun walk(element: JsonElement, path: String) {
-            val target = category(path.lowercase().replace('-', '_'))
+            val normalizedPath = LexicalTokenPolicy.normalize(path).replace(' ', '_')
+            val target = category(normalizedPath)
             when (element) {
                 is JsonObject -> {
-                    val normalizedKeys = element.keys.associateBy { it.lowercase().replace('-', '_') }
+                    val normalizedKeys = element.keys.associateBy {
+                        LexicalTokenPolicy.normalize(it).replace(' ', '_')
+                    }
                     val id = normalizedKeys.entries.firstOrNull { it.key in idKeys }
                         ?.value?.let { element[it]?.jsonLongOrNull() }
                     val label = normalizedKeys.entries.firstOrNull { it.key in labelKeys }
@@ -500,6 +505,9 @@ public class SqliteRomeRepository(
                     }?.value?.let { element[it]?.jsonText() }
                     if (target == "competency" && (id != null || label != null)) {
                         linked += RomeLinkedItem(id, label, description)
+                    } else if (target == "knowledge") {
+                        id?.let(knowledgeIds::add)
+                        if (label != null) addValue(target, label)
                     } else if (label != null) {
                         addValue(target, label)
                     }
@@ -521,8 +529,14 @@ public class SqliteRomeRepository(
 
         walk(root, "")
         return RomeJsonProjection(
-            linked.toList(), knowledge.toList(), resources.toList(), contexts.toList(),
-            sectors.toList(), mobilities.toList(), risks.toList()
+            linkedItems = linked.toList(),
+            knowledgeIds = knowledgeIds.toList(),
+            knowledge = knowledge.toList(),
+            resources = resources.toList(),
+            contexts = contexts.toList(),
+            sectors = sectors.toList(),
+            mobilities = mobilities.toList(),
+            risks = risks.toList()
         )
     }
 
