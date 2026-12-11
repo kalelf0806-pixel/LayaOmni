@@ -110,6 +110,23 @@ class CognitiveTemporalTest {
     }
 
     @Test
+    fun supersessionWithinClockSkewToleranceIsStillTreatedAsEffective() {
+        val superseded = t2.plusNanos(100)
+        val record = CognitiveTemporalRecord(
+            subjectId = subjectId,
+            recordedAt = t1,
+            lastVerifiedAt = t1,
+            supersededAt = superseded
+        )
+        val assessment = CognitiveFreshnessEvaluator.assess(
+            record, t2, clockSkewTolerance = Duration.ofNanos(500)
+        )
+        assertEquals(InformationFreshness.SUPERSEDED, assessment.status)
+        assertEquals(superseded, assessment.basisAt)
+        assertTrue(assessment.futureTimestampFields.isEmpty())
+    }
+
+    @Test
     fun clockSkewToleranceAcceptsFutureEventWithinInclusiveBoundary() {
         val withinTolerance = t2.plusNanos(500)
         val record = CognitiveTemporalRecord(
