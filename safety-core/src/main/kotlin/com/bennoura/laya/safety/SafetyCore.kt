@@ -161,11 +161,21 @@ public class InMemorySequenceReplayGuard : SequenceReplayGuard {
 public data class SafetyPolicy(
     val maximumBounds: Map<ActionScope, PhysicalBounds>,
     val criticalSensorIds: Set<String>,
-    val maximumEvidenceAge: java.time.Duration
+    val maximumEvidenceAge: java.time.Duration,
+    val hardwareProfileId: String? = null,
+    val hasPhysicalActuators: Boolean = false,
+    val availableSensorIds: Set<String> = emptySet(),
+    val hasBattery: Boolean = false,
+    val hasThermalSensor: Boolean = false,
+    val hasNetwork: Boolean = false,
+    val hasHardwareKeystore: Boolean = false,
+    val supportedAuthFamilies: Set<HumanFactorFamily> = emptySet()
 ) {
     init {
         require(maximumBounds.keys.containsAll(ActionScope.entries))
         require(criticalSensorIds.none { it.isBlank() })
+        require(availableSensorIds.none { it.isBlank() })
+        require(hardwareProfileId == null || hardwareProfileId.isNotBlank())
         require(!maximumEvidenceAge.isNegative)
     }
 }
