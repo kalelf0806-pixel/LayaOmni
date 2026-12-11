@@ -215,9 +215,8 @@ public class RomeCompetencyImporter(
             .distinctBy { it.name }
             .sortedBy { it.name }
         val competencies = distinctSkills.map { skill ->
-            val id = stableId("rome:competency:$code:${skill.name}")
-            CognitiveCompetency(
-                id = id,
+            RomeDraftCompetencyFactory.create(
+                id = stableId("rome:competency:$code:${skill.name}"),
                 name = skill.name,
                 domain = "ROME:$code",
                 description = skill.description,
@@ -225,17 +224,8 @@ public class RomeCompetencyImporter(
                 preconditions = contexts,
                 requiredResources = tools,
                 risks = risks,
-                validationTests = listOf(
-                    CompetencyValidationTest(
-                        name = "Validation humaine et sécurité",
-                        description = "Évaluer la méthode, les préconditions, les ressources et les risques avant toute mise en pratique.",
-                        expectedResult = "Validation explicite, contextualisée et conforme au noyau de sûreté.",
-                        outcome = CompetencyTestOutcome.NOT_RUN
-                    )
-                ),
-                conceptIds = listOf(conceptId),
-                approvalStatus = CompetencyApprovalStatus.DRAFT,
-                createdAt = importedAt
+                createdAt = importedAt,
+                conceptIds = listOf(conceptId)
             )
         }
         // Theoretical knowledge is retained as descriptive context, not converted into executable steps.
