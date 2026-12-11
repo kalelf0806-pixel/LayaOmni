@@ -4,30 +4,26 @@ import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.UUID
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 
 /** Semantic role of a preserved SKOS literal. */
 public enum class LoterreLiteralKind {
     PREFERRED_LABEL,
     ALTERNATIVE_LABEL,
     HIDDEN_LABEL,
-    DEFINITION,
-    GENERIC_LABEL
+    GENERIC_LABEL,
+    DEFINITION
 }
 
 /** A language-tagged literal retained exactly as supplied by the terminology source. */
 public data class LoterreLiteral(
     public val language: String,
     public val value: String,
-    public val kind: LoterreLiteralKind = LoterreLiteralKind.PREFERRED_LABEL
+    public val kind: LoterreLiteralKind
 ) {
     init {
         require(language.isNotBlank()) { "Loterre literal language must not be blank" }
@@ -97,9 +93,12 @@ public class LoterreThesaurusImporter(
         }
 
         val concepts = parsed.map { node ->
+            val displayLabels = node.preferredLabels.ifEmpty {
+                node.genericLabels.ifEmpty { node.labels }
+            }
             CognitiveConcept(
                 id = idForUri(node.uri),
-                labels = node.labels.groupBy { it.language }.toSortedMap()
+                labels = displayLabels.groupBy { it.language }.toSortedMap()
                     .mapValues { (_, values) -> values.map { it.value }.distinct().sorted().first() },
                 definitions = node.definitions.groupBy { it.language }.toSortedMap()
                     .mapValues { (_, values) -> values.map { it.value }.distinct().sorted().first() },
@@ -112,8 +111,12 @@ public class LoterreThesaurusImporter(
                 conceptId = idForUri(node.uri),
                 sourceUri = sourceUri,
                 canonicalUri = node.uri,
-                labels = node.labels.distinct().sortedWith(compareBy<LoterreLiteral> { it.language }.thenBy { it.value }),
-                definitions = node.definitions.distinct().sortedWith(compareBy<LoterreLiteral> { it.language }.thenBy { it.value })
+                labels = node.labels.distinct().sortedWith(
+                    compareBy<LoterreLiteral> { it.language }.thenBy { it.kind.name }.thenBy { it.value }
+                ),
+                definitions = node.definitions.distinct().sortedWith(
+                    compareBy<LoterreLiteral> { it.language }.thenBy { it.value }
+                )
             )
         }.sortedBy { it.conceptId.value }
 
@@ -134,12 +137,10 @@ public class LoterreThesaurusImporter(
 
         val sourceId = idForUri(sourceUri)
         val relations = relationTuples.map { (fromUri, predicate, toUri) ->
-            val fromId = idForUri(fromUri)
-            val toId = idForUri(toUri)
             CognitiveRelation(
                 id = idForRelation(fromUri, predicate, toUri),
-                fromId = fromId,
-                toId = toId,
+                fromId = idForUri(fromUri),
+                toId = idForUri(toUri),
                 predicate = predicate,
                 provenance = RelationProvenance(
                     sourceId = sourceId,
@@ -157,7 +158,7 @@ public class LoterreThesaurusImporter(
             concepts = concepts,
             relations = relations,
             provenance = provenance,
-            externalTargets = externalTargets.toSortedMap(compareBy { it.value }),
+            externalTargets = externalTargets.toSortedMap(compareBy<CognitiveId> { it.value }),
             sourceId = sourceId
         )
     }
@@ -186,9 +187,15 @@ public class LoterreThesaurusImporter(
         val uri = firstString(node, URI_KEYS)
             ?: throw LoterreImportException("Concept node $index has no canonical URI")
         requireAbsoluteUri(uri, "Concept node $index URI")
-        val labels = literals(node, LABEL_KEYS)
+
+        val preferred = literals(node, PREFERRED_LABEL_KEYS, LoterreLiteralKind.PREFERRED_LABEL)
+        val alternative = literals(node, ALTERNATIVE_LABEL_KEYS, LoterreLiteralKind.ALTERNATIVE_LABEL)
+        val hidden = literals(node, HIDDEN_LABEL_KEYS, LoterreLiteralKind.HIDDEN_LABEL)
+        val generic = literals(node, GENERIC_LABEL_KEYS, LoterreLiteralKind.GENERIC_LABEL)
+        val labels = (preferred + alternative + hidden + generic).distinct()
         if (labels.isEmpty()) throw LoterreImportException("Concept node $uri has no label")
-        val definitions = literals(node, DEFINITION_KEYS)
+
+        val definitions = literals(node, DEFINITION_KEYS, LoterreLiteralKind.DEFINITION)
         val edges = mutableListOf<ParsedEdge>()
         RELATION_KEYS.forEach { (key, predicate) ->
             node[key]?.let { value ->
@@ -200,26 +207,41 @@ public class LoterreThesaurusImporter(
         }
         return ParsedNode(
             uri = uri,
-            labels = labels.distinct().sortedWith(compareBy<LoterreLiteral> { it.language }.thenBy { it.value }),
-            definitions = definitions.distinct().sortedWith(compareBy<LoterreLiteral> { it.language }.thenBy { it.value }),
+            labels = labels.sortedWith(
+                compareBy<LoterreLiteral> { it.language }.thenBy { it.kind.name }.thenBy { it.value }
+            ),
+            preferredLabels = preferred.distinct().sortedWith(
+                compareBy<LoterreLiteral> { it.language }.thenBy { it.value }
+            ),
+            genericLabels = generic.distinct().sortedWith(
+                compareBy<LoterreLiteral> { it.language }.thenBy { it.value }
+            ),
+            definitions = definitions.distinct().sortedWith(
+                compareBy<LoterreLiteral> { it.language }.thenBy { it.value }
+            ),
             edges = edges.distinct().sortedWith(
                 compareBy<ParsedEdge> { it.predicate.name }.thenBy { it.targetUri }
             )
         )
     }
 
-    private fun literals(node: JsonObject, keys: List<String>): List<LoterreLiteral> {
-        val values = keys.flatMap { key -> node[key]?.let(::flattenLiterals).orEmpty() }
-        return values.distinct().sortedWith(compareBy<LoterreLiteral> { it.language }.thenBy { it.value })
-    }
+    private fun literals(
+        node: JsonObject,
+        keys: List<String>,
+        kind: LoterreLiteralKind
+    ): List<LoterreLiteral> =
+        keys.flatMap { key -> node[key]?.let { flattenLiterals(it, kind) }.orEmpty() }
+            .distinct()
+            .sortedWith(compareBy<LoterreLiteral> { it.language }.thenBy { it.value })
 
-    private fun flattenLiterals(element: JsonElement): List<LoterreLiteral> = when (element) {
-        is JsonArray -> element.flatMap(::flattenLiterals)
-        is JsonPrimitive -> {
-            if (element.isString && element.content.isNotBlank()) {
-                listOf(LoterreLiteral("und", element.content, kind))
-            } else emptyList()
-        }
+    private fun flattenLiterals(
+        element: JsonElement,
+        kind: LoterreLiteralKind
+    ): List<LoterreLiteral> = when (element) {
+        is JsonArray -> element.flatMap { flattenLiterals(it, kind) }
+        is JsonPrimitive -> if (element.isString && element.content.isNotBlank()) {
+            listOf(LoterreLiteral("und", element.content, kind))
+        } else emptyList()
         is JsonObject -> {
             val value = element["@value"] ?: element["value"]
             if (value is JsonPrimitive && value.isString && value.content.isNotBlank()) {
@@ -235,20 +257,23 @@ public class LoterreThesaurusImporter(
         else -> emptyList()
     }
 
-    private fun flattenLanguageValue(language: String, element: JsonElement): List<LoterreLiteral> =
-        when (element) {
-            is JsonArray -> element.flatMap { flattenLanguageValue(language, it) }
-            is JsonPrimitive -> if (element.isString && element.content.isNotBlank()) {
-                listOf(LoterreLiteral(language, element.content, kind))
+    private fun flattenLanguageValue(
+        language: String,
+        element: JsonElement,
+        kind: LoterreLiteralKind
+    ): List<LoterreLiteral> = when (element) {
+        is JsonArray -> element.flatMap { flattenLanguageValue(language, it, kind) }
+        is JsonPrimitive -> if (element.isString && element.content.isNotBlank()) {
+            listOf(LoterreLiteral(language, element.content, kind))
+        } else emptyList()
+        is JsonObject -> {
+            val value = element["@value"] ?: element["value"]
+            if (value is JsonPrimitive && value.isString && value.content.isNotBlank()) {
+                listOf(LoterreLiteral(firstString(element, LANGUAGE_KEYS) ?: language, value.content, kind))
             } else emptyList()
-            is JsonObject -> {
-                val value = element["@value"] ?: element["value"]
-                if (value is JsonPrimitive && value.isString && value.content.isNotBlank()) {
-                    listOf(LoterreLiteral(firstString(element, LANGUAGE_KEYS) ?: language, value.content, kind))
-                } else emptyList()
-            }
-            else -> emptyList()
         }
+        else -> emptyList()
+    }
 
     private fun relationTargets(element: JsonElement): List<String> = when (element) {
         is JsonArray -> element.flatMap(::relationTargets)
@@ -257,8 +282,7 @@ public class LoterreThesaurusImporter(
         } else emptyList()
         is JsonObject -> {
             val uri = firstString(element, URI_KEYS)
-            if (uri != null) listOf(uri)
-            else element.values.flatMap(::relationTargets)
+            if (uri != null) listOf(uri) else element.values.flatMap(::relationTargets)
         }
         else -> emptyList()
     }
@@ -274,7 +298,9 @@ public class LoterreThesaurusImporter(
         keys.any { node[it] is JsonPrimitive && (node[it] as JsonPrimitive).isString }
 
     private fun idForUri(uri: String): CognitiveId =
-        CognitiveId.parse(UUID.nameUUIDFromBytes(("loterre:$uri").toByteArray(StandardCharsets.UTF_8)).toString())
+        CognitiveId.parse(
+            UUID.nameUUIDFromBytes(("loterre:$uri").toByteArray(StandardCharsets.UTF_8)).toString()
+        )
 
     private fun idForRelation(
         fromUri: String,
@@ -289,6 +315,8 @@ public class LoterreThesaurusImporter(
     private data class ParsedNode(
         val uri: String,
         val labels: List<LoterreLiteral>,
+        val preferredLabels: List<LoterreLiteral>,
+        val genericLabels: List<LoterreLiteral>,
         val definitions: List<LoterreLiteral>,
         val edges: List<ParsedEdge>
     )
@@ -299,10 +327,16 @@ public class LoterreThesaurusImporter(
         const val DEFAULT_SOURCE_URI: String = "https://loterre.fr/"
         val URI_KEYS: List<String> = listOf("@id", "uri", "id", "uriCanonicale")
         val LANGUAGE_KEYS: List<String> = listOf("@language", "language", "lang")
-        val LABEL_KEYS: List<String> = listOf(
-            "skos:prefLabel", "prefLabel", "http://www.w3.org/2004/02/skos/core#prefLabel",
-            "labels", "label", "rdfs:label"
+        val PREFERRED_LABEL_KEYS: List<String> = listOf(
+            "skos:prefLabel", "prefLabel", "http://www.w3.org/2004/02/skos/core#prefLabel"
         )
+        val ALTERNATIVE_LABEL_KEYS: List<String> = listOf(
+            "skos:altLabel", "altLabel", "http://www.w3.org/2004/02/skos/core#altLabel"
+        )
+        val HIDDEN_LABEL_KEYS: List<String> = listOf(
+            "skos:hiddenLabel", "hiddenLabel", "http://www.w3.org/2004/02/skos/core#hiddenLabel"
+        )
+        val GENERIC_LABEL_KEYS: List<String> = listOf("labels", "label", "rdfs:label")
         val DEFINITION_KEYS: List<String> = listOf(
             "skos:definition", "definition", "definitions",
             "http://www.w3.org/2004/02/skos/core#definition"
@@ -323,8 +357,10 @@ public class LoterreThesaurusImporter(
         )
 
         fun requireAbsoluteUri(value: String, description: String) {
-            val valid = runCatching { URI.create(value).isAbsolute && URI.create(value).scheme.isNotBlank() }
-                .getOrDefault(false)
+            val valid = runCatching {
+                val uri = URI.create(value)
+                uri.isAbsolute && !uri.scheme.isNullOrBlank()
+            }.getOrDefault(false)
             if (!valid) throw LoterreImportException("$description must be a valid absolute URI: $value")
         }
     }
