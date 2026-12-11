@@ -247,7 +247,7 @@ public class SqliteRomeRepository(private val database: SqliteReadOnlyDatabase) 
         val dbSkills = loadCompetencies(ids)
         val dbKnowledge = loadKnowledge(ids)
         val inlineSkills = linked.filter { it.label != null && isCompetencyPath(it.path) }.map {
-            RomeCompetencyRow(stableLong(it.label!!), it.label!!, null, null, null, it.description, null, null)
+            RomeCompetencyRow(it.referenceId ?: stableLong(it.label!!), it.label!!, null, null, null, it.description, null, null)
         }
         val skills = (dbSkills + inlineSkills).distinctBy { it.id }.sortedBy { it.id }
 
