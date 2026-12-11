@@ -43,3 +43,4 @@ jobs:
 
 # Safety-core remains a pure JVM module; this workflow runs both independent test suites.
 # Production anti-replay and authentication adapters are platform-owned and tested separately.
+# The JVM tests exercise deterministic contracts with synthetic trust adapters.
