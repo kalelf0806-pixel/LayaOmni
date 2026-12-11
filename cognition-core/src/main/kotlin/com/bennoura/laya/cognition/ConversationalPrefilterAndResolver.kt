@@ -126,6 +126,7 @@ public class IterativeKnowledgeResolver(
         val semanticAssociations = sortedSetOf<String>()
         val occupationsByCode = sortedMapOf<String, RomeImportedOccupation>()
         val profilesByWord = sortedMapOf<String, LexiconPsycholinguisticProfile>()
+        val expandedProfiles = mutableSetOf<String>()
         initial.profiles.forEach { profilesByWord[it.word] = it }
         require(discoveredTerms.size <= config.maximumDiscoveredTerms) {
             "Initial conversational terms exceed the configured discovery limit"
@@ -156,22 +157,24 @@ public class IterativeKnowledgeResolver(
                     .forEach(nextTerms::add)
             }
             current.forEach { term ->
-                val newlyDiscoveredProfiles = mutableListOf<LexiconPsycholinguisticProfile>()
+                val profilesToExpand = mutableListOf<LexiconPsycholinguisticProfile>()
+                profilesByWord[term]?.let(profilesToExpand::add)
                 if (term !in profilesByWord) {
                     lexicon.psycholinguisticProfile(term)?.let { profile ->
                         if (profilesByWord.putIfAbsent(profile.word, profile) == null) {
-                            newlyDiscoveredProfiles += profile
+                            profilesToExpand += profile
                         }
                     }
                 }
                 lexicon.searchSemanticAssociations(term, config.semanticAssociationLimit).forEach { hit ->
-                    if (profilesByWord.putIfAbsent(hit.profile.word, hit.profile) == null) {
-                        newlyDiscoveredProfiles += hit.profile
+                    val profile = profilesByWord.putIfAbsent(hit.profile.word, hit.profile) ?: hit.profile
+                    profilesToExpand += profile
+                }
+                profilesToExpand.distinctBy { it.word }
+                    .filter { expandedProfiles.add(it.word) }
+                    .forEach { profile ->
+                        addAssociations(profile.associations, visitedTerms, nextTerms, semanticAssociations)
                     }
-                }
-                newlyDiscoveredProfiles.distinctBy { it.word }.forEach { profile ->
-                    addAssociations(profile.associations, visitedTerms, nextTerms, semanticAssociations)
-                }
             }
             val remainingTerms = config.maximumDiscoveredTerms - discoveredTerms.size
             val acceptedNextTerms = nextTerms.take(remainingTerms.coerceAtLeast(0)).toSortedSet()
