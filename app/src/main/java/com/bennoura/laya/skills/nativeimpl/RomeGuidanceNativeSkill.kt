@@ -36,8 +36,9 @@ class RomeGuidanceNativeSkill(
             )
         }
         lastLoadError = null
+        val loadedResolver = resolver ?: return@withContext SkillResult.Error("Résolveur ROME indisponible après rechargement.")
         runCatching {
-            val result = resolver.resolve(input, emptySet(), Instant.now())
+            val result = loadedResolver.resolve(input, emptySet(), Instant.now())
             val plan = result.plan
             buildString {
                 append("# Référentiel ROME + Lexique — guidage documentaire\n\n")
@@ -89,7 +90,7 @@ class RomeGuidanceNativeSkill(
             }
         }.fold(
             onSuccess = { SkillResult.Markdown("Guidage ROME — documentaire uniquement", it) },
-            onFailure = { SkillResult.Error("Consultation ROME/Lexique impossible : \${it.message ?: "erreur inconnue"}") }
+            onFailure = { SkillResult.Error("Consultation ROME/Lexique impossible : ${it.message ?: "erreur inconnue"}") }
         )
     }
 }
