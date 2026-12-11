@@ -50,5 +50,5 @@ internal object DelimitedTextParser {
     }
 
     fun normalizeHeader(value: String): String =
-        LexicalTokenPolicy.normalize(value).replace(' ', '_')
+        LexicalTokenPolicy.normalize(value.removePrefix("\uFEFF")).replace(' ', '_')
 }
