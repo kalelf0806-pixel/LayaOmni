@@ -327,70 +327,17 @@ class StorageGuard(context: Context) {
      * "" et l'appelant renonce à la décision (jamais de texte
      * d'instruction codé ici).
      */
-    fun readRouterLocalPrompt(): String {
-        val fromFile = runCatching { routerLocalPromptFile }.getOrNull()
-            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-        if (fromFile != null) return fromFile
-        return runCatching {
-            appContext.assets.open("laya/prompts/router_local.md").use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    }
+    fun readRouterLocalPrompt(): String = readExternalPrompt("router_local.md")
 
-    /** Même mécanisme que [readRouterLocalPrompt], pour la décision cloud. */
-    fun readRouterCloudDecisionPrompt(): String {
-        val fromFile = runCatching { routerCloudDecisionFile }.getOrNull()
-            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-        if (fromFile != null) return fromFile
-        return runCatching {
-            appContext.assets.open("laya/prompts/router_cloud_decision.md").use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    }
+    fun readRouterCloudDecisionPrompt(): String = readExternalPrompt("router_cloud_decision.md")
 
-    /** Même mécanisme, pour la sélection de skill cloud (§9.8). */
-    fun readRouterCloudExtractPrompt(): String {
-        val fromFile = runCatching { routerCloudExtractFile }.getOrNull()
-            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-        if (fromFile != null) return fromFile
-        return runCatching {
-            appContext.assets.open("laya/prompts/router_cloud_extract.md").use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    }
+    fun readRouterCloudExtractPrompt(): String = readExternalPrompt("router_cloud_extract.md")
 
-    /** Même mécanisme, pour le prompt d'auto-correction de l'agent. */
-    fun readAgentCorrectionPrompt(): String {
-        val fromFile = runCatching { agentCorrectionPromptFile }.getOrNull()
-            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-        if (fromFile != null) return fromFile
-        return runCatching {
-            appContext.assets.open("laya/prompts/agent_correction.md").use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    }
+    fun readAgentCorrectionPrompt(): String = readExternalPrompt("agent_correction.md")
 
-    /** Même mécanisme, pour le prompt de planification du chaîneur. */
-    fun readAgentChainPrompt(): String {
-        val fromFile = runCatching { agentChainPromptFile }.getOrNull()
-            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-        if (fromFile != null) return fromFile
-        return runCatching {
-            appContext.assets.open("laya/prompts/agent_chain.md").use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    }
+    fun readAgentChainPrompt(): String = readExternalPrompt("agent_chain.md")
 
-    /** Même mécanisme, pour le prompt de commande fichier (FileVault). */
-    fun readFileCommandPrompt(): String {
-        val fromFile = runCatching { fileCommandPromptFile }.getOrNull()
-            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-        if (fromFile != null) return fromFile
-        return runCatching {
-            appContext.assets.open("laya/prompts/file_command.md").use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    }
+    fun readFileCommandPrompt(): String = readExternalPrompt("file_command.md")
 
     /**
      * Helper commun de lecture stricte d'un prompt / schéma externalisé :
