@@ -78,7 +78,7 @@ public data class FreshnessAssessment(
  * are not classified as anomalies; their stored values are never changed.
  */
 public object CognitiveFreshnessEvaluator {
-    public public fun assess(
+    public fun assess(
         record: CognitiveTemporalRecord,
         asOf: Instant,
         maxVerificationAge: Duration? = null,
