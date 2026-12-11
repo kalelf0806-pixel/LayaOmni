@@ -130,6 +130,18 @@ class AdaptiveSafetyPlatformBridgeTest {
     }
 
     @Test
+    fun fileReplayGuardRefreshesStateAcrossIndependentInstances() {
+        val directory = Files.createTempDirectory("laya-replay-shared")
+        val file = directory.resolve("state.bin")
+        val first = FileBackedSequenceReplayGuard(file)
+        val second = FileBackedSequenceReplayGuard(file)
+        assertTrue(first.accept("shared-session", 7))
+        assertFalse(second.accept("shared-session", 7))
+        assertTrue(second.accept("shared-session", 8))
+        assertFalse(first.accept("shared-session", 7))
+    }
+
+    @Test
     fun fileReplayGuardSurvivesReconstructionAndFailsClosedOnCorruption() {
         val directory = Files.createTempDirectory("laya-replay-test")
         val file = directory.resolve("replay.bin")
