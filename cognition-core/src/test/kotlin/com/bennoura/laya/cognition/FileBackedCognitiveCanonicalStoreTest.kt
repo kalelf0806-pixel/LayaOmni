@@ -109,6 +109,36 @@ class FileBackedCognitiveCanonicalStoreTest {
     }
 
 
+
+    @Test
+    fun backupFileCanBeRestoredAndCorruptBackupFileCannotReplaceLiveState() {
+        val directory = Files.createTempDirectory("laya-canonical-backup-file")
+        val access = CanonicalStoreAccessController { }
+        val sourcePath = directory.resolve("source.store")
+        val backupPath = directory.resolve("backup.snapshot")
+        val source = FileBackedCognitiveCanonicalStore(sourcePath, registry(), access)
+        val archived = claim("durable backup content")
+        source.transaction { put(archived.id, codec, archived) }
+        source.exportBackupTo(backupPath, now)
+
+        val targetPath = directory.resolve("target.store")
+        val target = FileBackedCognitiveCanonicalStore(targetPath, registry(), access)
+        val retained = claim("retain after bad backup")
+        target.transaction { put(retained.id, codec, retained) }
+        target.restoreBackupFrom(backupPath)
+        assertEquals(archived, FileBackedCognitiveCanonicalStore(targetPath, registry(), access).read(archived.id, codec))
+
+        val validBytes = Files.readAllBytes(backupPath)
+        val corrupted = validBytes.copyOf().also { bytes ->
+            bytes[bytes.lastIndex] = (bytes.last().toInt() xor 0x01).toByte()
+        }
+        Files.write(backupPath, corrupted)
+        assertFailsWith<CanonicalStoreIntegrityException> { target.restoreBackupFrom(backupPath) }
+        val reopened = FileBackedCognitiveCanonicalStore(targetPath, registry(), access)
+        assertEquals(archived, reopened.read(archived.id, codec))
+        assertNull(reopened.read(retained.id, codec))
+    }
+
     @Test
     fun anonymousErasureAuditAndProjectionInvalidationsSurviveRestartWithoutPayloadLeakage() {
         val directory = Files.createTempDirectory("laya-canonical-erasure")
