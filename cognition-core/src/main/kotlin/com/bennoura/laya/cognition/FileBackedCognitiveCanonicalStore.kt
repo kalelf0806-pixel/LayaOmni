@@ -85,23 +85,23 @@ public class FileBackedCognitiveCanonicalStore(
             ))).use { out ->
                 out.writeInt(MAGIC)
                 out.writeInt(VERSION)
-                out.writeUTF(backup.createdAt.toString())
+                writeString(out, backup.createdAt.toString())
                 val keys = backup.records.keys.sortedWith(compareBy<CanonicalRecordKey>({ it.objectType }, { it.recordId.value }))
                 out.writeInt(keys.size)
                 keys.forEach { key ->
-                    out.writeUTF(key.objectType)
-                    out.writeUTF(key.recordId.value)
-                    out.writeUTF(backup.records.getValue(key))
-                    out.writeUTF(backup.recordFingerprints.getValue(key))
+                    writeString(out, key.objectType)
+                    writeString(out, key.recordId.value)
+                    writeString(out, backup.records.getValue(key))
+                    writeString(out, backup.recordFingerprints.getValue(key))
                 }
                 val invalidations = backup.invalidations.sortedWith(compareBy<ProjectionInvalidation>({ it.subjectId.value }, { it.markedAt }))
                 out.writeInt(invalidations.size)
-                invalidations.forEach { out.writeUTF(it.subjectId.value); out.writeUTF(it.markedAt.toString()) }
+                invalidations.forEach { writeString(out, it.subjectId.value); writeString(out, it.markedAt.toString()) }
                 out.writeInt(backup.auditEntries.size)
                 backup.auditEntries.sortedBy { it.auditId.value }.forEach {
-                    out.writeUTF(it.auditId.value); out.writeUTF(it.erasedAt.toString()); out.writeUTF(it.reason.name)
+                    writeString(out, it.auditId.value); writeString(out, it.erasedAt.toString()); writeString(out, it.reason.name)
                 }
-                out.writeUTF(backup.manifestSha256)
+                writeString(out, backup.manifestSha256)
                 out.flush()
             }
             FileChannel.open(temp, StandardOpenOption.WRITE).use { it.force(true) }
@@ -124,30 +124,30 @@ public class FileBackedCognitiveCanonicalStore(
                 if (input.readInt() != MAGIC || input.readInt() != VERSION) {
                     throw CanonicalStoreIntegrityException("Unsupported canonical store file format")
                 }
-                val createdAt = java.time.Instant.parse(input.readUTF())
+                val createdAt = java.time.Instant.parse(readString(input))
                 val count = input.readInt()
                 if (count < 0 || count > MAX_ENTRIES) throw CanonicalStoreIntegrityException("Invalid canonical record count")
                 val records = linkedMapOf<CanonicalRecordKey, String>()
                 val fingerprints = linkedMapOf<CanonicalRecordKey, String>()
                 repeat(count) {
-                    val key = CanonicalRecordKey(input.readUTF(), CognitiveId.parse(input.readUTF()))
-                    if (records.put(key, input.readUTF()) != null) throw CanonicalStoreIntegrityException("Duplicate canonical record key")
-                    fingerprints[key] = input.readUTF()
+                    val key = CanonicalRecordKey(readString(input), CognitiveId.parse(readString(input)))
+                    if (records.put(key, readString(input)) != null) throw CanonicalStoreIntegrityException("Duplicate canonical record key")
+                    fingerprints[key] = readString(input)
                 }
                 val invalidationCount = input.readInt()
                 if (invalidationCount < 0 || invalidationCount > MAX_ENTRIES) throw CanonicalStoreIntegrityException("Invalid invalidation count")
                 val invalidations = linkedSetOf<ProjectionInvalidation>()
-                repeat(invalidationCount) { invalidations += ProjectionInvalidation(CognitiveId.parse(input.readUTF()), java.time.Instant.parse(input.readUTF())) }
+                repeat(invalidationCount) { invalidations += ProjectionInvalidation(CognitiveId.parse(readString(input)), java.time.Instant.parse(readString(input))) }
                 val auditCount = input.readInt()
                 if (auditCount < 0 || auditCount > MAX_ENTRIES) throw CanonicalStoreIntegrityException("Invalid audit count")
                 val audits = mutableListOf<AnonymousErasureAuditEntry>()
                 repeat(auditCount) {
                     audits += AnonymousErasureAuditEntry(
-                        CognitiveId.parse(input.readUTF()), java.time.Instant.parse(input.readUTF()),
-                        CanonicalErasureReason.valueOf(input.readUTF())
+                        CognitiveId.parse(readString(input)), java.time.Instant.parse(readString(input)),
+                        CanonicalErasureReason.valueOf(readString(input))
                     )
                 }
-                val manifest = input.readUTF()
+                val manifest = readString(input)
                 if (input.read() != -1) throw CanonicalStoreIntegrityException("Trailing bytes in canonical store")
                 if (records.keys != fingerprints.keys) throw CanonicalStoreIntegrityException("Fingerprint index mismatch")
                 records.forEach { (key, value) ->
@@ -199,6 +199,25 @@ public class FileBackedCognitiveCanonicalStore(
     }
 
     private companion object {
+        const val MAX_STRING_BYTES: Int = 256 * 1024 * 1024
+
+        fun writeString(output: DataOutputStream, value: String): Unit {
+            val bytes = value.toByteArray(StandardCharsets.UTF_8)
+            require(bytes.size <= MAX_STRING_BYTES) { "Canonical store field exceeds the supported size" }
+            output.writeInt(bytes.size)
+            output.write(bytes)
+        }
+
+        fun readString(input: DataInputStream): String {
+            val size = input.readInt()
+            if (size < 0 || size > MAX_STRING_BYTES) {
+                throw CanonicalStoreIntegrityException("Invalid canonical store string length")
+            }
+            val bytes = ByteArray(size)
+            input.readFully(bytes)
+            return String(bytes, StandardCharsets.UTF_8)
+        }
+
         const val MAGIC: Int = 0x4C415943
         const val VERSION: Int = 1
         const val MAX_ENTRIES: Int = 10_000_000
