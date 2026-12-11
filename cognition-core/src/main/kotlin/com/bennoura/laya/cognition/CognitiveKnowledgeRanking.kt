@@ -1,7 +1,10 @@
 package com.bennoura.laya.cognition
 
+import kotlinx.serialization.Serializable
+
 import java.time.Instant
 
+@Serializable
 public enum class KnowledgeRankingDimension {
     REFERENCE_INTEGRITY,
     AUTHORITY_ASSESSMENT_COVERAGE,
@@ -15,6 +18,7 @@ public enum class KnowledgeRankingDimension {
     REVISION_AND_TEMPORALITY
 }
 
+@Serializable
 public enum class RankingDimensionRelation {
     FIRST_PREFERRED,
     SECOND_PREFERRED,
@@ -23,6 +27,7 @@ public enum class RankingDimensionRelation {
     NOT_ASSESSED
 }
 
+@Serializable
 public enum class PairwiseKnowledgeRankingOutcome {
     FIRST_DOMINATES,
     SECOND_DOMINATES,
@@ -34,6 +39,7 @@ public enum class PairwiseKnowledgeRankingOutcome {
     INSUFFICIENT_DATA
 }
 
+@Serializable
 public data class MeasurementEvidenceProfile(
     val evidenceId: CognitiveId,
     val measuredValue: Double,
@@ -50,6 +56,7 @@ public data class MeasurementEvidenceProfile(
 }
 
 /** Descriptive dimensions for one claim; no aggregate confidence is computed. */
+@Serializable
 public data class CognitiveKnowledgeRankingProfile(
     val claimId: CognitiveId,
     val epistemicStatus: EpistemicStatus,
@@ -86,6 +93,7 @@ public data class CognitiveKnowledgeRankingProfile(
     }
 }
 
+@Serializable
 public data class RankingDimensionAssessment(
     val dimension: KnowledgeRankingDimension,
     val relation: RankingDimensionRelation,
@@ -96,6 +104,7 @@ public data class RankingDimensionAssessment(
     }
 }
 
+@Serializable
 public data class PairwiseKnowledgeRanking(
     val firstClaimId: CognitiveId,
     val secondClaimId: CognitiveId,
@@ -113,6 +122,7 @@ public data class PairwiseKnowledgeRanking(
     }
 }
 
+@Serializable
 public data class CognitiveKnowledgeRankingReport(
     val comparisonKey: String,
     val assessedAt: Instant,
