@@ -2,10 +2,23 @@ package com.bennoura.laya.cognition
 
 /** Shared bounded CSV/TSV parsing primitives for external knowledge importers. */
 internal object DelimitedTextParser {
-    fun detectDelimiter(header: String): Char = when {
-        '\t' in header -> '\t'
-        ';' in header && ',' !in header -> ';'
-        else -> ','
+    fun detectDelimiter(header: String): Char {
+        val counts = linkedMapOf(',' to 0, ';' to 0, '\t' to 0)
+        var quoted = false
+        var index = 0
+        while (index < header.length) {
+            val character = header[index]
+            when {
+                character == '"' && quoted && index + 1 < header.length && header[index + 1] == '"' -> index++
+                character == '"' -> quoted = !quoted
+                !quoted && character in counts -> counts[character] = counts.getValue(character) + 1
+            }
+            index++
+        }
+        return counts.entries.maxWithOrNull(
+            compareBy<Map.Entry<Char, Int>> { it.value }
+                .thenBy { when (it.key) { '\t' -> 3; ';' -> 2; else -> 1 } }
+        )?.takeIf { it.value > 0 }?.key ?: ','
     }
 
     fun parseRow(line: String, delimiter: Char): List<String> {
