@@ -14,7 +14,7 @@ internal fun isExplicitMathRequest(query: String): Boolean {
     // A quantity alone such as 3 lignes or 5 étapes is not a math request.
     // Require two operands joined by an arithmetic operator, including
     // expressions inside parentheses, or an explicit square-root symbol.
-    val operand = """(?:\d+(?:[.,]\d+)?|[a-z])"""
+    val operand = """(?:\d+(?:[.,]\d+)?|\b[a-z]\b)"""
     val binaryExpression = Regex(
         """$operand\s*[+*×/÷^=\-]\s*$operand""",
         RegexOption.IGNORE_CASE
