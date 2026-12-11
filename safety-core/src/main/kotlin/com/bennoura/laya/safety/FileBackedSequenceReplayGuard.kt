@@ -62,9 +62,9 @@ public class FileBackedSequenceReplayGuard(
     }
 
     private fun load(): MutableMap<String, Long> {
-        if (!Files.exists(stateFile)) return linkedMapOf()
+        if (!Files.exists(normalizedStateFile)) return linkedMapOf()
         try {
-            DataInputStream(Files.newInputStream(stateFile, StandardOpenOption.READ)).use { input ->
+            DataInputStream(Files.newInputStream(normalizedStateFile, StandardOpenOption.READ)).use { input ->
                 if (input.readInt() != MAGIC || input.readInt() != VERSION) {
                     throw IllegalStateException("Unsupported anti-replay state format")
                 }
@@ -131,7 +131,7 @@ public class FileBackedSequenceReplayGuard(
             } catch (unsupported: java.nio.file.AtomicMoveNotSupportedException) {
                 throw IllegalStateException("Atomic anti-replay state replacement is required", unsupported)
             }
-            runCatching { FileChannel.open(parent, StandardOpenOption.READ).use { it.force(true) } }
+            FileChannel.open(parent, StandardOpenOption.READ).use { it.force(true) }
         } finally {
             Files.deleteIfExists(temp)
         }
