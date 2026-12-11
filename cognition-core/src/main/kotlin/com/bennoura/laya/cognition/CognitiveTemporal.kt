@@ -1,5 +1,3 @@
-@file:kotlinx.serialization.UseSerializers(com.bennoura.laya.cognition.InstantIso8601Serializer::class)
-
 package com.bennoura.laya.cognition
 
 import kotlinx.serialization.Serializable
@@ -18,14 +16,23 @@ import java.time.Instant
 @Serializable
 public data class CognitiveTemporalRecord(
     val subjectId: CognitiveId,
+    @Serializable(with = InstantIso8601Serializer::class)
     val occurredAt: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val sourcePublishedAt: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val sourceModifiedAt: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val acquiredAt: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val recordedAt: Instant,
+    @Serializable(with = InstantIso8601Serializer::class)
     val lastVerifiedAt: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val validFrom: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val validUntil: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val supersededAt: Instant? = null,
     val schemaVersion: Int = 1
 ) {
@@ -61,7 +68,9 @@ public enum class InformationFreshness {
 public data class FreshnessAssessment(
     val subjectId: CognitiveId,
     val status: InformationFreshness,
+    @Serializable(with = InstantIso8601Serializer::class)
     val assessedAt: Instant,
+    @Serializable(with = InstantIso8601Serializer::class)
     val basisAt: Instant?,
     val explanation: String,
     /** Event timestamp fields later than assessedAt beyond the caller's clock-skew tolerance. */
