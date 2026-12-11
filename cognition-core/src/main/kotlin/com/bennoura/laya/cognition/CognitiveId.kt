@@ -14,7 +14,7 @@ public value class CognitiveId private constructor(val value: String) {
     public companion object {
         public fun generate(): CognitiveId = CognitiveId(UUID.randomUUID().toString())
 
-        public fun parse(raw: String): CognitiveId CognitiveId {
+        public fun parse(raw: String): CognitiveId {
             val normalized = raw.trim().lowercase(Locale.ROOT)
             require(normalized.isNotEmpty()) { "CognitiveId must not be blank" }
             val parsed = UUID.fromString(normalized)
