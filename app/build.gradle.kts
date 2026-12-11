@@ -51,6 +51,7 @@ ksp {
 }
 
 dependencies {
+    testImplementation(kotlin("test"))
     implementation(project(":cognition-core"))
     implementation(project(":safety-core"))
     implementation(libs.androidx.core.ktx)
