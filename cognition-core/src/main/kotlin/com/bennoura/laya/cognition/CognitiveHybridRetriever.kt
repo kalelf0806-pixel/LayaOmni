@@ -2,7 +2,6 @@ package com.bennoura.laya.cognition
 
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import java.util.HexFormat
 import java.util.Locale
 import java.text.Normalizer
 import kotlin.math.sqrt
@@ -166,10 +165,9 @@ public data class CognitiveHybridRetrievalReport(
 /** SHA-256 of the exact canonical UTF-8 payload supplied for the current revision. */
 public object CognitiveContentFingerprint {
     public fun sha256(canonicalEncodedContent: String): String =
-        HexFormat.of().formatHex(
-            MessageDigest.getInstance("SHA-256")
-                .digest(canonicalEncodedContent.toByteArray(StandardCharsets.UTF_8))
-        )
+        MessageDigest.getInstance("SHA-256")
+            .digest(canonicalEncodedContent.toByteArray(StandardCharsets.UTF_8))
+            .toLowercaseHex()
 }
 
 /**
