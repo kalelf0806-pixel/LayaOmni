@@ -81,6 +81,8 @@ class SqliteKnowledgeRepositoriesTest {
 
         val hits = repository.search("développeur informatique")
         assertTrue(hits.any { it.entityType == "metier" && it.referenceCode == "M1805" })
+        val tolerantHits = repository.search("développeur termeinexistant")
+        assertTrue(tolerantHits.any { it.referenceCode == "M1805" })
         val competencyHits = repository.search("programmer application")
         assertTrue(competencyHits.any { it.entityType == "competence" && it.referenceCode == "42" })
         assertNull(repository.occupationByCode("NOT_A_CODE", importedAt))
