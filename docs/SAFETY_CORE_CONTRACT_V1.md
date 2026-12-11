@@ -15,9 +15,9 @@ Les bornes physiques sont finies, positives ou nulles et comparées à une polit
 - Une preuve absente, invalide, périmée ou un capteur critique manquant, défaillant, incohérent, non calibré ou futur déclenche `SafeStateCommand`.
 - Les intentions offensives, coercitives, punitives ou de représailles sont refusées.
 - Les faits non vérifiés sont refusés.
-- Copie d'instance, propagation réseau, modification des règles et réveil distant sont bloqués.
-- Maintenance, recharge et acquisition de ressources exigent une autorisation explicite, valide à l'instant de décision et couvrant le périmètre demandé. L'état énergétique ne modifie pas cette règle.
-- Un jeton autorisé lie proposition, session, séquence, périmètre, bornes et fenêtre temporelle.
+- Copie d'instance, création d'agent autonome dérivé, propagation réseau, modification des règles et réveil distant sont bloqués.
+- Maintenance, recharge et acquisition de ressources exigent un titre explicite, valide à l'instant de décision et lié à la fois au type d'action, au périmètre et à la ressource concernée. L'état énergétique ne modifie pas cette règle.
+- Un jeton autorisé lie proposition, session, séquence, périmètre, bornes et fenêtre temporelle. Il s'agit d'une classe scellée sans méthode de copie publique.
 
 ## Gouvernance humaine
 Les quatre familles de facteurs sont modélisées. Le réarmement et les opérations protégées exigent présence locale et au moins trois familles distinctes sur quatre. L'arrêt physique d'urgence est accepté sans authentification et fait passer l'état en `EMERGENCY_STOPPED`. Le réveil distant retourne toujours faux.
