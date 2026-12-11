@@ -39,8 +39,8 @@ public class LexiqueV4StreamingImporter(
             require(headerLine.length <= config.maximumLineLength) {
                 "Lexique header exceeds the configured maximum line length"
             }
-            val delimiter = detectDelimiter(headerLine)
-            val headers = parseRow(headerLine, delimiter).map(::normalizeHeader)
+            val delimiter = DelimitedTextParser.detectDelimiter(headerLine)
+            val headers = DelimitedTextParser.parseRow(headerLine, delimiter).map(::normalizeHeader)
             val formIndex = headers.indexOfFirst { it in FORM_HEADERS }
             val lemmaIndex = headers.indexOfFirst { it in LEMMA_HEADERS }
             val categoryIndex = headers.indexOfFirst { it in CATEGORY_HEADERS }
@@ -62,7 +62,7 @@ public class LexiqueV4StreamingImporter(
                     malformed++
                     continue
                 }
-                val cells = runCatching { parseRow(line, delimiter) }.getOrNull()
+                val cells = runCatching { DelimitedTextParser.parseRow(line, delimiter) }.getOrNull()
                 val form = cells?.getOrNull(formIndex)?.trim()
                 val lemma = cells?.getOrNull(lemmaIndex)?.trim()
                 val category = cells?.getOrNull(categoryIndex)?.trim()
@@ -101,38 +101,6 @@ public class LexiqueV4StreamingImporter(
             LexiqueV4ImportReport(seen, imported, empty, malformed)
         }
     }
-
-    private fun detectDelimiter(header: String): Char = when {
-        '\t' in header -> '\t'
-        ';' in header -> ';'
-        else -> ','
-    }
-
-    private fun parseRow(line: String, delimiter: Char): List<String> {
-        val result = mutableListOf<String>()
-        val current = StringBuilder()
-        var quoted = false
-        var index = 0
-        while (index < line.length) {
-            val char = line[index]
-            when {
-                char == '"' && quoted && index + 1 < line.length && line[index + 1] == '"' -> {
-                    current.append('"'); index++
-                }
-                char == '"' -> quoted = !quoted
-                char == delimiter && !quoted -> {
-                    result += current.toString(); current.setLength(0)
-                }
-                else -> current.append(char)
-            }
-            index++
-        }
-        require(!quoted) { "Unclosed quoted field" }
-        result += current.toString()
-        return result
-    }
-
-    private fun normalizeHeader(raw: String): String = normalize(raw).replace(' ', '_')
 
     private fun normalize(raw: String): String = LexicalTokenPolicy.normalize(raw)
 
