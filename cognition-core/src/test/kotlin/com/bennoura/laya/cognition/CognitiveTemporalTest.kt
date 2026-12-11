@@ -96,6 +96,68 @@ class CognitiveTemporalTest {
     }
 
     @Test
+    fun futureSupersessionTimestampIsReportedAsAnEventAnomaly() {
+        val record = CognitiveTemporalRecord(
+            subjectId = subjectId,
+            recordedAt = t1,
+            lastVerifiedAt = t1,
+            supersededAt = t3
+        )
+        val assessment = CognitiveFreshnessEvaluator.assess(record, t2)
+        assertEquals(InformationFreshness.FRESHNESS_UNKNOWN, assessment.status)
+        assertEquals(listOf("supersededAt"), assessment.futureTimestampFields)
+        assertEquals(t3, record.supersededAt)
+    }
+
+    @Test
+    fun clockSkewToleranceAcceptsFutureEventWithinInclusiveBoundary() {
+        val withinTolerance = t2.plusNanos(500)
+        val record = CognitiveTemporalRecord(
+            subjectId = subjectId,
+            recordedAt = t1,
+            lastVerifiedAt = withinTolerance
+        )
+        val assessment = CognitiveFreshnessEvaluator.assess(
+            record,
+            t2,
+            clockSkewTolerance = Duration.ofNanos(500)
+        )
+        assertEquals(InformationFreshness.VERIFIED_CURRENT_AS_OF, assessment.status)
+        assertTrue(assessment.futureTimestampFields.isEmpty())
+        assertEquals(withinTolerance, record.lastVerifiedAt)
+    }
+
+    @Test
+    fun clockSkewBeyondToleranceIsReportedWithoutChangingTimestamp() {
+        val future = t2.plusNanos(501)
+        val record = CognitiveTemporalRecord(
+            subjectId = subjectId,
+            recordedAt = t1,
+            lastVerifiedAt = future
+        )
+        val assessment = CognitiveFreshnessEvaluator.assess(
+            record,
+            t2,
+            clockSkewTolerance = Duration.ofNanos(500)
+        )
+        assertEquals(InformationFreshness.FRESHNESS_UNKNOWN, assessment.status)
+        assertEquals(listOf("lastVerifiedAt"), assessment.futureTimestampFields)
+        assertEquals(future, record.lastVerifiedAt)
+    }
+
+    @Test
+    fun zeroClockSkewTolerancePreservesStrictDefaultBehavior() {
+        val record = CognitiveTemporalRecord(
+            subjectId = subjectId,
+            recordedAt = t1,
+            lastVerifiedAt = t2.plusNanos(1)
+        )
+        val assessment = CognitiveFreshnessEvaluator.assess(record, t2)
+        assertEquals(InformationFreshness.FRESHNESS_UNKNOWN, assessment.status)
+        assertEquals(listOf("lastVerifiedAt"), assessment.futureTimestampFields)
+    }
+
+    @Test
     fun futureValidityStartRemainsNotYetValidRatherThanClockSkew() {
         val record = CognitiveTemporalRecord(
             subjectId = subjectId, recordedAt = t1,
