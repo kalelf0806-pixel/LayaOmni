@@ -33,6 +33,7 @@ data class CognitiveTemporalRecord(
     /**
      * Most recent timestamp that describes a source update, verification or
      * acquisition. This is an ordering hint, not proof of truth or authority.
+     * Raw future timestamps are retained and must be screened by the evaluator.
      */
     val latestKnownUpdateAt: Instant?
         get() = listOfNotNull(sourceModifiedAt, lastVerifiedAt, acquiredAt).maxOrNull()
@@ -54,10 +55,15 @@ data class FreshnessAssessment(
     val status: InformationFreshness,
     val assessedAt: Instant,
     val basisAt: Instant?,
-    val explanation: String
+    val explanation: String,
+    /** Timestamp fields later than assessedAt; likely clock skew or invalid source metadata. */
+    val futureTimestampFields: List<String> = emptyList()
 ) {
     init {
         require(explanation.isNotBlank()) { "Freshness explanation must not be blank" }
+        require(futureTimestampFields.distinct().size == futureTimestampFields.size) {
+            "Future timestamp field names must be unique"
+        }
     }
 }
 
@@ -79,8 +85,38 @@ object CognitiveFreshnessEvaluator {
         fun result(
             status: InformationFreshness,
             basisAt: Instant?,
-            explanation: String
-        ) = FreshnessAssessment(record.subjectId, status, asOf, basisAt, explanation)
+            explanation: String,
+            futureFields: List<String> = emptyList()
+        ) = FreshnessAssessment(
+            record.subjectId, status, asOf, basisAt, explanation, futureFields
+        )
+
+        // These timestamps describe events already said to have happened.
+        // A value later than the evaluation clock is not silently trusted.
+        val futureFields = buildList {
+            if (record.occurredAt?.isAfter(asOf) == true) add("occurredAt")
+            if (record.sourcePublishedAt?.isAfter(asOf) == true) add("sourcePublishedAt")
+            if (record.sourceModifiedAt?.isAfter(asOf) == true) add("sourceModifiedAt")
+            if (record.acquiredAt?.isAfter(asOf) == true) add("acquiredAt")
+            if (record.recordedAt.isAfter(asOf)) add("recordedAt")
+            if (record.lastVerifiedAt?.isAfter(asOf) == true) add("lastVerifiedAt")
+        }
+        if (futureFields.isNotEmpty()) {
+            val futureInstants = buildList {
+                record.occurredAt?.takeIf { it.isAfter(asOf) }?.let(::add)
+                record.sourcePublishedAt?.takeIf { it.isAfter(asOf) }?.let(::add)
+                record.sourceModifiedAt?.takeIf { it.isAfter(asOf) }?.let(::add)
+                record.acquiredAt?.takeIf { it.isAfter(asOf) }?.let(::add)
+                record.recordedAt.takeIf { it.isAfter(asOf) }?.let(::add)
+                record.lastVerifiedAt?.takeIf { it.isAfter(asOf) }?.let(::add)
+            }
+            return result(
+                InformationFreshness.FRESHNESS_UNKNOWN,
+                futureInstants.minOrNull(),
+                "One or more event timestamps are later than the assessment time; clock skew or inconsistent source metadata must be investigated.",
+                futureFields
+            )
+        }
 
         if (record.supersededAt != null && !record.supersededAt.isAfter(asOf)) {
             return result(
