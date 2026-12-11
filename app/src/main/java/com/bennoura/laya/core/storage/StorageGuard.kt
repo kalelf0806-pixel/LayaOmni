@@ -317,7 +317,6 @@ class StorageGuard(context: Context) {
     fun readVisualTranslatePrompt(): String = readExternalPrompt("visual_translate.md")
 
     /** Lecture stricte du prompt TikTok Studio. */
-    fun readTikTokStudioPrompt(): String = readExternalPrompt("tiktok_studio.md")
 
     /** Lecture stricte du prompt de l'entonnoir de clarification. */
     fun readClarificationFunnelPrompt(): String = readExternalPrompt("clarification_funnel.md")
