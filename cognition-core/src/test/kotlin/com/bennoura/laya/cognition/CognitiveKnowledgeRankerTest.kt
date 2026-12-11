@@ -164,7 +164,11 @@ class CognitiveKnowledgeRankerTest {
         )
         val result = rank(
             listOf(first, second), listOf(ea, eb, ec), listOf(a, b, c),
-            listOf(authority(a), authority(b), authority(c)), current(listOf(first, second))
+            listOf(authority(a), authority(b), authority(c)),
+            mapOf(
+                first.id to InformationFreshness.SUPERSEDED,
+                second.id to InformationFreshness.VERIFIED_CURRENT_AS_OF
+            )
         )
         assertEquals(PairwiseKnowledgeRankingOutcome.TRADE_OFF, result.pairwiseComparisons.single().outcome)
         assertEquals(setOf(first.id, second.id), result.nonDominatedClaimIds.toSet())
@@ -248,8 +252,24 @@ class CognitiveKnowledgeRankerTest {
             RankingDimensionRelation.INCOMPARABLE,
             dimension(pair, KnowledgeRankingDimension.MEASUREMENT_UNCERTAINTY).relation
         )
-        assertEquals("m", result.profiles[0].measurementUncertainties.single().unit)
-        assertEquals("cm", result.profiles[1].measurementUncertainties.single().unit)
+        assertEquals("m", result.profiles[0].measurementEvidence.single().unit)
+        assertEquals("cm", result.profiles[1].measurementEvidence.single().unit)
+    }
+
+    @Test
+    fun measurementWithoutUncertaintyIsPreservedAsUnknownNotZero() {
+        val a = source("measurement-without-uncertainty")
+        val item = evidence(a, EvidenceKind.MEASUREMENT, 8.0, "m", null)
+        val first = claim("Measured", links = listOf(ClaimEvidenceLink(item.id, EvidenceRelation.SUPPORTS)))
+        val second = claim("No measurement")
+        val result = rank(
+            listOf(first, second), listOf(item), listOf(a), listOf(authority(a)),
+            current(listOf(first, second))
+        )
+        val profile = result.profiles.first().measurementEvidence.single()
+        assertEquals(8.0, profile.measuredValue)
+        assertEquals(null, profile.uncertainty)
+        assertEquals("m", profile.unit)
     }
 
     @Test
