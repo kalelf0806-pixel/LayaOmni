@@ -29,7 +29,7 @@ public class SqliteReadOnlyDatabase(
         check(enabled) { "SQLite query_only mode could not be enabled" }
     }
 
-    public fun <T> query(sql: String, bind: PreparedStatement.() -> Unit = {}, read: ResultSet.() -> T): T =
+    internal fun <T> query(sql: String, bind: PreparedStatement.() -> Unit = {}, read: ResultSet.() -> T): T =
         synchronized(connection) {
             connection.prepareStatement(sql).use { statement ->
                 statement.bind()
@@ -37,10 +37,10 @@ public class SqliteReadOnlyDatabase(
             }
         }
 
-    public fun <T> queryOne(sql: String, bind: PreparedStatement.() -> Unit = {}, read: ResultSet.() -> T): T? =
+    internal fun <T> queryOne(sql: String, bind: PreparedStatement.() -> Unit = {}, read: ResultSet.() -> T): T? =
         query(sql, bind) { if (next()) read() else null }
 
-    public fun verifyTables(required: Map<String, Set<String>>) {
+    internal fun verifyTables(required: Map<String, Set<String>>) {
         required.forEach { (table, columns) ->
             val quoted = table.replace("'", "''")
             val actual = query("PRAGMA table_info('" + quoted + "')") {
