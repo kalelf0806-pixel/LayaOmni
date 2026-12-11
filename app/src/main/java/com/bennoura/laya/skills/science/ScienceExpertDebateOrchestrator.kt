@@ -60,10 +60,15 @@ class ScienceExpertDebateOrchestrator(
 
         val keyCount = aiRouter.availableGeminiApiKeyCount()
         require(keyCount > 0) { "Aucune clé API Gemini configurée." }
-        val modelId = aiRouter.commonGeminiModelId()
+        val modelPin = aiRouter.commonGeminiModelPin()
             ?: error("Aucun modèle Gemini commun disponible sur les clés configurées (quota ou découverte indisponible).")
+        val modelId = modelPin.first
+        val modelApiVersion = modelPin.second
         val experts = ScienceExpertDebatePlan.experts(disciplines, keyCount)
         require(experts.isNotEmpty()) { "Aucun expert ne peut être instancié." }
+        check(ScienceExpertDebatePlan.hasSymmetricModel(List(experts.size) { "$modelId@$modelApiVersion" })) {
+            "Le collège ne peut pas garantir un modèle et une version API identiques."
+        }
 
         onProgress("${ScienceExpertDebatePlan.turnLabel(1)} — ${experts.size} expert(s), modèle $modelId")
         val round1 = if (experts.size > 1) {
@@ -94,7 +99,7 @@ class ScienceExpertDebateOrchestrator(
                             Identifie les contradictions physiques ou techniques, les hypothèses incompatibles et les couplages inexplorés.
                             Propose au maximum deux pistes nouvelles à l'interface des domaines. Chaque piste doit être falsifiable, sourcée [DOC:ID] si issue du corpus, et accompagnée de limites et contraintes de sécurité.
                         """.trimIndent()
-                        val result = aiRouter.generatePinned(prompt, modelId, expert.pinnedKeyIndex, temperature = 0.2)
+                        val result = aiRouter.generatePinned(prompt, modelId, expert.pinnedKeyIndex, modelApiVersion, temperature = 0.2)
                             .getOrThrow()
                         ExpertTurn(expert.discipline, expert.pinnedKeyIndex, result.text)
                     }
@@ -112,7 +117,7 @@ class ScienceExpertDebateOrchestrator(
                 ANALYSE :
                 ${own.text}
             """.trimIndent()
-            val result = aiRouter.generatePinned(prompt, modelId, expert.pinnedKeyIndex, temperature = 0.2).getOrThrow()
+            val result = aiRouter.generatePinned(prompt, modelId, expert.pinnedKeyIndex, modelApiVersion, temperature = 0.2).getOrThrow()
             listOf(ExpertTurn(expert.discipline, expert.pinnedKeyIndex, result.text))
         }
 
@@ -131,7 +136,7 @@ class ScienceExpertDebateOrchestrator(
             CONFRONTATIONS DU TOUR 2 :
             ${round2.joinToString("\n\n") { "### ${it.discipline} [clé #${it.keyIndex + 1}]\n${it.text}" }}
         """.trimIndent()
-        val final = aiRouter.generatePinned(arbitrationPrompt, modelId, experts.first().pinnedKeyIndex, temperature = 0.15)
+        val final = aiRouter.generatePinned(arbitrationPrompt, modelId, experts.first().pinnedKeyIndex, modelApiVersion, temperature = 0.15)
             .getOrThrow()
 
         buildString {
