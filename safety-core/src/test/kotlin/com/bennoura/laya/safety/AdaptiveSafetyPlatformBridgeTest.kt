@@ -130,6 +130,38 @@ class AdaptiveSafetyPlatformBridgeTest {
     }
 
     @Test
+    fun fileReplayGuardRejectsPayloadOverflowBeforeCreatingStateFile() {
+        val directory = Files.createTempDirectory("laya-replay-bounded")
+        val file = directory.resolve("replay.bin")
+        val guard = FileBackedSequenceReplayGuard(
+            file,
+            SequenceReplayGuardConfig(maximumPayloadBytes = 12, maximumSessions = 4)
+        )
+
+        assertFailsWith<IllegalArgumentException> {
+            guard.accept("session-a", 1)
+        }
+        assertFalse(Files.exists(file))
+    }
+
+    @Test
+    fun fileReplayGuardRejectsSessionOverflowWithoutChangingAcceptedState() {
+        val directory = Files.createTempDirectory("laya-replay-session-cap")
+        val file = directory.resolve("replay.bin")
+        val guard = FileBackedSequenceReplayGuard(
+            file,
+            SequenceReplayGuardConfig(maximumPayloadBytes = 1_024, maximumSessions = 1)
+        )
+
+        assertTrue(guard.accept("session-a", 1))
+        assertFailsWith<IllegalArgumentException> {
+            guard.accept("session-b", 1)
+        }
+        assertFalse(guard.accept("session-a", 1))
+        assertFalse(guard.accept("session-b", 1))
+    }
+
+    @Test
     fun fileReplayGuardRefreshesStateAcrossIndependentInstances() {
         val directory = Files.createTempDirectory("laya-replay-shared")
         val file = directory.resolve("state.bin")
