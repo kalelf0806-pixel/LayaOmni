@@ -136,6 +136,14 @@ class SqliteKnowledgeRepositoriesTest {
     }
 
     @Test
+    fun ftsQueryRemovesFrenchIntentWordsBeforeMatching() {
+        assertEquals(
+            "\"réparer\" AND \"pompe\"",
+            SafeFts5Query.fromUserText("Comment faire pour réparer une pompe")
+        )
+    }
+
+    @Test
     fun ftsQueryEscapingTreatsOperatorsAsOrdinaryTerms() {
         assertEquals("\"OR\" AND \"NOT\" AND \"x\" AND \"1\"", SafeFts5Query.fromUserText("OR NOT x' 1"))
         assertEquals("", SafeFts5Query.fromUserText(" * : () "))
