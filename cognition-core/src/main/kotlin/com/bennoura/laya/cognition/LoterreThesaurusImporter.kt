@@ -56,7 +56,9 @@ public data class LoterreThesaurusImportResult(
     public val relations: List<CognitiveRelation>,
     public val provenance: List<TerminologicalConceptProvenance>,
     public val externalTargets: Map<CognitiveId, String>,
-    public val sourceId: CognitiveId
+    public val sourceId: CognitiveId,
+    public val sourceNodeCount: Int,
+    public val ignoredNonConceptNodeCount: Int
 )
 
 /** Raised when the supplied SKOS/Loterre graph cannot be represented without ambiguity or loss. */
@@ -89,9 +91,11 @@ public class LoterreThesaurusImporter(
             throw LoterreImportException("Invalid Loterre JSON", failure)
         }
         val nodes = extractNodes(root)
-        if (nodes.isEmpty()) throw LoterreImportException("The terminology graph contains no concept nodes")
+        if (nodes.isEmpty()) throw LoterreImportException("The terminology graph contains no nodes")
+        val conceptNodes = nodes.filter(::isTerminologicalConceptNode)
+        if (conceptNodes.isEmpty()) throw LoterreImportException("The terminology graph contains no Concept nodes")
 
-        val parsed = nodes.mapIndexed { index, node -> parseNode(node, index) }
+        val parsed = conceptNodes.mapIndexed { index, node -> parseNode(node, index) }
         val duplicateUris = parsed.groupBy { it.uri }.filterValues { it.size > 1 }.keys
         if (duplicateUris.isNotEmpty()) {
             throw LoterreImportException("Duplicate canonical concept URI: ${duplicateUris.sorted().first()}")
@@ -168,7 +172,9 @@ public class LoterreThesaurusImporter(
             relations = relations,
             provenance = provenance,
             externalTargets = externalTargets.toSortedMap(compareBy<CognitiveId> { it.value }),
-            sourceId = sourceId
+            sourceId = sourceId,
+            sourceNodeCount = nodes.size,
+            ignoredNonConceptNodeCount = nodes.size - conceptNodes.size
         )
     }
 
@@ -181,8 +187,14 @@ public class LoterreThesaurusImporter(
         val values = when (candidate) {
             is JsonArray -> candidate
             is JsonObject -> {
-                if (hasAny(candidate, URI_KEYS)) JsonArray(listOf(candidate))
-                else throw LoterreImportException("Graph object has no @graph, graph, concepts, or concept URI")
+                when {
+                    hasAny(candidate, URI_KEYS) -> JsonArray(listOf(candidate))
+                    candidate.isNotEmpty() && candidate.values.all { it is JsonObject } ->
+                        JsonArray(candidate.values.toList())
+                    else -> throw LoterreImportException(
+                        "Graph object has no @graph, graph, concepts, noeuds, or concept URI"
+                    )
+                }
             }
             else -> throw LoterreImportException("Graph node collection must be an array")
         }
@@ -190,6 +202,11 @@ public class LoterreThesaurusImporter(
             value as? JsonObject
                 ?: throw LoterreImportException("Concept node $index must be a JSON object")
         }
+    }
+
+    private fun isTerminologicalConceptNode(node: JsonObject): Boolean {
+        val type = node["type"] ?: return true
+        return type is JsonPrimitive && type.isString && type.content == "Concept"
     }
 
     private fun parseNode(node: JsonObject, index: Int): ParsedNode {
@@ -210,6 +227,13 @@ public class LoterreThesaurusImporter(
             null -> false
             is JsonPrimitive -> deprecatedElement.booleanOrNull
                 ?: throw LoterreImportException("Concept $uri has a non-boolean deprecated flag")
+            is JsonObject -> {
+                val value = deprecatedElement["value"]
+                val raw = value as? JsonPrimitive
+                    ?: throw LoterreImportException("Concept $uri has a malformed typed deprecated value")
+                raw.content.toBooleanStrictOrNull()
+                    ?: throw LoterreImportException("Concept $uri has a non-boolean deprecated value")
+            }
             else -> throw LoterreImportException("Concept $uri has a non-boolean deprecated flag")
         }
         val domain = metadataValues(node["domain"])
