@@ -104,12 +104,12 @@ public data class CognitiveCompetency(
     val validationTests: List<CompetencyValidationTest>,
     val approvalStatus: CompetencyApprovalStatus = CompetencyApprovalStatus.DRAFT,
     val schemaVersion: Int = 1,
-    val revision: Int = 1,
+    override val revision: Int = 1,
     @Serializable(with = InstantIso8601Serializer::class)
     val createdAt: Instant,
     @Serializable(with = InstantIso8601Serializer::class)
     val reviewedAt: Instant? = null
-) {
+) : CognitiveRevisioned {
     init {
         require(name.isNotBlank() && domain.isNotBlank() && description.isNotBlank() && method.isNotBlank()) {
             "A competency requires a name, domain, description and method"
@@ -170,8 +170,8 @@ public data class CognitiveObjective(
     @Serializable(with = InstantIso8601Serializer::class)
     val reviewedAt: Instant? = null,
     val schemaVersion: Int = 1,
-    val revision: Int = 1
-) {
+    override val revision: Int = 1
+) : CognitiveRevisioned {
     init {
         require(statement.isNotBlank() && domain.isNotBlank()) {
             "An objective requires a statement and domain"
@@ -209,8 +209,8 @@ public data class CognitiveIntention(
     @Serializable(with = InstantIso8601Serializer::class)
     val reviewedAt: Instant? = null,
     val schemaVersion: Int = 1,
-    val revision: Int = 1
-) {
+    override val revision: Int = 1
+) : CognitiveRevisioned {
     init {
         require(intendedAction.isNotBlank()) { "Intended action must not be blank" }
         require(context == null || context.isNotBlank()) { "Intention context must not be blank when present" }
