@@ -17,7 +17,7 @@
     "semCategory": "inist:semCategory",
     "inScheme": "skos:inScheme"
   },
-  "total_noeuds": 4,
+  "total_noeuds": 5,
   "noeuds": {
     "http://data.loterre.fr/ark:/67375/P66-DBQ2D6HP-T": {
       "uri": "http://data.loterre.fr/ark:/67375/P66-DBQ2D6HP-T",
@@ -103,6 +103,20 @@
         {"uri":"http://data.loterre.fr/ark:/67375/P66-D5HX1ZR6-W"}
       ],
       "related": {"uri":"http://data.loterre.fr/ark:/67375/P66-RBGX2487-F"}
+    }
+    ,
+    "http://data.loterre.fr/ark:/67375/P66-Multidisciplinaire": {
+      "uri": "http://data.loterre.fr/ark:/67375/P66-Multidisciplinaire",
+      "type": "ConceptGroup",
+      "superGroup": {"uri":"http://data.loterre.fr/ark:/67375/P66-DomainGroup"},
+      "inScheme": {"uri":"http://data.loterre.fr/ark:/67375/P66"},
+      "prefLabel": [
+        {"lang":"fr","value":"Multidisciplinaire"},
+        {"lang":"en","value":"Multidisciplinary"}
+      ],
+      "member": [
+        {"uri":"http://data.loterre.fr/ark:/67375/P66-M9G3M45V-3"}
+      ]
     }
   }
 }
