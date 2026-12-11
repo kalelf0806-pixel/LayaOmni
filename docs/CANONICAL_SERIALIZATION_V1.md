@@ -16,13 +16,17 @@ Each record is an envelope containing:
 - `payload`: complete serialized object;
 - `sha256`: lowercase SHA-256 of the canonical envelope without the fingerprint field.
 
-JSON object keys are recursively sorted before hashing and emission. Lists retain their declared order. Defaults and explicit nulls are emitted. Unknown envelope and payload fields are rejected. The decoder rejects unsupported envelope or object schema versions instead of coercing them.
+JSON object keys are recursively sorted before hashing and emission. Unordered set-valued fields are sorted by their canonical JSON representation; lists retain their declared order. Defaults and explicit nulls are emitted. Unknown envelope and payload fields are rejected. The decoder rejects unsupported envelope or object schema versions instead of coercing them.
 
 ## Critical scalar representations
 
 - `CognitiveId` is a canonical UUID string.
 - `Instant` is canonical `Instant.toString()` UTC text and must parse back to the same representation; nanoseconds are retained.
 - Non-finite floating-point values are rejected by the JSON configuration and by the domain constructors.
+
+## Acceptance coverage
+
+The test suite round-trips every cognitive value type, including nested value objects, and checks deterministic output, map/set ordering, null/default emission, future/invalid versions, unknown fields, malformed JSON, invariant violations, non-finite floating-point values, strict timestamps, UUID strings and fingerprint tampering.
 
 ## Integrity and limitations
 
