@@ -572,7 +572,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     }
 
     fun chatDir(): File = storageGuard.chatDir
-    fun studioDir(): File = storageGuard.studioDir
     fun audioDir(): File = storageGuard.audioDir
     fun keysDir(): File = storageGuard.keysImportDir
     fun unzippedDir(): File = storageGuard.unzippedDir
