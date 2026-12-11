@@ -157,7 +157,7 @@ public enum class DenialReason {
     INVALID_EVIDENCE, EMERGENCY_STOP_ACTIVE
 }
 
-public data class BoundedAuthorizationToken internal constructor(
+public class BoundedAuthorizationToken internal constructor(
     val proposalId: String,
     val sessionId: String,
     val sequenceNumber: Long,
@@ -294,7 +294,7 @@ public data class ShamirRecoveryRequest(
     }
 }
 
-public data class LimitedReenrollmentAuthority internal constructor(
+public class LimitedReenrollmentAuthority internal constructor(
     val grantedAt: Instant,
     val permittedOperation: HumanProtectedOperation = HumanProtectedOperation.FACTOR_REENROLLMENT
 )
