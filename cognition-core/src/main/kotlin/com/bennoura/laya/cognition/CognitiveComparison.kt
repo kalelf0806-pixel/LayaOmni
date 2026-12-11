@@ -1,11 +1,14 @@
 package com.bennoura.laya.cognition
 
+import kotlinx.serialization.Serializable
+
 import java.time.Instant
 
 /**
  * A source's role is assessed for a particular domain, not globally.
  * These labels are descriptive and are deliberately not numerically ranked.
  */
+@Serializable
 public enum class SourceAuthorityRole {
     PRIMARY,
     SECONDARY,
@@ -13,6 +16,7 @@ public enum class SourceAuthorityRole {
     UNKNOWN
 }
 
+@Serializable
 public data class SourceAuthorityAssessment(
     val sourceId: CognitiveId,
     val domain: String,
@@ -31,6 +35,7 @@ public data class SourceAuthorityAssessment(
     }
 }
 
+@Serializable
 public enum class ClaimPosition {
     AFFIRMS,
     DENIES,
@@ -39,11 +44,13 @@ public enum class ClaimPosition {
 }
 
 /** A claim is grouped only after an explicit proposition-level comparison decision. */
+@Serializable
 public data class ClaimComparisonCandidate(
     val claim: CognitiveClaim,
     val position: ClaimPosition
 )
 
+@Serializable
 public data class ClaimEvidenceEvaluation(
     val claimId: CognitiveId,
     /** All resolved supporting evidence, regardless of source lookup or authority assessment. */
@@ -68,11 +75,13 @@ public data class ClaimEvidenceEvaluation(
 }
 
 /** A pair explicitly marked as taking opposing positions on the same comparison key. */
+@Serializable
 public data class OpposingClaimPair(
     val firstClaimId: CognitiveId,
     val secondClaimId: CognitiveId
 )
 
+@Serializable
 public data class ClaimComparisonReport(
     val comparisonKey: String,
     val assessedAt: Instant,
