@@ -126,7 +126,7 @@ public class CanonicalCognitiveCodec<T>(
         validateSchemaVersion(schemaVersion)
 
         val payload = canonicalize(envelope.getValue("payload"))
-        val payloadVersion = payload.jsonObject["schemaVersion"]?.jsonPrimitive?.content?.toIntOrNull()
+        val payloadVersion = (payload as? JsonObject)?.get("schemaVersion")?.jsonPrimitive?.content?.toIntOrNull()
         if (payloadVersion != null && payloadVersion != schemaVersion) {
             throw SerializationException("Envelope and payload schema versions differ")
         }
