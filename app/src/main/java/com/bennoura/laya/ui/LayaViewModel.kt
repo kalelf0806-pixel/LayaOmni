@@ -1163,7 +1163,7 @@ $transcript"""
     /** Lecture d'une bulle précise (logo haut-parleur en fin de réponse). */
     fun speakText(text: String) { viewModelScope.launch { c.robotBody.speech.speak(text.take(1000)) } }
     fun deleteScienceReport(report: ScienceReportEntity) { viewModelScope.launch(Dispatchers.IO) { File(report.markdownPath).delete(); report.pdfPath?.let { File(it).delete() }; c.db.scienceReportDao().deleteById(report.id) } }
-    fun saveConfig(geminiKeysRaw: String, gemmaPath: String, medDb: String) { c.vault.setGeminiKeysRaw(geminiKeysRaw); if (gemmaPath.isNotBlank()) c.vault.setLocalModelPath(gemmaPath); if (medDb.isNotBlank()) c.vault.setMedicalDbPath(medDb); c.vault.syncToConfigTxt(); _statusMessage.value = "Config sauvegardée." }
+    fun saveConfig(geminiKeysRaw: String, gemmaPath: String, medDb: String) { c.vault.setGeminiKeysRaw(geminiKeysRaw); if (gemmaPath.isNotBlank()) c.vault.setLocalModelPath(gemmaPath); if (medDb.isNotBlank()) c.vault.setMedicalDbPath(medDb); c.vault.persistNonSecretSettings(); _statusMessage.value = "Config sauvegardée." }
     fun refreshZeroTokenMultiKeyTest() { viewModelScope.launch { _busy.value = true; refreshQuotaDashboard(forceDiscover = true); _busy.value = false } }
     fun selectLocalModel(path: String) { c.vault.setLocalModelPath(path); _statusMessage.value = "Modèle local : ${File(path).name}" }
     fun purgeRamAndTemp() { c.localGemma.unload(); c.voiceEngine.stopAndRelease(); c.storageGuard.cleanOrphanedTempFiles(); System.gc(); _hwReport.value = c.hardwareProfiler.inspect(); _statusMessage.value = "RAM libérée." }
