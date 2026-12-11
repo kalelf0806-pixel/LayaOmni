@@ -186,9 +186,14 @@ public object CognitiveKnowledgeRanker {
                     EvidenceRelation.CONTRADICTS -> contradictingKinds
                 }
                 counts[evidence.kind] = (counts[evidence.kind] ?: 0) + 1
-                if (evidence.measuredValue != null && !evidence.unit.isNullOrBlank()) {
+                if (evidence.measuredValue != null) {
                     measurements += MeasurementEvidenceProfile(
-                        evidence.id, evidence.measuredValue, evidence.uncertainty, evidence.unit
+                        evidence.id,
+                        evidence.measuredValue,
+                        evidence.uncertainty,
+                        requireNotNull(evidence.unit) {
+                            "Measured evidence must retain its invariant-required unit"
+                        }
                     )
                 }
             }
@@ -275,12 +280,7 @@ public object CognitiveKnowledgeRanker {
 
         val dimensions = listOf(
             compareReferenceIntegrity(first, second),
-            compareLower(
-                KnowledgeRankingDimension.AUTHORITY_ASSESSMENT_COVERAGE,
-                first.unassessedSourceIds.size,
-                second.unassessedSourceIds.size,
-                "Existing sources without applicable domain authority assessment"
-            ),
+            compareAuthorityAssessmentCoverage(first, second),
             compareGroupCount(
                 KnowledgeRankingDimension.INDEPENDENT_SUPPORTING_GROUPS,
                 first.independentSupportingSourceGroupCount,
@@ -335,8 +335,8 @@ public object CognitiveKnowledgeRanker {
         val notAssessed = dimensions.any { it.relation == RankingDimensionRelation.NOT_ASSESSED }
         val incomparable = dimensions.any { it.relation == RankingDimensionRelation.INCOMPARABLE }
         val outcome = when {
-            firstPreferred && secondPreferred -> PairwiseKnowledgeRankingOutcome.TRADE_OFF
             notAssessed -> PairwiseKnowledgeRankingOutcome.INSUFFICIENT_DATA
+            firstPreferred && secondPreferred -> PairwiseKnowledgeRankingOutcome.TRADE_OFF
             firstPreferred && incomparable -> PairwiseKnowledgeRankingOutcome.FIRST_FAVORED_BUT_NOT_DOMINANT
             secondPreferred && incomparable -> PairwiseKnowledgeRankingOutcome.SECOND_FAVORED_BUT_NOT_DOMINANT
             firstPreferred -> PairwiseKnowledgeRankingOutcome.FIRST_DOMINATES
@@ -369,6 +369,35 @@ public object CognitiveKnowledgeRanker {
             KnowledgeRankingDimension.REFERENCE_INTEGRITY,
             relation,
             "Missing evidence references: $firstEvidence vs $secondEvidence; missing source references: $firstSources vs $secondSources."
+        )
+    }
+
+    private fun compareAuthorityAssessmentCoverage(
+        first: CognitiveKnowledgeRankingProfile,
+        second: CognitiveKnowledgeRankingProfile
+    ): RankingDimensionAssessment {
+        val firstResolvedEvidenceCount = first.supportingEvidenceKinds.values.sum() +
+            first.contradictingEvidenceKinds.values.sum()
+        val secondResolvedEvidenceCount = second.supportingEvidenceKinds.values.sum() +
+            second.contradictingEvidenceKinds.values.sum()
+        val relation = when {
+            firstResolvedEvidenceCount == 0 && secondResolvedEvidenceCount == 0 ->
+                RankingDimensionRelation.EQUIVALENT
+            firstResolvedEvidenceCount == 0 || secondResolvedEvidenceCount == 0 ->
+                RankingDimensionRelation.NOT_ASSESSED
+            first.unresolvedEvidenceIds.isNotEmpty() || second.unresolvedEvidenceIds.isNotEmpty() ||
+                first.unresolvedSourceIds.isNotEmpty() || second.unresolvedSourceIds.isNotEmpty() ->
+                RankingDimensionRelation.NOT_ASSESSED
+            first.unassessedSourceIds.size < second.unassessedSourceIds.size ->
+                RankingDimensionRelation.FIRST_PREFERRED
+            first.unassessedSourceIds.size > second.unassessedSourceIds.size ->
+                RankingDimensionRelation.SECOND_PREFERRED
+            else -> RankingDimensionRelation.EQUIVALENT
+        }
+        return RankingDimensionAssessment(
+            KnowledgeRankingDimension.AUTHORITY_ASSESSMENT_COVERAGE,
+            relation,
+            "Unassessed existing sources: ${first.unassessedSourceIds.size} vs ${second.unassessedSourceIds.size}; resolved evidence: $firstResolvedEvidenceCount vs $secondResolvedEvidenceCount."
         )
     }
 
@@ -416,6 +445,7 @@ public object CognitiveKnowledgeRanker {
     ): RankingDimensionAssessment {
         val stale = setOf(InformationFreshness.VALIDITY_EXPIRED, InformationFreshness.SUPERSEDED)
         val relation = when {
+            first == null && second == null -> RankingDimensionRelation.EQUIVALENT
             first == null || second == null -> RankingDimensionRelation.NOT_ASSESSED
             first == second -> RankingDimensionRelation.EQUIVALENT
             first == InformationFreshness.VERIFIED_CURRENT_AS_OF && second in stale ->
