@@ -143,8 +143,9 @@ class LoterreThesaurusImporterTest {
         assertEquals(3, first.relations.count { it.predicate == CognitiveRelationPredicate.NARROWER_THAN })
         assertEquals(4, first.relations.count { it.predicate == CognitiveRelationPredicate.RELATED_TO })
         assertEquals(7, first.relations.count { it.predicate == CognitiveRelationPredicate.EQUIVALENT_TO })
-        assertTrue(first.provenance.any { it.domain.isNotEmpty() && it.semCategory.isNotEmpty() })
-        assertTrue(first.provenance.all { it.inScheme.isNotEmpty() })
+        assertTrue(first.provenance.any { it.domain.any { entry -> entry.labels.isNotEmpty() } })
+        assertTrue(first.provenance.any { it.semCategory.any { entry -> entry.labels.isNotEmpty() } })
+        assertTrue(first.provenance.all { it.inScheme.isNotEmpty() && it.inScheme.all { entry -> entry.uri != null } })
 
         val conceptCodec = CanonicalCognitiveCodecs.forConcept()
         first.concepts.forEach { concept ->
@@ -230,9 +231,14 @@ class LoterreThesaurusImporterTest {
         val provenance = importer.importGraph(json, recordedAt).provenance.single()
 
         assertTrue(provenance.isDeprecated)
-        assertEquals(listOf("Mémoire", "Psychologie"), provenance.domain)
-        assertTrue(provenance.semCategory.single().contains("https://loterre.example/category/obsolete"))
-        assertTrue(provenance.inScheme.single().contains("https://loterre.example/scheme/memory"))
+        assertEquals(
+            listOf("Mémoire", "Psychologie"),
+            provenance.domain.flatMap { it.labels }.map { it.value }
+        )
+        assertEquals("https://loterre.example/category/obsolete", provenance.semCategory.single().uri)
+        assertEquals("Obsolète", provenance.semCategory.single().labels.single().value)
+        assertEquals("https://loterre.example/scheme/memory", provenance.inScheme.single().uri)
+        assertEquals("Thésaurus mémoire", provenance.inScheme.single().labels.single().value)
     }
 
     @Test
