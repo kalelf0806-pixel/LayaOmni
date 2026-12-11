@@ -3,6 +3,7 @@ package com.bennoura.laya.core.cognition
 import com.bennoura.laya.cognition.CompetencyApprovalStatus
 import com.bennoura.laya.cognition.CompetencyTestOutcome
 import com.bennoura.laya.cognition.SqliteReadOnlyDatabase
+import com.bennoura.laya.cognition.JdbcSqliteReadOnlyQueryPort
 import com.bennoura.laya.skills.core.SkillResult
 import com.bennoura.laya.skills.nativeimpl.RomeGuidanceNativeSkill
 import java.io.File
@@ -83,6 +84,51 @@ class CognitiveKnowledgeBridgeTest {
             assertNull(bridge.knowledgeResolver())
         } finally {
             bridge.close()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cognitionReferenceUsesReadOnlyFtsBm25AndDegradesWhenDatabaseIsAbsent() {
+        Class.forName("org.sqlite.JDBC")
+        val directory = Files.createTempDirectory("cognition-reference").toFile()
+        val referenceFile = File(directory, CognitiveKnowledgeBridge.COGNITION_REFERENCE_FILE)
+        val bridge = CognitiveKnowledgeBridge(
+            storageReady = { true },
+            directory = { directory },
+            databaseOpener = { file -> SqliteReadOnlyDatabase.openReadOnly(file.toPath()) },
+            referenceDatabaseOpener = { file ->
+                JdbcSqliteReadOnlyQueryPort(
+                    DriverManager.getConnection("jdbc:sqlite:" + file.absolutePath),
+                    closeConnection = true
+                )
+            }
+        )
+        try {
+            assertTrue(bridge.searchCognitionReference("SOAR memory").isEmpty())
+            assertNull(bridge.lastLoadError, "an optional missing database must not become a bridge load error")
+
+            DriverManager.getConnection("jdbc:sqlite:" + referenceFile.absolutePath).use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.execute("CREATE VIRTUAL TABLE fts_cognition USING fts5(type_entite, titre, contenu)")
+                    statement.execute(
+                        "INSERT INTO fts_cognition(type_entite,titre,contenu) VALUES " +
+                            "('concept','SOAR architecture','SOAR memory architecture; SOAR memory working memory; cognitive architecture')," +
+                            "('ouvrage','Memory overview','SOAR memory overview')"
+                    )
+                }
+            }
+
+            val hits = bridge.searchCognitionReference("SOAR memory", limit = 5)
+            assertEquals(2, hits.size)
+            assertEquals("SOAR architecture", hits.first().titre, "BM25 must rank the more relevant reference first")
+            assertEquals("concept", hits.first().typeEntite)
+            assertTrue(hits.first().contenu.contains("working memory"))
+            assertTrue(bridge.searchCognitionReference("SOAR OR *", limit = 5).isNotEmpty(),
+                "FTS operators supplied by the user must be treated as literal-safe terms")
+        } finally {
+            bridge.close()
+            referenceFile.delete()
             directory.deleteRecursively()
         }
     }
