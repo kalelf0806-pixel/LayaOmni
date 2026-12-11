@@ -97,7 +97,7 @@ class SqliteKnowledgeRepositoriesTest {
     @Test
     fun ftsFallbackIsTolerantAndTermCountIsBounded() {
         assertEquals(
-            listOf("\\"premier\\" AND \\"deuxieme\\"", "\\"premier\\" OR \\"deuxieme\\""),
+            listOf("\"premier\" AND \"deuxieme\"", "\"premier\" OR \"deuxieme\""),
             SafeFts5Query.candidates("premier deuxieme troisieme", maximumTerms = 2)
         )
     }
