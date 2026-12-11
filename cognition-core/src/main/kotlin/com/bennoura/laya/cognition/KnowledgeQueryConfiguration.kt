@@ -113,6 +113,18 @@ public data class ResolverConfig(
     }
 }
 
+public data class LexiconRepositoryConfig(
+    public val defaultMorphologyLimit: Int = 50,
+    public val maximumQueryLimit: Int = 1_000,
+    public val languageTag: String = "fr"
+) {
+    init {
+        require(defaultMorphologyLimit > 0)
+        require(maximumQueryLimit >= defaultMorphologyLimit)
+        require(languageTag.isNotBlank())
+    }
+}
+
 public data class RomeRepositoryConfig(
     public val defaultSearchLimit: Int = 50,
     public val maximumSearchLimit: Int = 1_000,
