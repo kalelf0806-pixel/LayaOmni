@@ -32,6 +32,24 @@ public data class LoterreLiteral(
     }
 }
 
+/** A typed Loterre metadata value: either an absolute URI, language-tagged labels, or both. */
+public data class LoterreMetadataEntry(
+    public val uri: String? = null,
+    public val labels: List<LoterreLiteral> = emptyList()
+) {
+    init {
+        require(uri == null || runCatching { URI.create(uri).isAbsolute }.getOrDefault(false)) {
+            "Loterre metadata URI must be absolute when present"
+        }
+        require(labels.none { it.kind != LoterreLiteralKind.GENERIC_LABEL }) {
+            "Metadata labels must use the generic-label kind"
+        }
+        require(uri != null || labels.isNotEmpty()) {
+            "Loterre metadata entry must retain a URI or at least one label"
+        }
+    }
+}
+
 /** Explicit provenance sidecar: terminology is reference knowledge, never a personal episode. */
 public data class TerminologicalConceptProvenance(
     public val conceptId: CognitiveId,
@@ -40,9 +58,9 @@ public data class TerminologicalConceptProvenance(
     public val labels: List<LoterreLiteral>,
     public val definitions: List<LoterreLiteral>,
     public val isDeprecated: Boolean = false,
-    public val domain: List<String> = emptyList(),
-    public val semCategory: List<String> = emptyList(),
-    public val inScheme: List<String> = emptyList()
+    public val domain: List<LoterreMetadataEntry> = emptyList(),
+    public val semCategory: List<LoterreMetadataEntry> = emptyList(),
+    public val inScheme: List<LoterreMetadataEntry> = emptyList()
 ) {
     init {
         require(sourceUri.isNotBlank() && canonicalUri.isNotBlank())
@@ -240,9 +258,9 @@ public class LoterreThesaurusImporter(
             }
             else -> throw LoterreImportException("Concept $uri has a non-boolean deprecated flag")
         }
-        val domain = metadataValues(node["domain"])
-        val semCategory = metadataValues(node["semCategory"])
-        val inScheme = metadataValues(node["inScheme"])
+        val domain = metadataEntries(node["domain"])
+        val semCategory = metadataEntries(node["semCategory"])
+        val inScheme = metadataEntries(node["inScheme"])
         val edges = mutableListOf<ParsedEdge>()
         RELATION_KEYS.forEach { (key, predicate) ->
             node[key]?.let { value ->
@@ -326,21 +344,38 @@ public class LoterreThesaurusImporter(
         else -> emptyList()
     }
 
-    private fun metadataValues(element: JsonElement?): List<String> = when (element) {
-        null -> emptyList()
-        is JsonArray -> element.flatMap(::metadataValues)
-        is JsonPrimitive -> if (element.isString && element.content.isNotBlank()) {
-            listOf(element.content)
-        } else listOf(element.toString())
-        is JsonObject -> listOf(canonicalJson(element))
-        else -> listOf(element.toString())
-    }
-
-    private fun canonicalJson(element: JsonElement): String = when (element) {
-        is JsonObject -> JsonObject(element.entries.sortedBy { it.key }
-            .associate { (key, value) -> key to Json.parseToJsonElement(canonicalJson(value)) }).toString()
-        is JsonArray -> JsonArray(element.map { Json.parseToJsonElement(canonicalJson(it)) }).toString()
-        else -> element.toString()
+    /**
+     * Retains Loterre metadata as typed URI/label values. Unknown object shapes are rejected
+     * rather than flattened into opaque JSON strings or silently discarded.
+     */
+    private fun metadataEntries(element: JsonElement?): List<LoterreMetadataEntry> {
+        if (element == null) return emptyList()
+        val entries = when (element) {
+            is JsonArray -> element.flatMap { metadataEntries(it) }
+            is JsonPrimitive -> {
+                if (!element.isString || element.content.isBlank()) {
+                    throw LoterreImportException("Loterre metadata literal must be a non-blank string")
+                }
+                listOf(LoterreMetadataEntry(labels = listOf(
+                    LoterreLiteral("und", element.content, LoterreLiteralKind.GENERIC_LABEL)
+                )))
+            }
+            is JsonObject -> {
+                val uri = firstString(element, URI_KEYS)
+                val labels = flattenLiterals(element, LoterreLiteralKind.GENERIC_LABEL)
+                    .distinct()
+                    .sortedWith(compareBy<LoterreLiteral> { it.language }.thenBy { it.value })
+                if (uri == null && labels.isEmpty()) {
+                    throw LoterreImportException("Unsupported Loterre metadata object; expected URI or language-tagged label")
+                }
+                listOf(LoterreMetadataEntry(uri = uri, labels = labels))
+            }
+            else -> throw LoterreImportException("Unsupported Loterre metadata value")
+        }
+        return entries.distinct().sortedWith(
+            compareBy<LoterreMetadataEntry> { it.uri.orEmpty() }
+                .thenBy { it.labels.joinToString("|") { label -> "${label.language}:${label.value}" } }
+        )
     }
 
     private fun relationTargets(element: JsonElement): List<String> = when (element) {
@@ -397,9 +432,9 @@ public class LoterreThesaurusImporter(
         val genericLabels: List<LoterreLiteral>,
         val definitions: List<LoterreLiteral>,
         val isDeprecated: Boolean,
-        val domain: List<String>,
-        val semCategory: List<String>,
-        val inScheme: List<String>,
+        val domain: List<LoterreMetadataEntry>,
+        val semCategory: List<LoterreMetadataEntry>,
+        val inScheme: List<LoterreMetadataEntry>,
         val edges: List<ParsedEdge>
     )
 
