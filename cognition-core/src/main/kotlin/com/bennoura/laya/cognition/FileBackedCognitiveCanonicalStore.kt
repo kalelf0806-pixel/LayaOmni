@@ -11,7 +11,6 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
-import java.util.HexFormat
 
 /**
  * Durable JVM file adapter. The supplied directory must be dedicated to the canonical
@@ -221,8 +220,8 @@ public class FileBackedCognitiveCanonicalStore(
         const val MAGIC: Int = 0x4C415943
         const val VERSION: Int = 1
         const val MAX_ENTRIES: Int = 10_000_000
-        fun sha256(value: String): String = HexFormat.of().formatHex(
-            MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8))
+        fun sha256(value: String): String = 
+            MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8)).toLowercaseHex()
         )
     }
 }
