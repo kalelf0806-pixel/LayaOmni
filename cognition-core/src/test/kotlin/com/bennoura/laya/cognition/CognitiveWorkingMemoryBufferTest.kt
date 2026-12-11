@@ -18,12 +18,46 @@ class CognitiveWorkingMemoryBufferTest {
     ) = CognitiveWorkingMemoryItem(
         id = CognitiveId.parse("00000000-0000-0000-0000-${id.toString().padStart(12, '0')}"),
         kind = WorkingMemoryItemKind.RECALL,
+        subsystem = WorkingMemorySubsystem.EPISODIC_BUFFER,
         content = "item-$id",
         relatedRecordIds = emptyList(),
         createdAt = t0.plusSeconds(createdOffset),
         expiresAt = t0.plusSeconds(expiryOffset),
         priority = priority
     )
+
+    @Test
+    fun mapsPerceptualLexicalGoalAndRecallItemsToDistinctFunctionalSubsystems() {
+        val mappings = listOf(
+            WorkingMemoryItemKind.PERCEPTUAL_CUE to WorkingMemorySubsystem.VISUOSPATIAL_SKETCHPAD,
+            WorkingMemoryItemKind.LEXICAL_CUE to WorkingMemorySubsystem.PHONOLOGICAL_LOOP,
+            WorkingMemoryItemKind.ACTIVE_OBJECTIVE to WorkingMemorySubsystem.CENTRAL_EXECUTIVE,
+            WorkingMemoryItemKind.ACTIVE_INTENTION to WorkingMemorySubsystem.CENTRAL_EXECUTIVE,
+            WorkingMemoryItemKind.RECALL to WorkingMemorySubsystem.EPISODIC_BUFFER
+        )
+        mappings.forEach { (kind, subsystem) ->
+            CognitiveWorkingMemoryItem(
+                id = item(1, 1, 0, 100).id,
+                kind = kind,
+                subsystem = subsystem,
+                content = "active item",
+                relatedRecordIds = emptyList(),
+                createdAt = t0,
+                expiresAt = t0.plusSeconds(100)
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            CognitiveWorkingMemoryItem(
+                id = item(2, 1, 0, 100).id,
+                kind = WorkingMemoryItemKind.LEXICAL_CUE,
+                subsystem = WorkingMemorySubsystem.VISUOSPATIAL_SKETCHPAD,
+                content = "wrong subsystem",
+                relatedRecordIds = emptyList(),
+                createdAt = t0,
+                expiresAt = t0.plusSeconds(100)
+            )
+        }
+    }
 
     @Test
     fun requiresAnExplicitPositiveCapacity() {
