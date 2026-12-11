@@ -479,6 +479,53 @@ public class CognitiveSerializationTest {
     }
 
     @Test
+    public fun rejectsNonCanonicalInstantsAndNonFiniteFloatingPointValues(): Unit {
+        val nonCanonicalInstant = """
+            {
+              "id":"99999999-9999-4999-8999-999999999999",
+              "kind":"DOCUMENT",
+              "locator":"source://test",
+              "title":null,
+              "version":null,
+              "fingerprint":null,
+              "authorOrPublisher":null,
+              "publishedAt":"2026-12-11T00:00:00.123456789+00:00",
+              "acquiredAt":null,
+              "accessedAt":null,
+              "rights":null
+            }
+        """.trimIndent()
+        assertFailsWith<SerializationException> {
+            CanonicalJson.instance.decodeFromString(CognitiveSource.serializer(), nonCanonicalInstant)
+        }
+
+        val nonFiniteCostValues = listOf("NaN", "Infinity", "-Infinity")
+        nonFiniteCostValues.forEach { raw ->
+            val json = """{"elapsedMillis":12,"energyJoules":$raw}"""
+            assertFailsWith<SerializationException> {
+                CanonicalJson.instance.decodeFromString(InferenceCost.serializer(), json)
+            }
+        }
+
+        val nonFiniteEvidence = """
+            {
+              "id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "sourceId":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "kind":"MEASUREMENT",
+              "locator":"sample/3",
+              "content":null,
+              "measuredValue":12.0,
+              "unit":"m",
+              "uncertainty":NaN,
+              "observedAt":null
+            }
+        """.trimIndent()
+        assertFailsWith<SerializationException> {
+            CanonicalJson.instance.decodeFromString(CognitiveEvidence.serializer(), nonFiniteEvidence)
+        }
+    }
+
+    @Test
     public fun fingerprintChangesWhenPayloadChanges(): Unit {
         val first = CognitiveClaim(
             statement = "A",
