@@ -120,9 +120,12 @@ public data class CognitiveClaim(
     val domain: String,
     val status: EpistemicStatus,
     val evidence: List<ClaimEvidenceLink>,
+    val conceptIds: List<CognitiveId> = emptyList(),
+    val scope: String? = null,
+    val exceptions: List<String> = emptyList(),
     val schemaVersion: Int = 1,
     val revision: Int = 1,
-    val recordedAt: Instant = Instant.now(),
+    val recordedAt: Instant,
     val validFrom: Instant? = null,
     val validUntil: Instant? = null
 ) {
@@ -133,6 +136,15 @@ public data class CognitiveClaim(
         require(revision > 0) { "Claim revision must be positive" }
         require(evidence.map { it.evidenceId }.distinct().size == evidence.size) {
             "A claim cannot link the same evidence item more than once"
+        }
+        require(conceptIds.distinct().size == conceptIds.size) {
+            "A claim cannot link the same concept more than once"
+        }
+        require(scope == null || scope.isNotBlank()) {
+            "Claim scope must not be blank when present"
+        }
+        require(exceptions.none { it.isBlank() }) {
+            "Claim exceptions cannot contain blank entries"
         }
         require(validFrom == null || validUntil == null || !validUntil.isBefore(validFrom)) {
             "Claim validity end cannot precede its start"
