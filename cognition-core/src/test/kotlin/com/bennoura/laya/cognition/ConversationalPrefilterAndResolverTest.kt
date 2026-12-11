@@ -145,7 +145,7 @@ class ConversationalPrefilterAndResolverTest {
                     "definition" to "Conduire une exploitation agricole",
                     "acces_metier" to null, "transition_eco" to null, "transition_num" to null,
                     "transition_demo" to null, "emploi_reglemente" to null, "emploi_cadre" to null,
-                    "competences_json" to """{"competences":[{"code_ogr":11,"libelle":"Utiliser une pompe","outils":["pompe d'irrigation"]}]}""",
+                    "competences_json" to """{"competences":[{"code_ogr":11,"libelle":"Utiliser une pompe","outils":["pompe d'irrigation"]}],"savoirs":[{"code_ogr":22,"libelle":"Hydraulique agricole"}]}""",
                     "contextes_json" to """{"risques":["Risque électrique en milieu humide"],"libelle":"Travail extérieur"}""",
                     "secteurs_json" to "[]", "mobilites_json" to "[]")
             )
@@ -156,7 +156,7 @@ class ConversationalPrefilterAndResolverTest {
                     "definition" to "Contrôler et utiliser la pompe d'irrigation",
                     "transition_eco" to null, "transition_num" to null)
             )
-            if (sql.contains("FROM savoirs")) return listOf(row("code_ogr" to 11L, "libelle" to "Hydraulique agricole"))
+            if (sql.contains("FROM savoirs")) return listOf(row("code_ogr" to 22L, "libelle" to "Hydraulique agricole"))
             return emptyList()
         }
 
