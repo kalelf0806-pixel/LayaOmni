@@ -12,7 +12,10 @@ class RomeGuidanceNativeSkill(
 ) : NativeSkill {
     override val id: String = "rome_guidance"
 
-    override suspend fun execute(input: String, ctx: SkillContext): SkillResult {
+    override suspend fun execute(input: String, ctx: SkillContext): SkillResult = executeQuery(input)
+
+    /** Query entry point kept independent of Android app services for deterministic tests. */
+    suspend fun executeQuery(input: String): SkillResult {
         if (input.isBlank()) return SkillResult.Error("Précise le métier, la compétence ou l'objectif à documenter.")
         val resolver = knowledge.knowledgeResolver()
             ?: return SkillResult.Markdown(
