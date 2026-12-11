@@ -121,7 +121,7 @@ public class CanonicalCognitiveCodec<T>(
         if (actualType != objectType) {
             throw SerializationException("Expected $objectType but received $actualType")
         }
-        val schemaVersion = envelope.getValue("schemaVersion").jsonPrimitive.intOrNull
+        val schemaVersion = envelope.getValue("schemaVersion").jsonPrimitive.content.toIntOrNull()
             ?: throw SerializationException("schemaVersion must be an integer")
         validateSchemaVersion(schemaVersion)
 
