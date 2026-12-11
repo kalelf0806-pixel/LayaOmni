@@ -39,9 +39,8 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
-      - name: Setup Android SDK when available
-        uses: android-actions/setup-android@v3
-
+      # GitHub-hosted Android runners expose ANDROID_HOME when the SDK is installed.
+      # Do not invoke sdkmanager's removed legacy "tools" package.
       - name: Run platform-independent cognitive and safety tests
         run: gradle :cognition-core:test :safety-core:test --no-daemon --stacktrace
 
