@@ -62,7 +62,8 @@ class FileBackedCognitiveCanonicalStoreTest {
         store.transaction { put(value.id, codec, value) }
         assertFailsWith<IllegalStateException> {
             store.transaction {
-                put(claim("not committed").id, codec, claim("not committed"))
+                val uncommitted = claim("not committed")
+                put(uncommitted.id, codec, uncommitted)
                 error("injected failure")
             }
         }
