@@ -24,6 +24,16 @@ class ConversationalPrefilterAndResolverTest {
     }
 
     @Test
+    fun prefilterPreservesAccentsForExactLexiqueAndPsycholinguisticLookups() {
+        val engine = ConversationalPrefilterEngine(
+            SqliteLexiconRepository(SqliteReadOnlyDatabase(FixturePort()))
+        )
+        val result = engine.analyze("électricité", emptySet(), evaluatedAt)
+        assertEquals(listOf("électricité"), result.lemmas)
+        assertEquals("électricité", result.profiles.single().word)
+    }
+
+    @Test
     fun phaticNoiseIsDiscardedAndKnownConceptIsMergedAsRevision() {
         val lexicon = SqliteLexiconRepository(SqliteReadOnlyDatabase(FixturePort()))
         val engine = ConversationalPrefilterEngine(lexicon)
@@ -129,15 +139,17 @@ class ConversationalPrefilterAndResolverTest {
             }
             if (sql.contains("FROM lexique")) {
                 val term = parameters.firstOrNull()?.toString().orEmpty()
-                return if (term == "agriculture" || term == "sur") listOf(
-                    row("id" to if (term == "sur") 2L else 1L, "mot" to term, "phono" to null,
+                return if (term == "agriculture" || term == "sur" || term == "électricité") listOf(
+                    row("id" to when (term) { "sur" -> 2L; "électricité" -> 3L; else -> 1L }, "mot" to term, "phono" to null,
                         "phono_ipa" to null, "lemme" to term, "cgram" to if (term == "sur") "PREP" else "NOM",
                         "genre" to null, "nombre" to null, "freq_mot" to 10.0, "freq_lemme" to 10.0, "is_lem" to 1L)
                 ) else emptyList()
             }
             if (sql.contains("FROM concepts WHERE mot")) {
                 val term = parameters.firstOrNull()?.toString().orEmpty()
-                return if (term == "agriculture") listOf(profileRow(if (noSemanticAssociations) "" else "irrigation|pompe d'irrigation")) else emptyList()
+                return if (term == "agriculture" || term == "électricité") listOf(profileRow(
+                    if (noSemanticAssociations) "" else "irrigation|pompe d'irrigation", term
+                )) else emptyList()
             }
             if (sql.contains("FROM fts_concepts")) {
                 if (noSemanticAssociations || parameters.firstOrNull()?.toString()?.contains("agriculture") != true) {
@@ -172,8 +184,11 @@ class ConversationalPrefilterAndResolverTest {
             return emptyList()
         }
 
-        private fun profileRow(associations: String = "irrigation|pompe d'irrigation"): SqliteRow = row(
-            "mot" to "agriculture", "concreteness" to 4.2, "context_av" to 3.0, "valence" to 0.8,
+        private fun profileRow(
+            associations: String = "irrigation|pompe d'irrigation",
+            word: String = "agriculture"
+        ): SqliteRow = row(
+            "mot" to word, "concreteness" to 4.2, "context_av" to 3.0, "valence" to 0.8,
             "arousal" to 2.0, "sensory_exp" to 3.5, "familiarity" to 75.0, "auditory" to 20.0,
             "visual" to 80.0, "associations" to associations
         )
