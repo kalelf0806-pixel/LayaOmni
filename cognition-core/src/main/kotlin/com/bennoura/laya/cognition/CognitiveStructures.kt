@@ -1,5 +1,3 @@
-@file:kotlinx.serialization.UseSerializers(com.bennoura.laya.cognition.InstantIso8601Serializer::class)
-
 package com.bennoura.laya.cognition
 
 import kotlinx.serialization.Serializable
@@ -61,6 +59,7 @@ public data class CognitiveInference(
     val uncertainty: Double? = null,
     val cost: InferenceCost? = null,
     val status: InferenceValidationStatus = InferenceValidationStatus.UNVALIDATED,
+    @Serializable(with = InstantIso8601Serializer::class)
     val createdAt: Instant,
     val schemaVersion: Int = 1
 ) {
@@ -126,7 +125,9 @@ public data class EpisodeConsequence(
 public data class CalibrationReference(
     val instrumentId: String,
     val calibrationId: String,
+    @Serializable(with = InstantIso8601Serializer::class)
     val calibratedAt: Instant,
+    @Serializable(with = InstantIso8601Serializer::class)
     val validUntil: Instant? = null
 ) {
     init {
@@ -147,8 +148,11 @@ public data class MemoryEpisode(
     val actorId: String? = null,
     val context: String? = null,
     val objective: String? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val occurredAt: Instant,
+    @Serializable(with = InstantIso8601Serializer::class)
     val acquiredAt: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val recordedAt: Instant,
     val evidenceIds: List<CognitiveId> = emptyList(),
     val actions: List<EpisodeAction> = emptyList(),
@@ -213,6 +217,7 @@ public data class RelationProvenance(
     val sourceId: CognitiveId,
     val evidenceId: CognitiveId? = null,
     val rationale: String? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val recordedAt: Instant
 ) {
     init {
@@ -230,7 +235,9 @@ public data class CognitiveRelation(
     val toId: CognitiveId,
     val predicate: CognitiveRelationPredicate,
     val provenance: RelationProvenance,
+    @Serializable(with = InstantIso8601Serializer::class)
     val validFrom: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val validUntil: Instant? = null,
     val schemaVersion: Int = 1
 ) {
