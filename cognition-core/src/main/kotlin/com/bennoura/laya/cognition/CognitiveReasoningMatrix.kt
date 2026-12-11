@@ -52,7 +52,10 @@ public data class CognitiveInquiryFrame(
     }
 }
 
+public enum class InquiryAxisStatus { POPULATED, UNKNOWN }
+
 public data class InquiryFrameAssessment(
+    public val axisStatuses: Map<InquiryAxis, InquiryAxisStatus>,
     public val populatedAxes: Set<InquiryAxis>,
     public val missingAxes: Set<InquiryAxis>,
     public val blockingAxes: Set<InquiryAxis>,
@@ -63,12 +66,16 @@ public object CognitiveInquiryEvaluator {
     public fun assess(frame: CognitiveInquiryFrame): InquiryFrameAssessment {
         val populated = InquiryAxis.entries.filter { axis ->
             frame.answers[axis]?.let { answer ->
-                answer.description.isNotBlank() || answer.measurement != null
+                (answer.description.isNotBlank() || answer.measurement != null) &&
+                    (axis != InquiryAxis.QUANTITY_MEASURE || answer.measurement != null)
             } == true
         }.toSet()
         val missing = InquiryAxis.entries.toSet() - populated
         val blocking = missing intersect frame.criticalAxes
-        return InquiryFrameAssessment(populated, missing, blocking, blocking.isEmpty())
+        val statuses = InquiryAxis.entries.associateWith { axis ->
+            if (axis in populated) InquiryAxisStatus.POPULATED else InquiryAxisStatus.UNKNOWN
+        }
+        return InquiryFrameAssessment(statuses, populated, missing, blocking, blocking.isEmpty())
     }
 }
 
@@ -293,5 +300,42 @@ public data class LexicalEtymologyRecord(
             val uri = java.net.URI.create(sourceUri)
             uri.isAbsolute && uri.scheme != null
         }.getOrDefault(false))
+    }
+}
+
+
+/** A named comparison request retained as part of a complete reasoning snapshot. */
+public data class MathComparisonRequest(
+    public val requestId: String,
+    public val operator: MathComparisonOperator,
+    public val measured: Double?,
+    public val reference: Double?,
+    public val tolerance: Double? = null,
+    public val rangeUpper: Double? = null
+) {
+    init { require(requestId.isNotBlank()) }
+}
+
+/**
+ * Immutable aggregate of the six reasoning domains. It stores only the supplied working
+ * snapshot; evaluation remains explicit and no clock, sensor, dictionary or persistence
+ * source is consulted implicitly.
+ */
+public data class CognitiveReasoningMatrix(
+    public val inquiryFrame: CognitiveInquiryFrame,
+    public val logicalGates: Map<String, LogicalGateExpression> = emptyMap(),
+    public val spatialConstraints: List<SpatialConstraint> = emptyList(),
+    public val mathComparisons: Map<String, MathComparisonRequest> = emptyMap(),
+    public val sensorSeries: Map<String, List<SensorSeriesPoint>> = emptyMap(),
+    public val diagnosticMatrices: Map<String, DiagnosticConfusionMatrix> = emptyMap(),
+    public val lexicalEtymologies: List<LexicalEtymologyRecord> = emptyList()
+) {
+    init {
+        require(logicalGates.keys.all { it.isNotBlank() })
+        require(mathComparisons.all { (key, value) -> key.isNotBlank() && key == value.requestId })
+        require(sensorSeries.keys.all { it.isNotBlank() })
+        require(diagnosticMatrices.all { (key, value) ->
+            key.isNotBlank() && (value.subjectId == null || value.subjectId == key)
+        })
     }
 }
