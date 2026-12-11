@@ -123,6 +123,7 @@ class CognitiveLifecycleTest {
             reviewedAt = Instant.EPOCH
         )
         assertEquals(CompetencyApprovalStatus.APPROVED, approved.approvalStatus)
+        assertEquals(CompetencyTestOutcome.PASSED, approved.validationTests.single().outcome)
     }
 
     @Test
