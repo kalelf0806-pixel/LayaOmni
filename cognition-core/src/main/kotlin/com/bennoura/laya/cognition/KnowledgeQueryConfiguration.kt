@@ -5,6 +5,8 @@ import java.util.Locale
 
 /** Shared, closed French lexical policy used by import, prefilter and iterative retrieval. */
 public object LexicalTokenPolicy {
+    private val whitespace: Regex = Regex("\\s+")
+
     public val stopWords: Set<String> = setOf(
         "a", "ai", "as", "au", "aux", "avec", "ce", "ces", "dans", "de", "des", "du",
         "elle", "en", "et", "eux", "il", "ils", "je", "la", "le", "les", "leur", "lui",
@@ -17,7 +19,7 @@ public object LexicalTokenPolicy {
         "pouvoir", "peux", "peut", "pouvons", "pouvez", "peuvent", "pourrais", "pourrait",
         "devoir", "dois", "doit", "devons", "devez", "doivent", "devrais", "devrait",
         "faire", "fais", "fait", "faisons", "faites", "font", "faisais", "fera",
-        "comment", "quoi", "pourquoi", "quand", "ou", "combien",
+        "comment", "quoi", "pourquoi", "quand", "ou", "combien", "puis",
         "chercher", "cherche", "cherches", "cherchons", "cherchez", "cherchent",
         "rechercher", "recherche", "recherches", "trouver", "trouve", "trouves",
         "trouvons", "trouvez", "trouvent", "expliquer", "explique", "expliques",
@@ -30,12 +32,16 @@ public object LexicalTokenPolicy {
         Normalizer.normalize(value.lowercase(Locale.ROOT).replace('’', '\''), Normalizer.Form.NFD)
             .filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
             .replace('-', ' ').replace('_', ' ').replace("'", " ")
-            .replace(Regex("\\s+"), " ").trim()
+            .replace(whitespace, " ").trim()
 
-    public fun shouldRetain(token: String): Boolean {
+    public fun shouldRetain(
+        token: String,
+        excludedWords: Set<String> = stopWords,
+        intentionWords: Set<String> = this.intentionWords
+    ): Boolean {
         val normalized = normalize(token)
         return normalized.isNotBlank() &&
-            (normalized !in stopWords && normalized !in intentionWords ||
+            (normalized !in excludedWords && normalized !in intentionWords ||
                 LexicalPrimitiveVocabulary.project(normalized) != null)
     }
 }
@@ -102,12 +108,8 @@ public data class PrefilterConfig(
         require(morphologyLimit > 0)
         require(maximumAnalyzedTokens > 0)
     }
-    public fun shouldRetain(token: String): Boolean {
-        val normalized = LexicalTokenPolicy.normalize(token)
-        return normalized.isNotBlank() &&
-            (normalized !in stopWords && normalized !in intentionWords ||
-                LexicalPrimitiveVocabulary.project(normalized) != null)
-    }
+    public fun shouldRetain(token: String): Boolean =
+        LexicalTokenPolicy.shouldRetain(token, stopWords, intentionWords)
 }
 
 public data class ResolverConfig(
