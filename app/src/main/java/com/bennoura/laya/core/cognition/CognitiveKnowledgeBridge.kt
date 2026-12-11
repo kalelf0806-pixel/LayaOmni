@@ -52,7 +52,7 @@ class CognitiveKnowledgeBridge(
             return false
         }
         val root = runCatching(directory).getOrElse { failure ->
-            lastLoadError = "Accès au dossier des connaissances impossible : \${failure.message ?: failure::class.simpleName}."
+            lastLoadError = "Accès au dossier des connaissances impossible : ${failure.message ?: failure::class.simpleName}."
             return false
         }
         if (lexicon == null) openLexicon(File(root, LEXICON_FILE))
@@ -66,7 +66,7 @@ class CognitiveKnowledgeBridge(
                 prefilter = loadedPrefilter
                 resolver = loadedResolver
             }.onFailure { failure ->
-                lastLoadError = "Initialisation du résolveur de connaissances impossible : \${failure.message ?: failure::class.simpleName}."
+                lastLoadError = "Initialisation du résolveur de connaissances impossible : ${failure.message ?: failure::class.simpleName}."
             }
         }
         if (resolver != null) lastLoadError = null
@@ -105,16 +105,16 @@ class CognitiveKnowledgeBridge(
 
     private fun openLexicon(file: File) {
         if (!file.isFile) {
-            lastLoadError = "Base Lexique introuvable : \${file.absolutePath}."
+            lastLoadError = "Base Lexique introuvable : ${file.absolutePath}."
             return
         }
         val database = runCatching { databaseOpener(file) }.getOrElse { failure ->
-            lastLoadError = "Ouverture en lecture seule de \${file.absolutePath} impossible : \${failure.message ?: failure::class.simpleName}."
+            lastLoadError = "Ouverture en lecture seule de ${file.absolutePath} impossible : ${failure.message ?: failure::class.simpleName}."
             return
         }
         val repository = runCatching { SqliteLexiconRepository(database) }.getOrElse { failure ->
             runCatching { database.close() }
-            lastLoadError = "Lecture de la base Lexique \${file.absolutePath} impossible : \${failure.message ?: failure::class.simpleName}."
+            lastLoadError = "Lecture de la base Lexique ${file.absolutePath} impossible : ${failure.message ?: failure::class.simpleName}."
             return
         }
         lexiconDatabase = database
@@ -123,16 +123,16 @@ class CognitiveKnowledgeBridge(
 
     private fun openRome(file: File) {
         if (!file.isFile) {
-            lastLoadError = "Base ROME introuvable : \${file.absolutePath}."
+            lastLoadError = "Base ROME introuvable : ${file.absolutePath}."
             return
         }
         val database = runCatching { databaseOpener(file) }.getOrElse { failure ->
-            lastLoadError = "Ouverture en lecture seule de \${file.absolutePath} impossible : \${failure.message ?: failure::class.simpleName}."
+            lastLoadError = "Ouverture en lecture seule de ${file.absolutePath} impossible : ${failure.message ?: failure::class.simpleName}."
             return
         }
         val repository = runCatching { SqliteRomeRepository(database) }.getOrElse { failure ->
             runCatching { database.close() }
-            lastLoadError = "Lecture de la base ROME \${file.absolutePath} impossible : \${failure.message ?: failure::class.simpleName}."
+            lastLoadError = "Lecture de la base ROME ${file.absolutePath} impossible : ${failure.message ?: failure::class.simpleName}."
             return
         }
         romeDatabase = database
