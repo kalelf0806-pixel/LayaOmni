@@ -7,6 +7,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 
 /**
  * Restart-safe anti-replay guard. Each accepted sequence is committed by atomic
@@ -35,24 +39,45 @@ public class FileBackedSequenceReplayGuard(private val stateFile: Path) : Sequen
                 if (input.readInt() != MAGIC || input.readInt() != VERSION) {
                     throw IllegalStateException("Unsupported anti-replay state format")
                 }
-                val count = input.readInt()
-                require(count in 0..MAX_SESSIONS) { "Invalid anti-replay session count" }
-                val result = linkedMapOf<String, Long>()
-                repeat(count) {
-                    val session = input.readUTF()
-                    val sequence = input.readLong()
-                    require(session.isNotBlank() && sequence >= 0L)
-                    require(result.put(session, sequence) == null) { "Duplicate anti-replay session" }
-                }
+                val payloadSize = input.readInt()
+                require(payloadSize in 0..MAX_PAYLOAD_BYTES) { "Invalid anti-replay payload length" }
+                val payload = ByteArray(payloadSize)
+                input.readFully(payload)
+                val storedDigest = ByteArray(DIGEST_BYTES)
+                input.readFully(storedDigest)
                 require(input.read() == -1) { "Trailing bytes in anti-replay state" }
-                return result
+                val actualDigest = MessageDigest.getInstance("SHA-256").digest(payload)
+                require(MessageDigest.isEqual(storedDigest, actualDigest)) { "Anti-replay state checksum mismatch" }
+                DataInputStream(ByteArrayInputStream(payload)).use { body ->
+                    val count = body.readInt()
+                    require(count in 0..MAX_SESSIONS) { "Invalid anti-replay session count" }
+                    val result = linkedMapOf<String, Long>()
+                    repeat(count) {
+                        val session = body.readUTF()
+                        val sequence = body.readLong()
+                        require(session.isNotBlank() && sequence >= 0L)
+                        require(result.put(session, sequence) == null) { "Duplicate anti-replay session" }
+                    }
+                    require(body.read() == -1) { "Trailing anti-replay payload bytes" }
+                    return result
+                }
             }
         } catch (failure: Exception) {
             throw IllegalStateException("Anti-replay state is corrupt; refusing to reset sequence history", failure)
         }
     }
-
     private fun persist(values: Map<String, Long>) {
+        val payloadBytes = ByteArrayOutputStream().use { buffer ->
+            DataOutputStream(buffer).use { body ->
+                body.writeInt(values.size)
+                values.toSortedMap().forEach { (session, sequence) ->
+                    body.writeUTF(session); body.writeLong(sequence)
+                }
+                body.flush()
+            }
+            buffer.toByteArray()
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(payloadBytes)
         val absolute = stateFile.toAbsolutePath()
         val parent = absolute.parent
         Files.createDirectories(parent)
@@ -61,10 +86,9 @@ public class FileBackedSequenceReplayGuard(private val stateFile: Path) : Sequen
             DataOutputStream(Files.newOutputStream(temp, StandardOpenOption.WRITE)).use { out ->
                 out.writeInt(MAGIC)
                 out.writeInt(VERSION)
-                out.writeInt(values.size)
-                values.toSortedMap().forEach { (session, sequence) ->
-                    out.writeUTF(session); out.writeLong(sequence)
-                }
+                out.writeInt(payloadBytes.size)
+                out.write(payloadBytes)
+                out.write(digest)
                 out.flush()
             }
             FileChannel.open(temp, StandardOpenOption.WRITE).use { it.force(true) }
@@ -79,9 +103,3 @@ public class FileBackedSequenceReplayGuard(private val stateFile: Path) : Sequen
         }
     }
 
-    private companion object {
-        const val MAGIC: Int = 0x4C415952
-        const val VERSION: Int = 1
-        const val MAX_SESSIONS: Int = 1_000_000
-    }
-}
