@@ -177,8 +177,8 @@ public data class CognitiveConcept(
     val definitions: Map<String, String> = emptyMap(),
     val externalUris: Map<String, String> = emptyMap(),
     val schemaVersion: Int = 1,
-    val revision: Int = 1
-) {
+    override val revision: Int = 1
+) : CognitiveRevisioned {
     init {
         require(labels.isNotEmpty() && labels.all { (language, label) ->
             language.isNotBlank() && label.isNotBlank()
