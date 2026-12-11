@@ -107,7 +107,9 @@ class LoterreThesaurusImporterTest {
                 {"@language":"fr","@value":"Terme A"},
                 {"@language":"fr","@value":"Terme A bis"},
                 {"@language":"en","@value":"Term A"}
-              ]}]
+              ],
+              "skos:altLabel":[{"@language":"fr","@value":"Synonyme A"}],
+              "skos:hiddenLabel":{"fr":"Terme obsolète"}}]
         """.trimIndent()
 
         val result = importer.importGraph(json, recordedAt)
@@ -115,8 +117,8 @@ class LoterreThesaurusImporterTest {
         val provenance = result.provenance.single()
 
         assertEquals(2, provenance.labels.count { it.language == "fr" })
-        assertEquals(3, provenance.labels.size)
-        assertTrue(provenance.labels.any { it.language == "fr" && it.value == "Terme A bis" })
+        assertEquals(5, provenance.labels.size)
+        assertTrue(provenance.labels.any { it.language == "fr" && it.value == "Terme A bis" })\n        assertTrue(provenance.labels.any { it.kind == LoterreLiteralKind.ALTERNATIVE_LABEL && it.value == "Synonyme A" })\n        assertTrue(provenance.labels.any { it.kind == LoterreLiteralKind.HIDDEN_LABEL && it.value == "Terme obsolète" })
         assertEquals("Term A", concept.labels["en"])
     }
 
