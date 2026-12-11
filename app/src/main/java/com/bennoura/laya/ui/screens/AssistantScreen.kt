@@ -2,10 +2,8 @@ package com.bennoura.laya.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,8 +86,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -317,38 +313,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                         if (editingIdx == index) {
                             OutlinedTextField(editingText, { editingText = it }, Modifier.fillMaxWidth(), maxLines = 4)
                         } else {
-                            item.videoPath?.let { vidPath ->
-                                OutlinedButton(
-                                    onClick = { vm.openFile(ctx, vidPath, "video/mp4") },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                                ) { Text(stringResource(R.string.assistant_open_video)) }
-                            }
-                            item.imagePath?.let { imgPath ->
-                                val bmp = remember(imgPath) {
-                                    runCatching {
-                                        val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                        BitmapFactory.decodeFile(imgPath, b)
-                                        var s = 1; while (maxOf(b.outWidth, b.outHeight) / s > 1024) s *= 2
-                                        BitmapFactory.decodeFile(imgPath, BitmapFactory.Options().apply { inSampleSize = s })?.asImageBitmap()
-                                    }.getOrNull()
-                                }
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp,
-                                        contentDescription = item.title,
-                                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).padding(vertical = 4.dp),
-                                        contentScale = ContentScale.Fit
-                                    )
-                                    OutlinedButton(
-                                        onClick = { vm.openFile(ctx, imgPath, "image/*") },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                                    ) { Text(stringResource(R.string.assistant_open_image)) }
-                                }
-                            }
-                            item.webContext?.let { webCtx ->
-                                var showWeb by remember { mutableStateOf(false) }
-                                TextButton(onClick = { showWeb = !showWeb }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                                    Text(
+                            Text(
                                         if (showWeb) stringResource(R.string.assistant_web_sources_hide) else stringResource(R.string.assistant_web_sources_show),
                                         style = MaterialTheme.typography.labelSmall
                                     )
