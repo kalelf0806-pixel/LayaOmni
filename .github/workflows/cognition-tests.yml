@@ -42,3 +42,4 @@ jobs:
         run: gradle :cognition-core:test :safety-core:test --no-daemon --stacktrace
 
 # Safety-core remains a pure JVM module; this workflow runs both independent test suites.
+# Production anti-replay and authentication adapters are platform-owned and tested separately.
