@@ -4,9 +4,11 @@ plugins {
 
 kotlin {
     jvmToolchain(17)
+    explicitApi()
 }
 
 dependencies {
+    testImplementation(platform(libs.junit.bom))
     testImplementation(kotlin("test-junit5"))
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.junit.platform.launcher)
@@ -14,4 +16,8 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    testLogging {
+        events("failed", "skipped")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
 }
