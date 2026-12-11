@@ -1,7 +1,5 @@
 package com.bennoura.laya.cognition
 
-import kotlinx.serialization.SerializationException
-
 public enum class LegacyQuarantineCategory {
     EMPTY_CONTENT,
     INVALID_TIMESTAMP,
@@ -224,7 +222,6 @@ public class LegacyVaultComparativeEvaluator(
             when (projection.metadata.sourceAssessment) {
                 LegacySourceAssessment.UNKNOWN -> unknownSources++
                 LegacySourceAssessment.UNVERIFIED_LEGACY_REFERENCE -> unverifiedSources++
-                null -> Unit
             }
 
             if (trace.contenu.isBlank()) {
