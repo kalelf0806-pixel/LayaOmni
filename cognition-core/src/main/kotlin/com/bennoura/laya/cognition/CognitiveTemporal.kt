@@ -131,7 +131,8 @@ public object CognitiveFreshnessEvaluator {
             )
         }
 
-        if (record.supersededAt != null && !record.supersededAt.isAfter(asOf)) {
+        if (record.supersededAt != null &&
+            !record.supersededAt.isAfter(asOf.plus(clockSkewTolerance))) {
             return result(
                 InformationFreshness.SUPERSEDED,
                 record.supersededAt,
