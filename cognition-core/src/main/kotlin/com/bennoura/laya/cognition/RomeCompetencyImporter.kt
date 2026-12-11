@@ -115,12 +115,8 @@ public class RomeCompetencyImporter(
             require(headerLine.length <= config.maximumLineLength) {
                 "ROME header exceeds the configured maximum line length"
             }
-            val separator = delimiter ?: when {
-                '\t' in headerLine -> '\t'
-                ';' in headerLine && ',' !in headerLine -> ';'
-                else -> ','
-            }
-            val headers = parseDelimitedRow(headerLine, separator).map(::normalizeHeader)
+            val separator = delimiter ?: DelimitedTextParser.detectDelimiter(headerLine)
+            val headers = DelimitedTextParser.parseRow(headerLine, separator).map(::normalizeHeader)
             require("code_rome" in headers && ("intitule" in headers || "titre" in headers)) {
                 "ROME export header requires code_rome and intitule"
             }
@@ -132,7 +128,7 @@ public class RomeCompetencyImporter(
                     malformed++
                     continue
                 }
-                val cells = runCatching { parseDelimitedRow(line, separator) }.getOrNull()
+                val cells = runCatching { DelimitedTextParser.parseRow(line, separator) }.getOrNull()
                 val values = cells?.let { headers.indices.associate { index ->
                     headers[index] to it.getOrElse(index) { "" }
                 } }
@@ -297,33 +293,7 @@ public class RomeCompetencyImporter(
         }
     }
 
-    private fun parseDelimitedRow(line: String, delimiter: Char): List<String> {
-        val fields = mutableListOf<String>()
-        val field = StringBuilder()
-        var quoted = false
-        var index = 0
-        while (index < line.length) {
-            val char = line[index]
-            when {
-                char == '"' && quoted && index + 1 < line.length && line[index + 1] == '"' -> {
-                    field.append('"'); index++
-                }
-                char == '"' -> quoted = !quoted
-                char == delimiter && !quoted -> {
-                    fields += field.toString(); field.setLength(0)
-                }
-                else -> field.append(char)
-            }
-            index++
-        }
-        require(!quoted) { "Unclosed quoted CSV field" }
-        fields += field.toString()
-        return fields
-    }
-
-    private fun normalizeHeader(value: String): String = value.trim().lowercase(Locale.ROOT)
-        .replace('é', 'e').replace('è', 'e').replace('ê', 'e')
-        .replace('à', 'a').replace(' ', '_').replace('-', '_')
+    private fun normalizeHeader(value: String): String = DelimitedTextParser.normalizeHeader(value)
 
     private fun stableId(value: String): CognitiveId =
         CognitiveId.parse(UUID.nameUUIDFromBytes(value.toByteArray(StandardCharsets.UTF_8)).toString())
