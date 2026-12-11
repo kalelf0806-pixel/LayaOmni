@@ -306,8 +306,8 @@ public object CognitiveKnowledgeRanker {
             ),
             compareEqualOrIncomparable(
                 KnowledgeRankingDimension.SOURCE_AUTHORITY_PROFILE,
-                first.sourceAuthorityAssessments,
-                second.sourceAuthorityAssessments,
+                first.sourceAuthorityRoles,
+                second.sourceAuthorityRoles,
                 "Authority roles are domain-specific and require an explicit policy before ordering"
             ),
             compareEqualOrIncomparable(
