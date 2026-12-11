@@ -23,7 +23,7 @@ Une source n'est pas une preuve en soi : il faut désigner précisément le pass
 Pièce localisable et vérifiable : extrait, tableau, mesure, observation, témoignage ou résultat expérimental. Référencer la source, son emplacement (page, paragraphe, horodatage, coordonnées ou identifiant de mesure), le contexte de collecte, les unités et incertitudes éventuelles. Une preuve peut soutenir ou contredire une affirmation.
 
 ### Affirmation
-Proposition évaluable indépendante de la formulation d'une réponse générée. Elle contient un identifiant stable, une version de schéma, un contenu normalisé, le domaine et les concepts liés, son statut épistémique, les preuves favorables et défavorables, le périmètre, les conditions de validité, les exceptions, la temporalité et les révisions antérieures.
+Proposition évaluable indépendante de la formulation d'une réponse générée. Elle contient un identifiant stable, une version de schéma, un contenu normalisé, le domaine et les concepts liés (portés par `conceptIds`), son statut épistémique, les preuves favorables et défavorables, le périmètre (`scope`), les conditions de validité, les exceptions (`exceptions`), la temporalité et les révisions antérieures. Ces champs descriptifs ne remplacent pas les relations typées du graphe : ils expriment le périmètre et les concepts directement associés à la proposition.
 
 Une affirmation ne devient pas un fait corroboré parce qu'un modèle l'a formulée ou répétée.
 
