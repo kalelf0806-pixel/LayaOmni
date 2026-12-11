@@ -388,7 +388,7 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             require(working.records.keys.any { it.recordId == revision.subjectId }) {
                 "A revision cannot be appended without its canonical subject record"
             }
-            val history = revisionHistory(setOf(revision.subjectId))
+            val history = loadRevisionHistory(setOf(revision.subjectId))
                 .sortedBy { it.revisionNumber }
             if (revision.revisionNumber == 1) {
                 require(history.isEmpty()) { "The first revision already exists for this subject" }
@@ -419,7 +419,7 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             accessController.requireAuthorized(CanonicalStoreAction.ERASE)
             val idsToErase = ownedRecordIds + subjectId
             val revisionCodec = CanonicalCognitiveCodecs.forRevision()
-            val revisionHistory = revisionHistory(idsToErase)
+            val revisionHistory = loadRevisionHistory(idsToErase)
                 .map { it.id }
                 .toSet()
             val keysToErase = working.records.keys.filter { key ->
@@ -438,7 +438,7 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             )
         }
 
-        private fun revisionHistory(subjectIds: Set<CognitiveId>): List<CognitiveRevision> {
+        private fun loadRevisionHistory(subjectIds: Set<CognitiveId>): List<CognitiveRevision> {
             val codec = CanonicalCognitiveCodecs.forRevision()
             return working.records.entries
                 .filter { it.key.objectType == codec.objectType }
