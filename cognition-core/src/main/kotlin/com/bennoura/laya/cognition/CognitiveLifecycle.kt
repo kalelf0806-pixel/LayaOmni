@@ -102,6 +102,7 @@ public data class CognitiveCompetency(
     val requiredResources: List<String>,
     val risks: List<String>,
     val validationTests: List<CompetencyValidationTest>,
+    val conceptIds: List<CognitiveId> = emptyList(),
     val approvalStatus: CompetencyApprovalStatus = CompetencyApprovalStatus.DRAFT,
     val schemaVersion: Int = 1,
     override val revision: Int = 1,
@@ -120,6 +121,9 @@ public data class CognitiveCompetency(
             "Competency lists cannot contain blank entries"
         }
         require(validationTests.isNotEmpty()) { "A competency requires at least one validation test" }
+        require(conceptIds.distinct().size == conceptIds.size) {
+            "A competency cannot link the same concept more than once"
+        }
         require(schemaVersion > 0 && revision > 0) { "Competency versions must be positive" }
         require(approvalStatus == CompetencyApprovalStatus.DRAFT || reviewedAt != null) {
             "A competency outside DRAFT status must record its review time"
