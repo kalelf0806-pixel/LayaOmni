@@ -151,7 +151,7 @@ public class IterativeKnowledgeResolver(
             }
             val changed = discoveredTerms.size != beforeTerms ||
                 occupationsByCode.size != beforeOccupations || profilesByWord.size != beforeProfiles
-            if (!changed || nextTerms.isEmpty()) { stopReason = ResolutionStopReason.CONVERGED; break }
+            if (!changed) { stopReason = ResolutionStopReason.CONVERGED; break }
             frontier = nextTerms
         }
         val occupations = occupationsByCode.values.toList()
