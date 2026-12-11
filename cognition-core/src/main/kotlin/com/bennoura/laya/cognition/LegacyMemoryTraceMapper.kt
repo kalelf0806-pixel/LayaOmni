@@ -217,7 +217,7 @@ public class LegacyMemoryTraceMapper(
         digest.update(NAMESPACE)
         digest.update(0.toByte())
         digest.update(kind.toByteArray(StandardCharsets.UTF_8))
-        digest.update(0)
+        digest.update(0.toByte())
         digest.update(identity.toByteArray(StandardCharsets.UTF_8))
         val bytes = digest.digest().copyOf(16)
         // UUID-shaped, name-derived identifier: SHA-256 truncated to 128 bits,
