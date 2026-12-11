@@ -7,7 +7,7 @@ import java.time.Instant
  * A new revision points to the preceding revision; prior revisions are never
  * rewritten by this model.
  */
-enum class RevisionChangeKind {
+public enum class RevisionChangeKind {
     CREATED,
     UPDATED,
     CORRECTED,
@@ -15,7 +15,7 @@ enum class RevisionChangeKind {
     INVALIDATED
 }
 
-data class CognitiveRevision(
+public data class CognitiveRevision(
     val id: CognitiveId = CognitiveId.generate(),
     val subjectId: CognitiveId,
     val revisionNumber: Int,
@@ -46,21 +46,21 @@ data class CognitiveRevision(
     }
 }
 
-enum class CompetencyApprovalStatus {
+public enum class CompetencyApprovalStatus {
     DRAFT,
     UNDER_REVIEW,
     APPROVED,
     REVOKED
 }
 
-enum class CompetencyTestOutcome {
+public enum class CompetencyTestOutcome {
     NOT_RUN,
     PASSED,
     FAILED,
     INCONCLUSIVE
 }
 
-data class CompetencyValidationTest(
+public data class CompetencyValidationTest(
     val name: String,
     val description: String,
     val expectedResult: String,
@@ -82,7 +82,7 @@ data class CompetencyValidationTest(
 }
 
 /** A versioned method or capability, not an automatic authorization to execute it. */
-data class CognitiveCompetency(
+public data class CognitiveCompetency(
     val id: CognitiveId = CognitiveId.generate(),
     val name: String,
     val domain: String,
@@ -115,7 +115,7 @@ data class CognitiveCompetency(
     }
 }
 
-data class ObjectiveCriterion(
+public data class ObjectiveCriterion(
     val name: String,
     val description: String,
     val isMandatory: Boolean = true
@@ -127,7 +127,7 @@ data class ObjectiveCriterion(
     }
 }
 
-enum class ObjectiveStatus {
+public enum class ObjectiveStatus {
     PROPOSED,
     ACTIVE,
     ACHIEVED,
@@ -137,7 +137,7 @@ enum class ObjectiveStatus {
 }
 
 /** A desired result and its explicit, reviewable success conditions. */
-data class CognitiveObjective(
+public data class CognitiveObjective(
     val id: CognitiveId = CognitiveId.generate(),
     val statement: String,
     val domain: String,
@@ -160,7 +160,7 @@ data class CognitiveObjective(
     }
 }
 
-enum class IntentionStatus {
+public enum class IntentionStatus {
     PENDING,
     ACTIVE,
     COMPLETED,
@@ -172,7 +172,7 @@ enum class IntentionStatus {
  * A prospective record only. It does not create a timer, job, notification,
  * background worker or implicit execution request.
  */
-data class CognitiveIntention(
+public data class CognitiveIntention(
     val id: CognitiveId = CognitiveId.generate(),
     val objectiveId: CognitiveId? = null,
     val intendedAction: String,
