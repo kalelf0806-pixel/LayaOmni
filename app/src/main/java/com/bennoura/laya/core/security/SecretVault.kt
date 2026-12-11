@@ -144,16 +144,9 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
 
     /** Fichier de clé en clair -> clé du coffre. `multi` = plusieurs tokens par fichier. */
     private val keyImportMap: List<Triple<String, String, Boolean>> = listOf(
-        Triple("Agnes.txt", "agnes_key", false),
         Triple("groq.txt", "groq_key", false),
         Triple("openrouter.txt", "openrouter_key", false),
         Triple("here.txt", "here_api_key", false),
-        Triple("hf.txt", "hf_tokens", true),
-        Triple("horde.txt", "horde_key", false),
-        Triple("pollinations.txt", "pollinations_key", false),
-        Triple("cf.txt", "cf_api_token", false),
-        Triple("fal.txt", "fal_key", false),
-        Triple("segmind.txt", "segmind_key", false)
     )
 
     private fun readKeyLinesFromDir(dir: File, fileName: String): List<String> = runCatching {
@@ -263,18 +256,10 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     private val legacyConfigSecretKeys: Map<String, String> = mapOf(
         "GEMINI_KEYS" to "gemini_api_keys",
         "GITHUB_PAT" to "github_pat",
-        "HF_TOKENS" to "hf_tokens",
-        "HORDE_KEY" to "horde_key",
-        "POLLINATIONS_KEY" to "pollinations_key",
         "TOGETHER_KEY" to "together_key",
-        "CF_ACCOUNT_ID" to "cf_account_id",
-        "CF_API_TOKEN" to "cf_api_token",
-        "FAL_KEY" to "fal_key",
-        "SEGMIND_KEY" to "segmind_key",
         "HERE_API_KEY" to "here_api_key",
         "GROQ_KEY" to "groq_key",
         "OPENROUTER_KEY" to "openrouter_key",
-        "AGNES_KEY" to "agnes_key"
     )
 
     /**
@@ -303,30 +288,9 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
 
             for ((configKey, vaultKey) in legacyConfigSecretKeys) {
                 val value = map[configKey]?.takeIf { it.isNotBlank() } ?: continue
-                if (vaultKey == "hf_tokens") {
-                    // Tokens additifs : fusion par union, sans doublon.
-                    val merged = (getSecret(vaultKey).orEmpty()
-                        .split(Regex("[,;\\r\\n\\s]+")).map { it.trim() }.filter { it.isNotBlank() } +
-                        value.split(Regex("[,;\\s]+")).map { it.trim() }.filter { it.isNotBlank() })
-                        .distinct()
-                    if (merged.isNotEmpty()) {
-                        putSecret(vaultKey, merged.joinToString(","))
-                        importedKeys += vaultKey
-                    }
-                    continue
-                }
                 if (onlyIfAbsent && hasSecret(vaultKey)) continue
                 putSecret(vaultKey, value)
                 importedKeys += vaultKey
-            }
-            // AGNES_BASE_URL était stockée (à tort) comme secret : elle migre
-            // vers les paramètres non secrets, puis le secret est supprimé.
-            map["AGNES_BASE_URL"]?.takeIf { it.isNotBlank() }?.let { url ->
-                if (!onlyIfAbsent || settingsStore.load().agnesBaseUrl.isBlank()) {
-                    settingsStore.update { it.copy(agnesBaseUrl = url) }
-                    importedSettings += "agnesBaseUrl"
-                }
-                deleteSecret("agnes_base_url")
             }
             applyLegacySettingsMap(map, importedSettings, onlyIfBlank = onlyIfAbsent)
         }
@@ -374,10 +338,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         }
         str("GROQ_BASE_URL", { next.groqBaseUrl }) { next.copy(groqBaseUrl = it) }
         str("OPENROUTER_BASE_URL", { next.openRouterBaseUrl }) { next.copy(openRouterBaseUrl = it) }
-        str("AGNES_VIDEO_MODEL", { next.agnesVideoModel }) { next.copy(agnesVideoModel = it) }
-        str("IMAGE_ENGINES_ORDER", { next.imageEnginesOrder.joinToString(",") }) {
-            next.copy(imageEnginesOrder = it.split(",").map { e -> e.trim() }.filter { e -> e.isNotBlank() })
-        }
         str("GEMMA_MODEL_PATH", { next.gemmaModelPath }) { next.copy(gemmaModelPath = it) }
         str("MEDICAL_DB_PATH", { next.medicalDbPath }) { next.copy(medicalDbPath = it) }
         str("PINNED_SKILLS", { next.pinnedSkillIds.joinToString(",") }) {
@@ -418,10 +378,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
             }
         strPref("groq_base_url") { next.copy(groqBaseUrl = it) }
         strPref("openrouter_base_url") { next.copy(openRouterBaseUrl = it) }
-        strPref("agnes_video_model") { next.copy(agnesVideoModel = it) }
-        strPref("image_engines_order") {
-            next.copy(imageEnginesOrder = it.split(",").map { e -> e.trim() }.filter { e -> e.isNotBlank() })
-        }
         strPref("gemma_model_path") { next.copy(gemmaModelPath = it) }
         strPref("medical_db_path") { next.copy(medicalDbPath = it) }
         strPref("pinned_skills") {
@@ -459,11 +415,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         if (prefs.contains("llm_unload_sec")) {
             next = next.copy(llmAutoUnloadSec = prefs.getInt("llm_unload_sec", next.llmAutoUnloadSec))
             changed = true; remove("llm_unload_sec")
-        }
-        // L'ancienne URL Agnès stockée comme secret migre vers les paramètres.
-        getSecret("agnes_base_url")?.takeIf { it.isNotBlank() }?.let { url ->
-            next = next.copy(agnesBaseUrl = url); changed = true
-            remove("agnes_base_url")
         }
         }
         if (changed) settingsStore.save(next)
@@ -547,9 +498,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getGithubPat(): String = getSecret("github_pat").orEmpty()
     fun setGithubPat(v: String) { putSecret("github_pat", v); persistNonSecretSettings() }
 
-    fun getAgnesKey(): String = getSecret("agnes_key").orEmpty()
-    fun setAgnesKey(v: String) { putSecret("agnes_key", v); persistNonSecretSettings() }
-
     fun getGroqKey(): String = getSecret("groq_key").orEmpty()
     fun setGroqKey(v: String) { putSecret("groq_key", v); persistNonSecretSettings() }
 
@@ -559,44 +507,8 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getHereKey(): String = getSecret("here_api_key").orEmpty()
     fun setHereKey(v: String) { putSecret("here_api_key", v); persistNonSecretSettings() }
 
-    fun getHfTokens(): List<String> {
-        return getSecret("hf_tokens").orEmpty()
-            .split(Regex("[,;\\r\\n\\s]+"))
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-    }
-
-    fun setHfTokens(tokens: List<String>) {
-        putSecret("hf_tokens", tokens.map { it.trim() }.filter { it.isNotBlank() }.distinct().joinToString(","))
-        persistNonSecretSettings()
-    }
-
-    /**
-     * Clé AI Horde : clé personnelle du coffre, sinon clé anonyme PUBLIQUE
-     * définie dans `defaults.json` (aucune clé réelle codée en dur ici).
-     */
-    fun getHordeKey(): String =
-        getSecret("horde_key").orEmpty().ifBlank { settings().hordeAnonymousKey }
-
-    fun setHordeKey(v: String) { putSecret("horde_key", v); persistNonSecretSettings() }
-
-    fun getPollinationsKey(): String = getSecret("pollinations_key").orEmpty()
-    fun setPollinationsKey(v: String) { putSecret("pollinations_key", v); persistNonSecretSettings() }
-
     fun getTogetherKey(): String = getSecret("together_key").orEmpty()
     fun setTogetherKey(v: String) { putSecret("together_key", v); persistNonSecretSettings() }
-    fun getCfAccountId(): String = getSecret("cf_account_id").orEmpty()
-    fun setCfAccountId(v: String) { putSecret("cf_account_id", v); persistNonSecretSettings() }
-    fun getCfApiToken(): String = getSecret("cf_api_token").orEmpty()
-    fun setCfApiToken(v: String) { putSecret("cf_api_token", v); persistNonSecretSettings() }
-
-    fun getFalKey(): String = getSecret("fal_key").orEmpty()
-    fun setFalKey(v: String) { putSecret("fal_key", v); persistNonSecretSettings() }
-
-    fun getSegmindKey(): String = getSecret("segmind_key").orEmpty()
-    fun setSegmindKey(v: String) { putSecret("segmind_key", v); persistNonSecretSettings() }
-
     // ------------------------------------------------------------------
     // Paramètres non secrets — lus dans LayaSettings (JSON, modifiable à chaud)
     // ------------------------------------------------------------------
@@ -612,29 +524,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun setOpenRouterBaseUrl(v: String) {
         settingsStore.update { it.copy(openRouterBaseUrl = v.trim()) }
     }
-
-    fun getAgnesBaseUrl(): String = settings().agnesBaseUrl
-    fun setAgnesBaseUrl(v: String) {
-        settingsStore.update { it.copy(agnesBaseUrl = v.trim()) }
-    }
-
-    fun getAgnesVideoModel(): String = settings().agnesVideoModel
-    fun setAgnesVideoModel(v: String) {
-        settingsStore.update { it.copy(agnesVideoModel = v.trim()) }
-    }
-
-    fun getImageEnginesOrder(): List<String> {
-        val order = settings().imageEnginesOrder.map { it.trim() }.filter { it.isNotBlank() }
-        return order.ifEmpty { settingsStore.assetDefaults().imageEnginesOrder }
-    }
-
-    /** Suffixe de prompt image pour un style décidé en Passe 1.
-     *  Lu dans `defaults.json` / `laya_settings.json`
-     *  (`imageStyleSuffixes`) : aucun fragment anglais en dur ici. */
-    fun getImageStyleSuffix(styleName: String): String =
-        runCatching { settingsStore.load().imageStyleSuffixes[styleName.uppercase().trim()] }.getOrNull()
-            ?: runCatching { settingsStore.assetDefaults().imageStyleSuffixes[styleName.uppercase().trim()] }.getOrNull()
-            ?: ""
 
     // ------------------------------------------------------------------
     // Découverte des modèles à la source — sources lues dans
@@ -673,12 +562,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         settings().liveBidiServicePath.takeIf { it.isNotBlank() }
             ?: settingsStore.assetDefaults().liveBidiServicePath
 
-    fun setImageEnginesOrder(csv: String) {
-        settingsStore.update {
-            it.copy(imageEnginesOrder = csv.split(",").map { e -> e.trim() }.filter { e -> e.isNotBlank() })
-        }
-    }
-
     fun getExecutionMode(): ExecutionMode =
         runCatching { ExecutionMode.valueOf(settings().execMode) }.getOrDefault(ExecutionMode.CLOUD_AUTO)
     fun setExecutionMode(m: ExecutionMode) {
@@ -701,8 +584,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     }
 
     fun chatDir(): File = storageGuard.chatDir
-    fun imagesDir(): File = storageGuard.imagesDir
-    fun videosDir(): File = storageGuard.videosDir
     fun studioDir(): File = storageGuard.studioDir
     fun audioDir(): File = storageGuard.audioDir
     fun keysDir(): File = storageGuard.keysImportDir
