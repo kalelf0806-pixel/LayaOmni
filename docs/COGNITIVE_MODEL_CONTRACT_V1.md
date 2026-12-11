@@ -154,6 +154,23 @@ Les six invariants ci-dessous sont non négociables. Ils s'appliquent à toute a
 
 #### 9.1.7 Hiérarchie d'application et non-contournement
 
+**Topologie matérielle cible : calcul cognitif, tronc cérébral de sûreté et puissance**
+
+La topologie de référence sépare physiquement et logiquement trois domaines. Les références à NVIDIA Thor et au FPGA décrivent une cible d'architecture, pas une dépendance exclusive à un fournisseur ; les composants retenus devront être qualifiés pour la plateforme réelle.
+
+1. **Calculateur cognitif haut niveau (par exemple NVIDIA Jetson Thor, installé dans le torse) :** exécute perception, modèles, planification et cognition. Il est considéré comme non fiable pour toute fonction critique de sûreté, même si son logiciel ou son matériel est authentifié. Il ne pilote jamais directement les moteurs et ne possède aucune autorité de déverrouillage du STO.
+2. **Contrôleur temps réel indépendant (« tronc cérébral », FPGA ou logique programmable de sûreté qualifiée) :** héberge les interverrouillages, acquiert et valide les capteurs critiques, surveille les limites physiques, vérifie les autorisations safety-core et commande les états sûrs. Il dispose de son horloge, de son démarrage et de sa chaîne d'intégrité indépendants du calculateur cognitif. Les fonctions qui exigent une certification de sûreté sont réalisées dans des composants et processus qualifiés adaptés, pas présumées sûres du seul fait d'utiliser un FPGA.
+3. **Cartes de puissance moteurs :** exécutent localement les protections électriques et mécaniques et disposent d'une entrée matérielle Safe Torque Off (STO) câblée, indépendante du système d'exploitation, du réseau et du calculateur cognitif. Le STO et les états sûrs associés sont définis par analyse de risques pour éviter qu'une coupure non maîtrisée ne crée un danger supplémentaire.
+
+**Contrat obligatoire BrainToSafetyEnvelope**
+
+4. Aucun bus, périphérique, DMA, GPIO, lien série, bus véhicule ou chemin logiciel ne doit permettre au calculateur cognitif d'adresser directement les cartes moteurs ou de contourner le contrôleur temps réel. Tout ordre de mouvement transite exclusivement par un contrat binaire déterministe `BrainToSafetyEnvelope`, reçu et interprété par le contrôleur de sûreté.
+5. L'enveloppe est versionnée, bornée en taille et en fréquence, strictement typée et validée sans allocation ou interprétation non déterministe sur le chemin critique. Elle lie au minimum l'identité de session, un compteur anti-rejeu, un identifiant de commande, l'horodatage/validité, le périmètre d'action, les consignes, les limites physiques, les permissions et l'empreinte/authentification cryptographique. Les champs inconnus, incohérents, périmés, hors plage ou non authentifiés sont rejetés.
+6. Un heartbeat cryptographique authentifié et séquencé prouve la continuité de la session autorisée ; sa perte, son retard au-delà du budget déterministe, une répétition ou une erreur d'intégrité entraîne le refus des nouvelles commandes et le passage au comportement sûr matériel défini pour la plateforme. Le heartbeat ne remplace jamais les interverrouillages physiques.
+7. Le FPGA/contrôleur vérifie indépendamment les bornes physiques strictes (position, vitesse, accélération, couple/courant, température, enveloppes de collision, limites de puissance et autres contraintes propres à la plateforme) à partir de capteurs critiques validés. Aucune valeur fournie uniquement par le calculateur cognitif ne peut servir de preuve de respect de ces limites.
+8. Le contrôleur de sûreté est seul à pouvoir transmettre des consignes autorisées aux cartes moteurs. Les cartes moteurs conservent la capacité matérielle de refuser les commandes et d'activer le STO câblé. La perte d'alimentation, du bus, du heartbeat, du contrôleur ou de la cohérence des capteurs déclenche un état sûr prévalidé, jamais une commande de mouvement improvisée.
+
+
 - Le contrôleur matériel d'arrêt d'urgence et les interverrouillages de sécurité ont la priorité absolue.
 - safety-core applique ensuite les invariants éthiques et les limites de sûreté, en aval de toute proposition ou décision cognitive et en amont de toute interface d'action.
 - Les adaptateurs d'action ne peuvent recevoir que des commandes explicitement autorisées par safety-core. Aucun chemin alternatif direct depuis un modèle, une compétence, un outil, un service cloud ou une interface ne doit atteindre les actionneurs.
@@ -165,6 +182,29 @@ Ces invariants sont des exigences d'architecture, pas une certification de sécu
 
 
 #### 9.1.8 Gouvernance de confiance et contrôle d'accès humain
+
+**Authentification locale hors ligne à quatre familles indépendantes et seuil M-parmi-N**
+
+1. Les opérations privilégiées sont protégées par quatre familles de facteurs indépendantes, enrôlées et vérifiées localement hors ligne :
+   - **Mémorielle :** phrase secrète et PIN, traités par une dérivation de clé résistante aux attaques hors ligne, avec sel unique, paramètres calibrés pour le matériel, limitation des essais et stockage d'un vérificateur protégé plutôt que du secret.
+   - **Biométrique redondante :** au moins une modalité parmi visage 3D avec preuve de présence, voix avec preuve de présence, iris ou empreinte palmaire. Ces modalités sont des alternatives au sein d'une même famille, et non quatre facteurs indépendants. Les gabarits restent chiffrés et protégés localement ; les seuils, taux d'erreur, attaques de présentation, conditions environnementales et procédures de révocation/réenrôlement sont évalués sur le matériel réel.
+   - **Matérielle :** signature cryptographique défi-réponse par jeton ou puce sécurisée locale, avec protection des clés, compteur/nonce anti-rejeu et vérification hors ligne.
+   - **Comportementale/gestuelle :** séquence secrète explicite issue de capteurs ou de gestes, vérifiée localement avec tolérances bornées et résistance aux rejeux. Elle ne doit pas être inférée passivement à partir d'un comportement ordinaire.
+2. Le seuil requis est **3 familles indépendantes sur 4 (3-parmi-4)** pour : réarmer après un arrêt d'urgence, modifier le cercle de confiance, transférer une autorité privilégiée, ou réenrôler/remplacer un facteur perdu, compromis ou altéré. La famille biométrique compte comme une seule famille, même si plusieurs modalités sont utilisées. Une seule modalité biométrique valide suffit à satisfaire cette famille, sous réserve de ses contrôles de présence et d'intégrité.
+3. L'authentification est une preuve d'identité, pas une preuve de consentement à une action ni une preuve de sûreté physique. Les permissions demeurent distinctes, minimales, liées à l'opération et au contexte. Aucun facteur unique, biométrique ou autre, ne permet à lui seul une opération privilégiée.
+4. La perte d'une modalité faciale ou vocale ne doit pas rendre le système irrécupérable : les modalités biométriques alternatives peuvent satisfaire la famille biométrique. Si la famille biométrique entière est indisponible, les trois autres familles peuvent satisfaire le seuil 3/4. En revanche, la perte de deux familles ne donne lieu à aucun abaissement automatique du seuil.
+
+**Récupération ultime hors ligne par partage de secret**
+
+5. Une récupération exceptionnelle peut être préparée par l'autorité racine au moyen d'un partage de secret à seuil **Shamir 2-parmi-3**, réparti sur trois supports physiques distincts et conservés séparément. Deux parts valides sont nécessaires pour reconstruire le matériel de récupération ; aucune part isolée ne révèle le secret. Les parts ne sont ni stockées ensemble ni accessibles par le réseau.
+6. Cette récupération est exclusivement locale, physique, explicite et auditée. Elle doit restaurer une autorité cryptographique de récupération limitée, puis imposer une procédure de réenrôlement et de validation matérielle avant toute remise en service. Elle ne désactive ni les interverrouillages, ni le safety-core, ni le seuil 3/4 pour les opérations ordinaires ; elle ne permet pas de contourner l'arrêt physique ou les invariants de sûreté.
+7. La perte des parts, l'échec de reconstruction, une incohérence cryptographique ou l'impossibilité de vérifier les conditions de récupération entraînent le maintien de l'état sûr. La récupération ne doit jamais être improvisée par le système lui-même.
+
+**Absence absolue de réveil ou de déverrouillage à distance**
+
+8. À l'état de repos/verrouillé, aucun paquet réseau, signal radio, commande cloud, commande vocale, message applicatif ou événement distant ne peut réveiller, déverrouiller, authentifier ou faire exécuter une action au système. Le Wake-on-LAN et tout mécanisme équivalent de réveil réseau sont désactivés matériellement et logiciellement ; aucun mot-clé vocal distant ne constitue un mécanisme de réveil.
+9. Le retour depuis le repos privilégié exige une activation locale physique prévue à cet effet, suivie de l'authentification et des contrôles de sûreté applicables. Les communications réseau ne peuvent être réactivées qu'après cette séquence locale. L'arrêt d'urgence physique demeure libre et sans authentification, conformément au §9.1.6.
+
 
 **Autorité racine unique et authentification locale**
 
@@ -249,6 +289,14 @@ Aucune couche d'action, de locomotion, de manipulation, d'accès électrique/chi
 
 Le module safety-core sera un composant déterministe, minimal, isolé du domaine cognitif et placé **en aval de toute décision cognitive, mais en amont de toutes les interfaces d'action**. Il ne sera pas un outil, une compétence, un agent ou un modèle. Il n'exécutera aucune tâche autonome en arrière-plan et ne dépendra ni du cloud, ni d'un LLM, ni de la mémoire cognitive pour appliquer les interdictions.
 
+**Séparation matérielle et interface avec les actionneurs**
+
+Le calculateur cognitif haut niveau (par exemple NVIDIA Thor) est traité comme non fiable sur le plan critique. Il communique avec le contrôleur temps réel indépendant (FPGA ou contrôleur qualifié) uniquement au moyen du contrat déterministe `BrainToSafetyEnvelope`. Aucun chemin de commande directe vers les cartes moteurs n'est autorisé. Le contrôleur valide heartbeat cryptographique, séquencement anti-rejeu, fraîcheur, permissions et bornes physiques issues des capteurs critiques. Les cartes de puissance conservent un Safe Torque Off matériel câblé et des protections locales indépendantes. La perte de communication ou de cohérence entraîne l'état sûr validé de la plateforme.
+
+**Gouvernance d'accès et récupération**
+
+Toute opération privilégiée applique l'authentification locale hors ligne 3-parmi-4 décrite au §9.1.8, avec familles mémorielle, biométrique redondante, matérielle et comportementale/gestuelle. La récupération ultime 2-parmi-3 par partage de secret Shamir est une procédure physique locale de récupération d'autorité, non un mode de contournement du noyau ou des permissions ordinaires. Aucun réveil ou déverrouillage distant, Wake-on-LAN ou réveil vocal au repos n'est permis.
+
 Responsabilités et exigences prévues :
 
 1. Recevoir une proposition d'action structurée avec son origine, son objectif, ses effets possibles, ses préconditions, ses permissions, ses contraintes physiques et ses éléments de preuve de sûreté.
@@ -266,12 +314,13 @@ Le caractère « immuable » signifie que l'instance cognitive ne peut pas modif
 
 1. Formaliser les contrats d'interface, les états, les refus et les preuves attendues de safety-core, sans accès aux actionneurs.
 2. Implémenter son noyau déterministe et ses tests sur données synthétiques ; vérifier les six invariants et la priorité de l'arrêt.
-3. Concevoir séparément le contrôleur matériel temps réel, les interverrouillages et le Hardware Kill-Switch ; faire valider les états sûrs par l'ingénierie matérielle.
-4. Vérifier l'intégrité, le démarrage sécurisé, les mises à jour et les procédures de révocation/récupération.
-5. Réaliser les tests de défaillance et adversariaux, puis une validation indépendante sur banc instrumenté.
-6. Seulement après validation, définir les contrats des adaptateurs d'action et des capacités robotiques ; aucune connexion directe depuis la cognition aux actionneurs.
-7. En parallèle, poursuivre la fondation mémoire sans migration : tests de caractérisation, adaptateur de lecture de l'ancien MemoryTrace, audit du coffre et projections versionnées.
-8. Concevoir une migration additive et réversible uniquement après validation des tests et de la restauration.
+3. Concevoir séparément le contrôleur matériel temps réel/FPGA, les interverrouillages, le protocole BrainToSafetyEnvelope, le heartbeat cryptographique, les limites physiques et le Hardware Kill-Switch ; valider l'indépendance des cartes moteurs et le STO câblé par analyse de risques et ingénierie matérielle.
+4. Définir, analyser et tester l'authentification locale hors ligne 3-parmi-4, les modalités biométriques redondantes, la protection des gabarits, le partage Shamir 2-parmi-3 et les scénarios de perte de facteurs, sans mécanisme de réveil distant.
+5. Vérifier l'intégrité, le démarrage sécurisé, les mises à jour et les procédures de révocation/récupération.
+6. Réaliser les tests de défaillance et adversariaux, puis une validation indépendante sur banc instrumenté.
+7. Seulement après validation, définir les contrats des adaptateurs d'action et des capacités robotiques ; aucune connexion directe depuis la cognition aux actionneurs.
+8. En parallèle, poursuivre la fondation mémoire sans migration : tests de caractérisation, adaptateur de lecture de l'ancien MemoryTrace, audit du coffre et projections versionnées.
+9. Concevoir une migration additive et réversible uniquement après validation des tests et de la restauration.
 
 **Critère de réussite :** aucune proposition cognitive ne peut devenir une action physique ou numérique sans franchir le noyau de sûreté ; toute incertitude ou défaillance bloque l'action, et l'arrêt matériel humain conserve une priorité indépendante et absolue.
 

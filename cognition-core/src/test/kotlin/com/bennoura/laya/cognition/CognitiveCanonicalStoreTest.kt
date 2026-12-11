@@ -231,7 +231,7 @@ public class CognitiveCanonicalStoreTest {
         val second = revision(original.id, 2, first.id)
         store.transaction { replaceWithRevision(original.id, claimCodec, updated, second) }
         assertEquals(updated, store.read(original.id, claimCodec))
-        assertEquals(listOf(first, second), store.readAllForTest(revisionCodec))
+        assertEquals(listOf(first, second), store.readAllForTest(revisionCodec).sortedBy { it.revisionNumber })
         assertFailsWith<IllegalArgumentException> {
             store.transaction {
                 replaceWithRevision(
@@ -244,6 +244,35 @@ public class CognitiveCanonicalStoreTest {
         }
         assertEquals(updated, store.read(original.id, claimCodec))
         assertEquals(listOf(first, second), store.readAllForTest(revisionCodec))
+    }
+
+    @Test
+    public fun replaceWithRevisionRejectsCreationSemanticsForExistingRecords(): Unit {
+        val store = newStore()
+        val original = claim("Existing statement")
+        val first = revision(original.id, 1)
+        store.transaction {
+            put(original.id, claimCodec, original)
+            appendRevision(first)
+        }
+        val updated = original.copy(statement = "Must not be written", revision = 2)
+        assertFailsWith<IllegalArgumentException> {
+            store.transaction {
+                replaceWithRevision(original.id, claimCodec, updated, revision(original.id, 1))
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            store.transaction {
+                replaceWithRevision(
+                    original.id,
+                    claimCodec,
+                    updated,
+                    revision(original.id, 2, first.id).copy(changeKind = RevisionChangeKind.CREATED)
+                )
+            }
+        }
+        assertEquals(original, store.read(original.id, claimCodec))
+        assertEquals(listOf(first), store.readAllForTest(revisionCodec).sortedBy { it.revisionNumber })
     }
 
     @Test

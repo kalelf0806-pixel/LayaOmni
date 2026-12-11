@@ -364,6 +364,12 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             val key = CanonicalRecordKey(codec.objectType, id)
             require(key in working.records) { "Canonical record does not exist: $key" }
             require(revision.subjectId == id) { "Revision subject must match the replaced record" }
+            require(revision.revisionNumber > 1) {
+                "Replacing an existing record requires a revision number greater than one"
+            }
+            require(revision.changeKind != RevisionChangeKind.CREATED) {
+                "An existing record cannot be assigned a CREATED revision"
+            }
             val encoded = codec.encode(value)
             codecs.verify(key, encoded.json)
             appendRevision(revision)
