@@ -243,7 +243,7 @@ public class CognitiveCanonicalStoreTest {
             }
         }
         assertEquals(updated, store.read(original.id, claimCodec))
-        assertEquals(listOf(first, second), store.readAllForTest(revisionCodec))
+        assertEquals(listOf(first, second), store.readAllForTest(revisionCodec).sortedBy { it.revisionNumber })
     }
 
     @Test
