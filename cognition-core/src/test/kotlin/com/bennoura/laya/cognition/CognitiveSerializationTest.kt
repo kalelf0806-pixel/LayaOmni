@@ -121,6 +121,15 @@ public class CognitiveSerializationTest {
         val sourceCodec = CanonicalCognitiveCodecs.forSource()
         assertEquals(source, sourceCodec.decode(sourceCodec.encode(source).json))
 
+        val unknownSource = source.copy(
+            id = CognitiveId.parse("44444444-4444-4444-8444-444444444444"),
+            kind = CognitiveSourceKind.UNKNOWN,
+            locator = "legacy://unknown/source"
+        )
+        val unknownSourceCodec = CanonicalCognitiveCodecs.forSource()
+        val unknownSourceEncoded = unknownSourceCodec.encode(unknownSource)
+        assertEquals(unknownSource, unknownSourceCodec.decode(unknownSourceEncoded.json))
+
         val evidence = CognitiveEvidence(
             id = CognitiveId.parse("33333333-3333-4333-8333-333333333333"),
             sourceId = source.id,
