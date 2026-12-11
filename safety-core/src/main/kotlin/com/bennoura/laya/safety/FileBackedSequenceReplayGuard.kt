@@ -103,3 +103,12 @@ public class FileBackedSequenceReplayGuard(private val stateFile: Path) : Sequen
         }
     }
 
+
+    private companion object {
+        const val MAGIC: Int = 0x4C415952
+        const val VERSION: Int = 2
+        const val DIGEST_BYTES: Int = 32
+        const val MAX_PAYLOAD_BYTES: Int = 128 * 1024 * 1024
+        const val MAX_SESSIONS: Int = 1_000_000
+    }
+}
