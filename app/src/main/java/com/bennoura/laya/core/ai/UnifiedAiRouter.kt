@@ -524,7 +524,7 @@ class UnifiedAiRouter(
 
         // 4. FALLBACK 1 : GROQ (0-token /models + MarkovPairStats)
         // Sauté si le téléphone est hors-ligne : Gemma 4 local direct.
-        if (!offlineDetected && encodedMedia.isEmpty()) {
+        if (!offlineDetected && encodedMedia.isEmpty() && pinnedKeyIndex == null && pinnedModelId.isNullOrBlank()) {
             val groqKey = vault.getGroqKey()
             if (groqKey.isNotBlank()) {
                 val groqBase = discovery.normalizeOpenAiBaseUrl(vault.getGroqBaseUrl())
