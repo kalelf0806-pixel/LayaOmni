@@ -1,6 +1,4 @@
 {
-  "agnesBaseUrl": "https://apihub.agnes-ai.com",
-  "agnesVideoModel": "agnes-video-2.5-flash",
   "allowHttpForSkills": false,
   "allowPrivateNetworkForSkills": false,
   "allowedSkillHosts": [
@@ -22,20 +20,6 @@
   "execMode": "CLOUD_AUTO",
   "gemmaModelPath": "/storage/emulated/0/Download/IA_Pirate/models/Google/Gemma-4/litertlm/gemma-4-E4B-it-gpu.litertlm",
   "groqBaseUrl": "https://api.groq.com/openai/v1",
-  "hordeAnonymousKey": "0000000000",
-  "imageEnginesOrder": [
-    "CF_FLUX",
-    "FAL_FLUX",
-    "SEGMIND_FLUX",
-    "HF_API_FLUX",
-    "AGNES_IMAGE",
-    "POLLI_SANA",
-    "HF_FLUX_SCHNELL",
-    "AI_HORDE",
-    "HF_SD35",
-    "HF_FLUX_MERGED",
-    "HF_FLUX_DEV"
-  ],
   "llmAutoUnloadSec": 60,
   "llmBackend": "GPU",
   "llmMaxPromptChars": 4096,
@@ -77,11 +61,5 @@
     "medical_fts_lookup"
   ],
   "themeMode": "SYSTEM",
-  "ttsVoiceName": "Charon",
-  "imageStyleSuffixes": {
-    "PHOTOREALISTIC": "photorealistic, 8k uhd, sharp focus",
-    "CINEMATIC": "cinematic lighting, dramatic composition",
-    "ILLUSTRATION": "detailed illustration, clean lines",
-    "MINIMAL": "minimalist composition, clean background"
-  }
+  "ttsVoiceName": "Charon"
 }
