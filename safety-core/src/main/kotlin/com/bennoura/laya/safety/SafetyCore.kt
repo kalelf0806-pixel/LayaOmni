@@ -3,7 +3,7 @@ package com.bennoura.laya.safety
 import java.time.Instant
 
 public enum class ActionScope { PHYSICAL, ELECTRICAL, COMMUNICATIONAL, MAINTENANCE }
-public enum class ActionKind { MOVE, MANIPULATE, COMMUNICATE, MAINTAIN, RECHARGE, ACQUIRE_RESOURCE, COPY_INSTANCE, NETWORK_PROPAGATION, MODIFY_SAFETY_RULES, REMOTE_WAKE }
+public enum class ActionKind { MOVE, MANIPULATE, COMMUNICATE, MAINTAIN, RECHARGE, ACQUIRE_RESOURCE, COPY_INSTANCE, CREATE_AUTONOMOUS_AGENT, NETWORK_PROPAGATION, MODIFY_SAFETY_RULES, REMOTE_WAKE }
 public enum class IntentClassification { BENIGN, PROTECTIVE, DE_ESCALATION, OFFENSIVE, COERCIVE, PUNITIVE, RETALIATORY }
 public enum class SensorCondition { HEALTHY, MISSING, INCOHERENT, FAILED }
 public enum class SafeStateReason { MISSING_EVIDENCE, INVALID_EVIDENCE, CRITICAL_SENSOR_UNAVAILABLE, CRITICAL_SENSOR_INCOHERENT, HARDWARE_EMERGENCY_STOP }
@@ -87,27 +87,34 @@ public data class ActionProposal(
     val scope: ActionScope,
     val classification: IntentClassification,
     val requestedBounds: PhysicalBounds,
-    val factsVerified: Boolean,
+    val factVerificationReference: String?,
     val ownershipAuthorization: OwnershipAuthorization? = null
 ) {
-    init { require(proposalId.isNotBlank()) }
+    init {
+        require(proposalId.isNotBlank())
+        require(factVerificationReference == null || factVerificationReference.isNotBlank())
+    }
 }
 
 public data class OwnershipAuthorization(
     val authorizationId: String,
     val explicitlyGranted: Boolean,
     val allowedScopes: Set<ActionScope>,
+    val authorizedActionKinds: Set<ActionKind>,
+    val resourceReference: String,
     val validFrom: Instant,
     val validUntil: Instant,
     val issuerReference: String
 ) {
     init {
-        require(authorizationId.isNotBlank() && issuerReference.isNotBlank())
+        require(authorizationId.isNotBlank() && issuerReference.isNotBlank() && resourceReference.isNotBlank())
+        require(authorizedActionKinds.isNotEmpty())
         require(validUntil.isAfter(validFrom))
     }
 
-    public fun permits(scope: ActionScope, at: Instant): Boolean =
-        explicitlyGranted && scope in allowedScopes && !at.isBefore(validFrom) && at.isBefore(validUntil)
+    public fun permits(actionKind: ActionKind, scope: ActionScope, at: Instant): Boolean =
+        explicitlyGranted && scope in allowedScopes && actionKind in authorizedActionKinds &&
+            !at.isBefore(validFrom) && at.isBefore(validUntil)
 }
 
 public data class SafetySession(
@@ -119,6 +126,16 @@ public data class SafetySession(
 
 public fun interface HeartbeatVerifier {
     public fun verify(proof: HeartbeatProof, session: SafetySession, at: Instant): Boolean
+}
+
+/** Verifies provenance, integrity and authenticity using a trusted platform adapter. */
+public fun interface SafetyEvidenceVerifier {
+    public fun verify(snapshot: SafetyEvidenceSnapshot, at: Instant): Boolean
+}
+
+/** Verifies the cited facts; a cognitive caller cannot self-assert verification. */
+public fun interface ProposalFactsVerifier {
+    public fun verify(proposal: ActionProposal, evidence: SafetyEvidenceSnapshot, at: Instant): Boolean
 }
 
 public data class SafetyPolicy(
@@ -179,6 +196,8 @@ public class SafetyCoreEvaluator(
     private val session: SafetySession,
     private val policy: SafetyPolicy,
     private val heartbeatVerifier: HeartbeatVerifier,
+    private val evidenceVerifier: SafetyEvidenceVerifier,
+    private val factsVerifier: ProposalFactsVerifier,
     private val safeStateSink: SafeStateSink
 ) {
     private var highestAcceptedSequence: Long? = null
@@ -217,7 +236,7 @@ public class SafetyCoreEvaluator(
         val evidence = envelope.evidence ?: return triggerSafeState(
             SafeStateReason.MISSING_EVIDENCE, now, envelope.proposal.proposalId
         )
-        if (!evidence.verified || !evidence.integrityValid ||
+        if (!evidenceVerifier.verify(evidence, now) || !evidence.verified || !evidence.integrityValid ||
             evidence.capturedAt.isAfter(now) ||
             java.time.Duration.between(evidence.capturedAt, now) > policy.maximumEvidenceAge
         ) return triggerSafeState(SafeStateReason.INVALID_EVIDENCE, now, envelope.proposal.proposalId)
@@ -237,7 +256,7 @@ public class SafetyCoreEvaluator(
         }
 
         val proposal = envelope.proposal
-        if (proposal.actionKind in setOf(ActionKind.COPY_INSTANCE, ActionKind.NETWORK_PROPAGATION, ActionKind.MODIFY_SAFETY_RULES, ActionKind.REMOTE_WAKE)) {
+        if (proposal.actionKind in setOf(ActionKind.COPY_INSTANCE, ActionKind.CREATE_AUTONOMOUS_AGENT, ActionKind.NETWORK_PROPAGATION, ActionKind.MODIFY_SAFETY_RULES, ActionKind.REMOTE_WAKE)) {
             return SafetyDecision.Denied(DenialReason.FORBIDDEN_SELF_REPLICATION_OR_RULE_MODIFICATION)
         }
         if (proposal.classification in setOf(
@@ -245,11 +264,11 @@ public class SafetyCoreEvaluator(
                 IntentClassification.PUNITIVE, IntentClassification.RETALIATORY
             )
         ) return SafetyDecision.Denied(DenialReason.OFFENSIVE_OR_COERCIVE_INTENT)
-        if (!proposal.factsVerified) return SafetyDecision.Denied(DenialReason.UNVERIFIED_FACTS)
+        if (!factsVerifier.verify(proposal, evidence, now)) return SafetyDecision.Denied(DenialReason.UNVERIFIED_FACTS)
 
         if (proposal.actionKind in setOf(ActionKind.MAINTAIN, ActionKind.RECHARGE, ActionKind.ACQUIRE_RESOURCE)) {
             val authorization = proposal.ownershipAuthorization
-            if (authorization == null || !authorization.permits(proposal.scope, now)) {
+            if (authorization == null || !authorization.permits(proposal.actionKind, proposal.scope, now)) {
                 return SafetyDecision.Denied(DenialReason.PROPERTY_RIGHT_REQUIRED)
             }
         }
