@@ -68,7 +68,7 @@ public class LoterreThesaurusImporter(
         requireAbsoluteUri(sourceUri, "Thesaurus source URI")
     }
 
-    public fun import(
+    public fun importGraph(
         json: String,
         recordedAt: Instant
     ): LoterreThesaurusImportResult {
