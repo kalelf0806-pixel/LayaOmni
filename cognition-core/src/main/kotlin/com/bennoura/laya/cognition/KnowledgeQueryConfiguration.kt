@@ -148,3 +148,13 @@ public data class RomeRepositoryConfig(
         require(languageTag.isNotBlank())
     }
 }
+
+
+/** Hard cap for materialized SQLite result sets at platform boundaries. */
+public data class SqliteQueryPortConfig(public val maximumRows: Int = 10_000) {
+    init { require(maximumRows > 0) }
+}
+
+public data class LegacyVaultReadOnlyBridgeConfig(public val maximumRows: Int = 10_000) {
+    init { require(maximumRows > 0) }
+}
