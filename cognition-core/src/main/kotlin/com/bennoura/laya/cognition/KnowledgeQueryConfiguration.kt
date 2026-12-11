@@ -188,7 +188,6 @@ public data class LexiqueImportConfig(
     init {
         require(defaultLanguageTag.isNotBlank())
         require(maximumLineLength > 0)
-        require(maximumJsonCharacters > 0)
     }
 }
 
@@ -204,6 +203,6 @@ public data class RomeImportConfig(
             "ROME occupation base URI must be absolute"
         }
         require(maximumLineLength > 0)
+        require(maximumJsonCharacters > 0)
     }
 }
-
