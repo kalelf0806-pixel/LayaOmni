@@ -27,12 +27,13 @@ Comparer des affirmations déjà regroupées explicitement comme portant sur une
 2. Les statuts épistémiques ne forment pas une échelle linéaire.
 3. Les rôles PRIMARY/SECONDARY/TERTIARY ne sont pas ordonnés sans politique explicite propre au domaine.
 4. Les types de preuve ne reçoivent pas de qualité universelle implicite.
-5. Les incertitudes de mesures ne sont jamais agrégées entre unités ou phénomènes différents.
-6. Une révision plus récente ou un horodatage plus récent ne rend pas une affirmation plus vraie.
-7. Une donnée absente produit NOT_ASSESSED et peut empêcher une conclusion de dominance.
-8. Des avantages opposés produisent TRADE_OFF ; aucun gagnant unique n'est fabriqué.
-9. Une avance sur certaines dimensions ne devient une dominance que si toutes les autres dimensions sont comparables et équivalentes ; une dimension incomparable empêche de désigner un dominant.
-10. Les affirmations non dominées forment un ensemble, pas un podium de vérité.
+5. Les groupes de preuves contradictoires sont exposés comme contre-preuves ; leur nombre n'est pas utilisé comme pénalité automatique, car davantage de tests peut révéler davantage de contradictions.
+6. Les incertitudes de mesures ne sont jamais agrégées entre unités ou phénomènes différents ; une incertitude absente reste inconnue, jamais égale à zéro.
+7. Une révision plus récente ou un horodatage plus récent ne rend pas une affirmation plus vraie.
+8. Une donnée absente produit NOT_ASSESSED et peut empêcher une conclusion de dominance.
+9. Des avantages opposés produisent TRADE_OFF ; aucun gagnant unique n'est fabriqué.
+10. Une avance sur certaines dimensions ne devient une dominance que si toutes les autres dimensions sont comparables et équivalentes ; une dimension incomparable empêche de désigner un dominant.
+11. Les affirmations non dominées forment un ensemble, pas un podium de vérité.
 
 ## Résultat
 
