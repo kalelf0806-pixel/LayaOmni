@@ -63,6 +63,10 @@ jobs:
         if: steps.android-sdk.outputs.available == 'true'
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
+      - name: Run Android lint when Android SDK is available
+        if: steps.android-sdk.outputs.available == 'true'
+        run: gradle :app:lintDebug --no-daemon --stacktrace
+
 # Safety-core remains a pure JVM module; this workflow runs both independent test suites.
 # Production anti-replay and authentication adapters are platform-owned and tested separately.
 # The JVM tests exercise deterministic contracts with synthetic trust adapters.
