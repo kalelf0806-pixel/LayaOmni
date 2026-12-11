@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -105,10 +106,9 @@ public class RomeCompetencyImporter(
         var seen = 0
         var imported = 0
         var malformed = 0
-        var started = false
+        val started = AtomicBoolean(false)
         val records = sequence {
-            check(!started) { "A ROME import stream can only be consumed once" }
-            started = true
+            check(started.compareAndSet(false, true)) { "A ROME import stream can only be consumed once" }
             val iterator = lines.iterator()
             if (!iterator.hasNext()) return@sequence
             val headerLine = iterator.next()
