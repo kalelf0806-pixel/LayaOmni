@@ -74,11 +74,11 @@ class ScienceExpertDebateOrchestrator(
         val round1 = if (experts.size > 1) {
             coroutineScope {
                 experts.map { expert ->
-                    async { analyzeDiscipline(expert, modelId, corpus) }
+                    async { analyzeDiscipline(expert, modelId, modelApiVersion, corpus) }
                 }.map { it.await() }
             }
         } else {
-            experts.map { analyzeDiscipline(it, modelId, corpus) }
+            experts.map { analyzeDiscipline(it, modelId, modelApiVersion, corpus) }
         }
 
         onProgress("${ScienceExpertDebatePlan.turnLabel(2)} — confrontation interdisciplinaire")
@@ -153,6 +153,7 @@ class ScienceExpertDebateOrchestrator(
     private suspend fun analyzeDiscipline(
         expert: ScienceExpertSlot,
         modelId: String,
+        modelApiVersion: String,
         corpus: String
     ): ExpertTurn {
         val prompt = """
@@ -163,7 +164,7 @@ class ScienceExpertDebateOrchestrator(
             CORPUS :
             $corpus
         """.trimIndent()
-        val response = aiRouter.generatePinned(prompt, modelId, expert.pinnedKeyIndex, temperature = 0.2).getOrThrow()
+        val response = aiRouter.generatePinned(prompt, modelId, expert.pinnedKeyIndex, modelApiVersion, temperature = 0.2).getOrThrow()
         return ExpertTurn(expert.discipline, expert.pinnedKeyIndex, response.text)
     }
 
