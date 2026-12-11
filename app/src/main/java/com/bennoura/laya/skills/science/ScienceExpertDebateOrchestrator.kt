@@ -32,6 +32,9 @@ object ScienceExpertDebatePlan {
         }
     }
 
+    fun hasSymmetricModel(modelIds: List<String>): Boolean =
+        modelIds.isNotEmpty() && modelIds.distinct().size == 1
+
     fun turnLabel(turn: Int): String = when (turn) {
         1 -> "Tour 1 — Analyse disciplinaire isolée"
         2 -> "Tour 2 — Confrontation croisée"
