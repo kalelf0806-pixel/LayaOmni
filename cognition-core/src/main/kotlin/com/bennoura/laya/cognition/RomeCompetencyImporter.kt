@@ -259,7 +259,7 @@ public class RomeCompetencyImporter(
                     is JsonPrimitive -> item.contentOrNull?.takeIf(String::isNotBlank)
                         ?.let { RomeSkill(it, it, it) }
                     is JsonObject -> {
-                        val name = item.string("intitule", "intitulé", "nom", "label", "name", "titre")
+                        val name = item.string("intitule", "intitulé", "nom", "libelle", "libellé", "label", "name", "titre")
                         val description = item.string("description", "definition", "définition", "detail") ?: name
                         val method = item.string("methode", "method", "mise_en_oeuvre", "modalites") ?: description
                         if (name == null || description == null || method == null) null
@@ -280,7 +280,7 @@ public class RomeCompetencyImporter(
             is JsonArray -> element.mapNotNull { item ->
                 when (item) {
                     is JsonPrimitive -> item.contentOrNull?.takeIf(String::isNotBlank)
-                    is JsonObject -> item.string("intitule", "intitulé", "nom", "label", "name", "description", "texte")
+                    is JsonObject -> item.string("intitule", "intitulé", "nom", "libelle", "libellé", "label", "name", "description", "texte")
                     else -> null
                 }
             }
