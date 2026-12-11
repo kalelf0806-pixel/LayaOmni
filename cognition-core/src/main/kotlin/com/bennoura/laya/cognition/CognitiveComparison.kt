@@ -98,7 +98,7 @@ public data class ClaimComparisonReport(
  * Authority assessments are keyed internally by the composite (sourceId, domain).
  */
 public object CognitiveClaimComparator {
-    public public fun compare(
+    public fun compare(
         comparisonKey: String,
         candidates: List<ClaimComparisonCandidate>,
         evidenceById: Map<CognitiveId, CognitiveEvidence>,
