@@ -22,6 +22,8 @@ Cette implémentation est un banc de validation et un contrat exécutable, pas e
 - La première révision est unique, numérotée 1 et sans prédécesseur.
 - Toute révision suivante doit référencer la dernière révision stockée du même sujet et porter exactement le numéro précédent + 1.
 - Un identifiant de révision déjà utilisé ne peut pas être réécrit.
+- Une mise à jour du payload courant passe par replaceWithRevision, qui remplace le payload et ajoute la révision dans la même transaction ; l'échec de l'une annule les deux opérations.
+- Une révision ne peut pas être créée sans que son objet canonique sujet existe.
 - La lecture de l'historique vérifie l'intégrité de chaque révision.
 
 ## 4. Effacement et projections

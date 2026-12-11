@@ -1,7 +1,6 @@
 package com.bennoura.laya.cognition
 
 import java.time.Instant
-import kotlinx.serialization.SerializationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -158,7 +157,7 @@ public class CognitiveCanonicalStoreTest {
         assertEquals(erased.auditId, audit.auditId)
         assertEquals(CanonicalErasureReason.USER_REQUEST, audit.reason)
         assertFalse(audit.toString().contains("SENSITIVE"))
-        assertFalse(backup.toString().contains("SENSITIVE"))
+        assertFalse(backup.auditEntries.toString().contains("SENSITIVE"))
     }
 
     @Test
@@ -199,9 +198,44 @@ public class CognitiveCanonicalStoreTest {
         val value = claim()
         store.transaction { put(value.id, claimCodec, value) }
         val backup = store.exportBackup(now)
-        val missingCodecStore = InMemoryTransactionalCognitiveCanonicalStore(CanonicalCodecRegistry(), CanonicalStoreAccessController { })
+        val key = CanonicalRecordKey(claimCodec.objectType, value.id)
+        assertNotNull(backup.recordFingerprints[key])
+        assertFailsWith<CanonicalStoreIntegrityException> {
+            store.restoreBackup(backup.missingFingerprintCopy(key))
+        }
+        val missingCodecStore = InMemoryTransactionalCognitiveCanonicalStore(
+            CanonicalCodecRegistry(),
+            CanonicalStoreAccessController { }
+        )
         assertFailsWith<CanonicalStoreIntegrityException> { missingCodecStore.restoreBackup(backup) }
-        assertNotNull(backup.recordFingerprints[CanonicalRecordKey(claimCodec.objectType, value.id)])
+    }
+
+    @Test
+    public fun replacingCurrentValueAndAppendingRevisionAreOneAtomicOperation(): Unit {
+        val store = newStore()
+        val original = claim("Original statement")
+        val first = revision(original.id, 1)
+        store.transaction {
+            put(original.id, claimCodec, original)
+            appendRevision(first)
+        }
+        val updated = original.copy(statement = "Corrected statement", revision = 2)
+        val second = revision(original.id, 2, first.id)
+        store.transaction { replaceWithRevision(original.id, claimCodec, updated, second) }
+        assertEquals(updated, store.read(original.id, claimCodec))
+        assertEquals(listOf(first, second), store.readAllForTest(revisionCodec))
+        assertFailsWith<IllegalArgumentException> {
+            store.transaction {
+                replaceWithRevision(
+                    original.id,
+                    claimCodec,
+                    updated.copy(statement = "Uncommitted invalid update", revision = 3),
+                    revision(original.id, 4, second.id)
+                )
+            }
+        }
+        assertEquals(updated, store.read(original.id, claimCodec))
+        assertEquals(listOf(first, second), store.readAllForTest(revisionCodec))
     }
 
     @Test

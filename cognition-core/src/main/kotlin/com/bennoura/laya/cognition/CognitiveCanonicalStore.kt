@@ -113,6 +113,10 @@ public class CanonicalBackup internal constructor(
     public val auditEntries: List<AnonymousErasureAuditEntry> =
         Collections.unmodifiableList(auditEntries.toList())
 
+    internal fun missingFingerprintCopy(key: CanonicalRecordKey): CanonicalBackup = CanonicalBackup(
+        createdAt, records, recordFingerprints - key, invalidations, auditEntries, manifestSha256
+    )
+
     internal fun corruptedCopy(key: CanonicalRecordKey, replacement: String): CanonicalBackup {
         val changed = LinkedHashMap(records)
         changed[key] = replacement
@@ -144,6 +148,14 @@ public interface CognitiveCanonicalTransaction {
     ): T?
 
     public fun <T : Any> readAll(codec: CanonicalCognitiveCodec<T>): List<T>
+
+    /** Atomically replaces an existing current value and appends its immutable revision. */
+    public fun <T : Any> replaceWithRevision(
+        id: CognitiveId,
+        codec: CanonicalCognitiveCodec<T>,
+        value: T,
+        revision: CognitiveRevision
+    ): Unit
 
     public fun appendRevision(revision: CognitiveRevision): Unit
 
@@ -342,11 +354,30 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
                 }
         }
 
+        override fun <T : Any> replaceWithRevision(
+            id: CognitiveId,
+            codec: CanonicalCognitiveCodec<T>,
+            value: T,
+            revision: CognitiveRevision
+        ): Unit {
+            accessController.requireAuthorized(CanonicalStoreAction.WRITE)
+            val key = CanonicalRecordKey(codec.objectType, id)
+            require(key in working.records) { "Canonical record does not exist: $key" }
+            require(revision.subjectId == id) { "Revision subject must match the replaced record" }
+            val encoded = codec.encode(value)
+            codecs.verify(key, encoded.json)
+            appendRevision(revision)
+            working.records[key] = encoded.json
+        }
+
         override fun appendRevision(revision: CognitiveRevision): Unit {
             accessController.requireAuthorized(CanonicalStoreAction.WRITE)
             val codec = CanonicalCognitiveCodecs.forRevision()
             val key = CanonicalRecordKey(codec.objectType, revision.id)
             require(key !in working.records) { "Revision IDs are append-only and cannot be reused" }
+            require(working.records.keys.any { it.recordId == revision.subjectId }) {
+                "A revision cannot be appended without its canonical subject record"
+            }
             val history = readAll(codec).filter { it.subjectId == revision.subjectId }
                 .sortedBy { it.revisionNumber }
             if (revision.revisionNumber == 1) {
