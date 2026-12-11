@@ -18,6 +18,7 @@ import com.bennoura.laya.core.agent.CognitiveEvent
 import com.bennoura.laya.core.agent.CognitivePhase
 import com.bennoura.laya.core.agent.CognitiveStep
 import com.bennoura.laya.core.agent.StepState
+import com.bennoura.laya.cognition.UtteranceKind
 import com.bennoura.laya.core.ai.*
 import com.bennoura.laya.core.db.*
 import com.bennoura.laya.core.di.AppContainer
@@ -36,6 +37,7 @@ import kotlinx.serialization.json.*
 import kotlinx.coroutines.flow.*
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -713,6 +715,88 @@ $transcript"""
             val personaText = runCatching { c.storageGuard.personaFile.readText(Charsets.UTF_8) }.getOrDefault("")
             val media = atts.mapNotNull { a -> a.file?.let { MultimodalMedia(it, a.mimeType, a.displayName) } }
 
+            // Préfiltrage cognitif déterministe : uniquement les tours textuels,
+            // jamais les pièces jointes. Le bus consigne la décision sans écrire
+            // automatiquement dans la mémoire canonique.
+            val recentConceptKeys = history.takeLast(4).flatMap { turn ->
+                Regex("[\\p{L}\\p{N}]+").findAll(turn.text)
+                    .map { it.value.lowercase(java.util.Locale.ROOT).replace(' ', '_') }.toList()
+            }.toSet()
+            val prefilterResult = if (atts.isEmpty() && query.isNotBlank()) {
+                c.cognitiveKnowledge.prefilterEngine()?.let { engine ->
+                    runCatching { engine.analyze(query, recentConceptKeys, Instant.now()) }.getOrNull()
+                }
+            } else null
+            prefilterResult?.let { result ->
+                c.eventStream.record(
+                    CognitivePhase.DECISION,
+                    result.gateDecision.name,
+                    "Préfiltrage conversationnel : ${result.utteranceKind.name}",
+                    "concepts=${result.conceptKeys.size}; primitives=${result.spatialAndQuantitativeConstraints.size}; lemmas=${result.lemmas.take(12).joinToString(", ")}"
+                )
+                refreshCognitiveFlows()
+            }
+
+            // La résolution itérative ne s'exécute que pour un énoncé factuel /
+            // conceptuel. Son résultat reste documentaire et non exécutable.
+            val knowledgeResolution = if (prefilterResult?.utteranceKind == UtteranceKind.FACTUAL_OR_CONCEPTUAL) {
+                c.cognitiveKnowledge.knowledgeResolver()?.let { resolver ->
+                    runCatching { resolver.resolve(query, recentConceptKeys, Instant.now()) }.getOrNull()
+                }
+            } else null
+            val knowledgeBlock = knowledgeResolution?.takeIf { result ->
+                result.occupations.isNotEmpty() || result.plan.spatialAndQuantitativeConstraints.isNotEmpty()
+            }?.let { result ->
+                buildString {
+                    append("## Contexte documentaire ROME / Lexique\\n")
+                    append("Objectif : ").append(result.plan.goalSummary.take(500)).append("\\n")
+                    if (result.occupations.isNotEmpty()) {
+                        append("Métiers et compétences ROME (toutes DRAFT / NOT_RUN) :\\n")
+                        result.occupations.take(6).forEach { occupation ->
+                            append("- ").append(occupation.romeCode).append(" — ")
+                                .append(occupation.concept.labels["fr"] ?: occupation.romeCode).append("\\n")
+                            occupation.competencies.take(8).forEach { competency ->
+                                append("  - ").append(competency.name).append(" [")
+                                    .append(competency.approvalStatus.name).append(" / ")
+                                    .append(competency.validationTests.joinToString { it.outcome.name }).append("]\\n")
+                            }
+                        }
+                    }
+                    if (result.plan.steps.isNotEmpty()) {
+                        append("Étapes ordonnées :\\n")
+                        result.plan.steps.take(8).forEach { step ->
+                            append(step.order).append(". ").append(step.title).append(" — ")
+                                .append(step.description.take(260)).append("\\n")
+                        }
+                    }
+                    if (result.plan.requiredToolsAndResources.isNotEmpty()) {
+                        append("Ressources / outils : ")
+                            .append(result.plan.requiredToolsAndResources.take(12).joinToString("; ")).append("\\n")
+                    }
+                    if (result.plan.requiredKnowledge.isNotEmpty()) {
+                        append("Savoirs théoriques : ")
+                            .append(result.plan.requiredKnowledge.take(12).joinToString("; ")).append("\\n")
+                    }
+                    if (result.plan.spatialAndQuantitativeConstraints.isNotEmpty()) {
+                        append("Primitives spatiales / quantitatives : ")
+                            .append(result.plan.spatialAndQuantitativeConstraints.take(12).joinToString("; ")).append("\\n")
+                    }
+                    if (result.plan.safetyRisksAndPrecautions.isNotEmpty()) {
+                        append("Risques / précautions : ")
+                            .append(result.plan.safetyRisksAndPrecautions.take(12).joinToString("; ")).append("\\n")
+                    }
+                    append("GUIDANCE_ONLY_UNAPPROVED — compétences DRAFT / NOT_RUN. Aucune exécution physique autorisée.")
+                }.take(8_000)
+            }.orEmpty()
+            if (knowledgeBlock.isNotBlank()) {
+                c.eventStream.record(
+                    CognitivePhase.OBSERVATION, "rome_guidance_context",
+                    "Contexte documentaire ROME/Lexique injecté",
+                    "métiers=${knowledgeResolution?.occupations?.size ?: 0}; caractères=${knowledgeBlock.length}; statut=GUIDANCE_ONLY_UNAPPROVED"
+                )
+                refreshCognitiveFlows()
+            }
+
             if (curSkill != null) {
                 val lastBot = _chat.value.lastOrNull { !it.isUser }
                 val isCoderQ = curSkill.id == "polyglot_coder" && (lastBot?.title?.contains("Cadrage requis", true) == true || lastBot?.body?.contains("Avant de coder, réponds", true) == true)
@@ -817,6 +901,7 @@ $transcript"""
                             val toolsDirectory = c.storageGuard.readToolsDirectory()
                             if (toolsDirectory.isNotBlank()) append("\n\n## Outils disponibles (annuaire vivant)\n").append(toolsDirectory)
                             if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
+                            if (knowledgeBlock.isNotBlank()) append("\n\n").append(knowledgeBlock)
                         }
                         _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
                         val actionStep = c.eventStream.beginStep(CognitivePhase.ACTION, "Passe 2 : Génération", query.take(100))
