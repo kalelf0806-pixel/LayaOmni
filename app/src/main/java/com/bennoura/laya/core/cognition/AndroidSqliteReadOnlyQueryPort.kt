@@ -2,6 +2,7 @@ package com.bennoura.laya.core.cognition
 
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import com.bennoura.laya.cognition.SqliteQueryPortConfig
 import com.bennoura.laya.cognition.SqliteReadOnlyQueryPort
 import com.bennoura.laya.cognition.SqliteRow
 
@@ -10,7 +11,8 @@ import com.bennoura.laya.cognition.SqliteRow
  * The file must already exist in app-private or external runtime storage.
  */
 public class AndroidSqliteReadOnlyQueryPort private constructor(
-    private val database: SQLiteDatabase
+    private val database: SQLiteDatabase,
+    private val config: SqliteQueryPortConfig
 ) : SqliteReadOnlyQueryPort {
     init {
         check(database.isReadOnly) { "Android SQLite database must be opened read-only" }
@@ -21,7 +23,12 @@ public class AndroidSqliteReadOnlyQueryPort private constructor(
         val arguments = parameters.map { it?.toString() }.toTypedArray()
         return database.rawQuery(sql, arguments).use { cursor ->
             buildList {
-                while (cursor.moveToNext()) add(cursor.toSqliteRow())
+                while (cursor.moveToNext()) {
+                    check(size < config.maximumRows) {
+                        "SQLite query exceeded the configured row limit of " + config.maximumRows
+                    }
+                    add(cursor.toSqliteRow())
+                }
             }
         }
     }
@@ -32,11 +39,14 @@ public class AndroidSqliteReadOnlyQueryPort private constructor(
 
     public companion object {
         /** Opens a database file without write access; no copy or background work is performed. */
-        public fun openReadOnly(path: String): AndroidSqliteReadOnlyQueryPort {
+        public fun openReadOnly(
+            path: String,
+            config: SqliteQueryPortConfig = SqliteQueryPortConfig()
+        ): AndroidSqliteReadOnlyQueryPort {
             require(path.isNotBlank()) { "SQLite path must not be blank" }
             val database = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY)
             return try {
-                AndroidSqliteReadOnlyQueryPort(database)
+                AndroidSqliteReadOnlyQueryPort(database, config)
             } catch (failure: Throwable) {
                 database.close()
                 throw failure
