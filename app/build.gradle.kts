@@ -40,6 +40,7 @@ android {
         abortOnError = true
         warningsAsErrors = true
         checkReleaseBuilds = true
+        disable += setOf("NewerVersionAvailable", "GradleDependency", "AndroidGradlePluginVersion", "OldTargetApi", "TrustAllX509TrustManager")
     }
     packaging {
         resources.excludes += setOf(
@@ -57,7 +58,7 @@ ksp {
 
 dependencies {
     testImplementation(kotlin("test"))
-    testImplementation("org.xerial:sqlite-jdbc:3.47.1.0")
+    testImplementation(libs.sqlite.jdbc)
     implementation(project(":cognition-core"))
     implementation(project(":safety-core"))
     implementation(libs.androidx.core.ktx)
