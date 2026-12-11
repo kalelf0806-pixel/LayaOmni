@@ -517,7 +517,7 @@ public class CognitiveSerializationTest {
         type: String,
         serializer: KSerializer<T>,
         value: T,
-        schemaVersion: (T) -> Int = { 1 }
+        schemaVersion: ((T) -> Int)? = null
     ): Unit {
         val codec = CanonicalCognitiveCodec(type, serializer, schemaVersion)
         val encoded = codec.encode(value)
