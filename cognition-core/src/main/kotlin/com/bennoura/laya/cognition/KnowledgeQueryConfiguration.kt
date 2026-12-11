@@ -171,7 +171,8 @@ public data class RomeRepositoryConfig(
     public val maximumFtsTerms: Int = 32,
     public val languageTag: String = "fr",
     public val occupationCodePattern: Regex = RomeCodePolicy.defaultPattern,
-    public val taxonomyVersion: String = "v463"
+    public val taxonomyVersion: String = "v463",
+    public val knowledgeMetadataPrefix: String = RomeKnowledgeMetadata.ASSOCIATED_KNOWLEDGE_PREFIX
 ) {
     init {
         require(defaultSearchLimit > 0)
@@ -180,6 +181,7 @@ public data class RomeRepositoryConfig(
         require(maximumFtsTerms > 0)
         require(languageTag.isNotBlank())
         require(taxonomyVersion.isNotBlank())
+        require(knowledgeMetadataPrefix.isNotBlank())
     }
 }
 
