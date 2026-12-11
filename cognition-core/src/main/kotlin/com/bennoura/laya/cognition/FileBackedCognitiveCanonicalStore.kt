@@ -23,7 +23,8 @@ import java.security.MessageDigest
 public class FileBackedCognitiveCanonicalStore(
     private val storeFile: Path,
     private val codecs: CanonicalCodecRegistry,
-    private val accessController: CanonicalStoreAccessController
+    private val accessController: CanonicalStoreAccessController,
+    private val config: CanonicalStoreFileConfig = CanonicalStoreFileConfig()
 ) : CognitiveCanonicalStore {
     private val lock: Any = Any()
     private var delegate: InMemoryTransactionalCognitiveCanonicalStore = newEmptyStore()
@@ -102,7 +103,7 @@ public class FileBackedCognitiveCanonicalStore(
         val absolute = destination.toAbsolutePath()
         val parent = absolute.parent
         Files.createDirectories(parent)
-        val temp = Files.createTempFile(parent, absolute.fileName.toString(), ".pending")
+        val temp = Files.createTempFile(parent, absolute.fileName.toString().padEnd(3, '_'), ".pending")
         try {
             DataOutputStream(BufferedOutputStream(Files.newOutputStream(
                 temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING
@@ -128,15 +129,16 @@ public class FileBackedCognitiveCanonicalStore(
                 writeString(out, backup.manifestSha256)
                 out.flush()
             }
+            require(Files.size(temp) <= config.maximumFileBytes) {
+                "Canonical snapshot exceeds the configured maximum file size"
+            }
             FileChannel.open(temp, StandardOpenOption.WRITE).use { it.force(true) }
             try {
                 Files.move(temp, absolute, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } catch (unsupported: java.nio.file.AtomicMoveNotSupportedException) {
                 throw IllegalStateException("Atomic replacement is required for canonical persistence", unsupported)
             }
-            runCatching {
-                FileChannel.open(parent, StandardOpenOption.READ).use { it.force(true) }
-            }
+            FileChannel.open(parent, StandardOpenOption.READ).use { it.force(true) }
         } finally {
             Files.deleteIfExists(temp)
         }
@@ -144,13 +146,16 @@ public class FileBackedCognitiveCanonicalStore(
 
     private fun readSnapshot(path: Path): CanonicalBackup {
         try {
+            require(Files.size(path) <= config.maximumFileBytes) {
+                "Canonical snapshot exceeds the configured maximum file size"
+            }
             DataInputStream(BufferedInputStream(Files.newInputStream(path, StandardOpenOption.READ))).use { input ->
                 if (input.readInt() != MAGIC || input.readInt() != VERSION) {
                     throw CanonicalStoreIntegrityException("Unsupported canonical store file format")
                 }
                 val createdAt = java.time.Instant.parse(readString(input))
                 val count = input.readInt()
-                if (count < 0 || count > MAX_ENTRIES) throw CanonicalStoreIntegrityException("Invalid canonical record count")
+                if (count < 0 || count > config.maximumEntries) throw CanonicalStoreIntegrityException("Invalid canonical record count")
                 val records = linkedMapOf<CanonicalRecordKey, String>()
                 val fingerprints = linkedMapOf<CanonicalRecordKey, String>()
                 repeat(count) {
@@ -159,11 +164,11 @@ public class FileBackedCognitiveCanonicalStore(
                     fingerprints[key] = readString(input)
                 }
                 val invalidationCount = input.readInt()
-                if (invalidationCount < 0 || invalidationCount > MAX_ENTRIES) throw CanonicalStoreIntegrityException("Invalid invalidation count")
+                if (invalidationCount < 0 || invalidationCount > config.maximumEntries) throw CanonicalStoreIntegrityException("Invalid invalidation count")
                 val invalidations = linkedSetOf<ProjectionInvalidation>()
                 repeat(invalidationCount) { invalidations += ProjectionInvalidation(CognitiveId.parse(readString(input)), java.time.Instant.parse(readString(input))) }
                 val auditCount = input.readInt()
-                if (auditCount < 0 || auditCount > MAX_ENTRIES) throw CanonicalStoreIntegrityException("Invalid audit count")
+                if (auditCount < 0 || auditCount > config.maximumEntries) throw CanonicalStoreIntegrityException("Invalid audit count")
                 val audits = mutableListOf<AnonymousErasureAuditEntry>()
                 repeat(auditCount) {
                     audits += AnonymousErasureAuditEntry(
@@ -222,29 +227,28 @@ public class FileBackedCognitiveCanonicalStore(
         }
     }
 
+    private fun writeString(output: DataOutputStream, value: String): Unit {
+        val bytes = value.toByteArray(StandardCharsets.UTF_8)
+        require(bytes.size <= config.maximumStringBytes) {
+            "Canonical store field exceeds the configured maximum size"
+        }
+        output.writeInt(bytes.size)
+        output.write(bytes)
+    }
+
+    private fun readString(input: DataInputStream): String {
+        val size = input.readInt()
+        if (size < 0 || size > config.maximumStringBytes) {
+            throw CanonicalStoreIntegrityException("Invalid canonical store string length")
+        }
+        val bytes = ByteArray(size)
+        input.readFully(bytes)
+        return String(bytes, StandardCharsets.UTF_8)
+    }
+
     private companion object {
-        const val MAX_STRING_BYTES: Int = 256 * 1024 * 1024
-
-        fun writeString(output: DataOutputStream, value: String): Unit {
-            val bytes = value.toByteArray(StandardCharsets.UTF_8)
-            require(bytes.size <= MAX_STRING_BYTES) { "Canonical store field exceeds the supported size" }
-            output.writeInt(bytes.size)
-            output.write(bytes)
-        }
-
-        fun readString(input: DataInputStream): String {
-            val size = input.readInt()
-            if (size < 0 || size > MAX_STRING_BYTES) {
-                throw CanonicalStoreIntegrityException("Invalid canonical store string length")
-            }
-            val bytes = ByteArray(size)
-            input.readFully(bytes)
-            return String(bytes, StandardCharsets.UTF_8)
-        }
-
         const val MAGIC: Int = 0x4C415943
         const val VERSION: Int = 1
-        const val MAX_ENTRIES: Int = 10_000_000
         fun sha256(value: String): String = 
             MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8)).toLowercaseHex()
     }
