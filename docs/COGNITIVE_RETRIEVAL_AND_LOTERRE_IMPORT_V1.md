@@ -16,7 +16,7 @@ Entrée : une chaîne JSON représentant un tableau de nœuds, un objet contenan
   - `skos:narrower` → `NARROWER_THAN` ;
   - `skos:related` → `RELATED_TO` ;
   - `skos:exactMatch` → `EQUIVALENT_TO` ;
-- une provenance terminologique dédiée, indexée par identifiant de concept, qui conserve l'ensemble des littéraux même si plusieurs valeurs partagent la même langue ;
+- une provenance terminologique dédiée, indexée par identifiant de concept, qui conserve les libellés préférés, alternatifs et masqués, ainsi que l'ensemble des littéraux même si plusieurs valeurs partagent la même langue ;
 - une table explicite des URI de cibles externes qui ne sont pas des nœuds du graphe importé.
 
 Les identifiants de concepts et de relations sont déterministes, dérivés des URI et du type d'arête. `recordedAt` est fourni par l'appelant : aucun horodatage courant n'est généré. Les relations ont une provenance source stable. L'importeur ne crée ni `MemoryEpisode` ni `CognitiveClaim`.
