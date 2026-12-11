@@ -162,7 +162,8 @@ class AppContainer(context: Context) {
         zipArchiveSkill,
         AgriFarmNativeSkill(agriChrono),
         HereNavigationSkill(appContext),
-        RomeGuidanceNativeSkill(cognitiveKnowledge)
+        RomeGuidanceNativeSkill(cognitiveKnowledge),
+        CognitionReferenceNativeSkill(cognitiveKnowledge)
     )
 
     val skillRegistry: SkillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills, storageGuard, ssrfValidator)
