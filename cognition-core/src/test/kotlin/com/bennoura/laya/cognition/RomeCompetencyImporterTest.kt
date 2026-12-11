@@ -78,6 +78,27 @@ class RomeCompetencyImporterTest {
     }
 
     @Test
+    fun resolverDefenseResetsAnyExternalApprovalAndPassedTestToDraftNotRun() {
+        val competency = importer.importJson(
+            """[{"code":"A1414","intitule":"Maraîchage","definition":"Culture de légumes.","savoir_faire":["Semer"]}]""",
+            importedAt
+        ).occupations.single().competencies.single()
+        val externallyApproved = competency.copy(
+            approvalStatus = CompetencyApprovalStatus.APPROVED,
+            reviewedAt = importedAt,
+            validationTests = competency.validationTests.map {
+                it.copy(outcome = CompetencyTestOutcome.PASSED, lastRunAt = importedAt)
+            }
+        )
+
+        val enforced = RomeDraftCompetencyFactory.enforceDraft(externallyApproved)
+        assertEquals(CompetencyApprovalStatus.DRAFT, enforced.approvalStatus)
+        assertEquals(null, enforced.reviewedAt)
+        assertEquals(listOf(CompetencyTestOutcome.NOT_RUN), enforced.validationTests.map { it.outcome })
+        assertEquals(listOf(null), enforced.validationTests.map { it.lastRunAt })
+    }
+
+    @Test
     fun importsHeaderDrivenTsvAndReportsMalformedRowsDeterministically() {
         val lines = sequenceOf(
             "code_rome\tintitule\tdefinition\tsavoir_faire\tsavoirs\toutils\tcontextes\trisques",
