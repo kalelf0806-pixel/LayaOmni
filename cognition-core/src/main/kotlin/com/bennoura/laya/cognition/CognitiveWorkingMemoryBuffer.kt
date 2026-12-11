@@ -2,6 +2,14 @@ package com.bennoura.laya.cognition
 
 import java.time.Instant
 
+/** Baddeley-inspired functional component of the active session buffer. */
+public enum class WorkingMemorySubsystem {
+    CENTRAL_EXECUTIVE,
+    PHONOLOGICAL_LOOP,
+    VISUOSPATIAL_SKETCHPAD,
+    EPISODIC_BUFFER
+}
+
 public enum class WorkingMemoryItemKind {
     PERCEPTUAL_CUE,
     LEXICAL_CUE,
@@ -14,6 +22,7 @@ public enum class WorkingMemoryItemKind {
 public data class CognitiveWorkingMemoryItem(
     public val id: CognitiveId,
     public val kind: WorkingMemoryItemKind,
+    public val subsystem: WorkingMemorySubsystem,
     public val content: String,
     public val relatedRecordIds: List<CognitiveId>,
     public val createdAt: Instant,
@@ -22,6 +31,16 @@ public data class CognitiveWorkingMemoryItem(
 ) {
     init {
         require(content.isNotBlank()) { "Working-memory content must not be blank" }
+        val expectedSubsystem = when (kind) {
+            WorkingMemoryItemKind.PERCEPTUAL_CUE -> WorkingMemorySubsystem.VISUOSPATIAL_SKETCHPAD
+            WorkingMemoryItemKind.LEXICAL_CUE -> WorkingMemorySubsystem.PHONOLOGICAL_LOOP
+            WorkingMemoryItemKind.ACTIVE_OBJECTIVE,
+            WorkingMemoryItemKind.ACTIVE_INTENTION -> WorkingMemorySubsystem.CENTRAL_EXECUTIVE
+            WorkingMemoryItemKind.RECALL -> WorkingMemorySubsystem.EPISODIC_BUFFER
+        }
+        require(subsystem == expectedSubsystem) {
+            "Working-memory item kind $kind must use subsystem $expectedSubsystem"
+        }
         require(!expiresAt.isBefore(createdAt)) { "Working-memory expiry cannot precede creation" }
         require(relatedRecordIds.distinct().size == relatedRecordIds.size) {
             "Working-memory references must be unique"
