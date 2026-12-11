@@ -250,10 +250,10 @@ class StorageGuard(context: Context) {
                 "router_cloud_decision.md" ->
                     current != null && !current.contains("§9.11") &&
                         (current.contains("# §9.10 — prompt renforcé") ||
-                            current.contains("\\"skillId\\":\\"<id exact de la liste ou vide>\\""))
+                            current.contains("# §9.10 — prompt renforcé"))
                 "router_cloud_extract.md" ->
                     current != null && !current.contains("§9.9") &&
-                        current.contains("\\"imageCount\\": 1")
+                    current != null && !current.contains("§9.9") && current.contains("§9.8")
                 else -> false
             }
             if (!file.exists() || refreshLegacyDefault) {
