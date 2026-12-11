@@ -167,15 +167,27 @@ public data class LegacyVaultReadOnlyBridgeConfig(public val maximumRows: Int = 
 
 
 /** Explicit default source URI for the standalone ROME export importer. */
+public data class LexiqueImportConfig(
+    public val defaultLanguageTag: String = "fr",
+    public val maximumLineLength: Int = 1_048_576
+) {
+    init {
+        require(defaultLanguageTag.isNotBlank())
+        require(maximumLineLength > 0)
+    }
+}
+
 public data class RomeImportConfig(
     public val occupationBaseUri: String = "https://candidat.francetravail.fr/metierscope/fiche-metier/",
-    public val occupationCodePattern: Regex = Regex("[A-Z][0-9]{4,5}")
+    public val occupationCodePattern: Regex = Regex("[A-Z][0-9]{4,5}"),
+    public val maximumLineLength: Int = 1_048_576
 ) {
     init {
         val uri = runCatching { java.net.URI.create(occupationBaseUri) }.getOrNull()
         require(uri != null && uri.isAbsolute && uri.scheme != null) {
             "ROME occupation base URI must be absolute"
         }
+        require(maximumLineLength > 0)
     }
 }
 
