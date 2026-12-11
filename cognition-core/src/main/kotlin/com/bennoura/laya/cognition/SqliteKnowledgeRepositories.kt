@@ -39,8 +39,11 @@ public interface SqliteReadOnlyQueryPort : AutoCloseable {
 
 /** Read-only database facade shared by JDBC hosts and Android's native SQLite adapter. */
 public class SqliteReadOnlyDatabase(private val port: SqliteReadOnlyQueryPort) : AutoCloseable {
-    public constructor(connection: Connection, closeConnection: Boolean = false) :
-        this(JdbcSqliteReadOnlyQueryPort(connection, closeConnection))
+    public constructor(
+        connection: Connection,
+        closeConnection: Boolean = false,
+        config: SqliteQueryPortConfig = SqliteQueryPortConfig()
+    ) : this(JdbcSqliteReadOnlyQueryPort(connection, closeConnection, config))
 
     internal fun query(sql: String, parameters: List<Any?> = emptyList()): List<SqliteRow> =
         port.query(sql, parameters)
@@ -66,7 +69,10 @@ public class SqliteReadOnlyDatabase(private val port: SqliteReadOnlyQueryPort) :
 
     public companion object {
         /** Opens a filesystem database through SQLite JDBC using URI read-only mode. */
-        public fun openReadOnly(path: Path): SqliteReadOnlyDatabase {
+        public fun openReadOnly(
+            path: Path,
+            config: SqliteQueryPortConfig = SqliteQueryPortConfig()
+        ): SqliteReadOnlyDatabase {
             val absolute = path.toAbsolutePath().normalize()
             require(absolute.toFile().isFile) { "SQLite database does not exist: " + absolute }
             val connection = DriverManager.getConnection("jdbc:sqlite:file:" + absolute + "?mode=ro")
@@ -83,7 +89,8 @@ public class SqliteReadOnlyDatabase(private val port: SqliteReadOnlyQueryPort) :
 /** JDBC implementation for JVM hosts; Android should use its native SQLiteQueryPort. */
 public class JdbcSqliteReadOnlyQueryPort(
     private val connection: Connection,
-    private val closeConnection: Boolean = false
+    private val closeConnection: Boolean = false,
+    private val config: SqliteQueryPortConfig = SqliteQueryPortConfig()
 ) : SqliteReadOnlyQueryPort {
     init {
         require(!connection.isClosed) { "SQLite connection is already closed" }
@@ -102,6 +109,9 @@ public class JdbcSqliteReadOnlyQueryPort(
                 val count = metadata.columnCount
                 buildList {
                     while (result.next()) {
+                        check(size < config.maximumRows) {
+                            "SQLite query exceeded the configured row limit of " + config.maximumRows
+                        }
                         val row = LinkedHashMap<String, Any?>(count)
                         for (index in 1..count) {
                             row[metadata.getColumnLabel(index)] = result.getObject(index)
