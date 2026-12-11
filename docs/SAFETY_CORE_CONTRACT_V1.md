@@ -6,7 +6,7 @@
 Cette tranche fournit des modèles immuables, un évaluateur déterministe, une machine d'état de gouvernance humaine et des tests synthétiques. Elle ne pilote aucun actionneur et ne constitue pas une certification de sûreté.
 
 ## Enveloppe
-`BrainToSafetyEnvelope` porte une session, un compteur `sequenceNumber >= 0`, les instants d'émission/expiration, une proposition, une référence de heartbeat cryptographique et un instantané de preuves. Le vérificateur de heartbeat est une interface injectée : aucune clé privée, signature brute ou secret n'est transporté dans les objets de domaine.
+`BrainToSafetyEnvelope` porte une session, un compteur `sequenceNumber >= 0`, les instants d'émission/expiration, une proposition, une référence de heartbeat cryptographique et un instantané de preuves. Les vérificateurs de heartbeat, d'intégrité/provenance des preuves et des faits sont des interfaces injectées. Les booléens déclaratifs du calculateur cognitif ne suffisent jamais à établir une preuve : les adaptateurs de confiance doivent vérifier les références et signatures réelles. Aucune clé privée, signature brute ou secret n'est transporté dans les objets de domaine.
 
 Les bornes physiques sont finies, positives ou nulles et comparées à une politique explicite par périmètre. Les compteurs et index de protocole acceptent zéro.
 
