@@ -302,7 +302,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         val roomSwitched = granted && c.switchDatabaseToDiskIfReady()
         if (roomSwitched) _dbVersion.value += 1
         if (granted) {
-            c.cognitiveKnowledge.refresh()
+            viewModelScope.launch(Dispatchers.IO) { c.cognitiveKnowledge.refresh() }
             c.vault.importLegacySecretsIfPresent()
             _execMode.value = c.vault.getExecutionMode()
             _themeMode.value = c.vault.getThemeMode()
@@ -724,8 +724,10 @@ $transcript"""
                     .map { it.value.lowercase(java.util.Locale.ROOT).replace(' ', '_') }.toList()
             }.toSet()
             val prefilterResult = if (atts.isEmpty() && query.isNotBlank()) {
-                c.cognitiveKnowledge.prefilterEngine()?.let { engine ->
-                    runCatching { engine.analyze(query, recentConceptKeys, Instant.now()) }.getOrNull()
+                withContext(Dispatchers.IO) {
+                    c.cognitiveKnowledge.prefilterEngine()?.let { engine ->
+                        runCatching { engine.analyze(query, recentConceptKeys, Instant.now()) }.getOrNull()
+                    }
                 }
             } else null
             prefilterResult?.let { result ->
@@ -741,8 +743,10 @@ $transcript"""
             // La résolution itérative ne s'exécute que pour un énoncé factuel /
             // conceptuel. Son résultat reste documentaire et non exécutable.
             val knowledgeResolution = if (prefilterResult?.utteranceKind == UtteranceKind.FACTUAL_OR_CONCEPTUAL) {
-                c.cognitiveKnowledge.knowledgeResolver()?.let { resolver ->
-                    runCatching { resolver.resolve(query, recentConceptKeys, Instant.now()) }.getOrNull()
+                withContext(Dispatchers.IO) {
+                    c.cognitiveKnowledge.knowledgeResolver()?.let { resolver ->
+                        runCatching { resolver.resolve(query, recentConceptKeys, Instant.now()) }.getOrNull()
+                    }
                 }
             } else null
             val knowledgeBlock = knowledgeResolution?.takeIf { result ->
