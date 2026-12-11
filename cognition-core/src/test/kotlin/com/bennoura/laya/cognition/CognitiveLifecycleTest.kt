@@ -16,7 +16,8 @@ class CognitiveLifecycleTest {
             subjectId = subjectId,
             revisionNumber = 1,
             changeKind = RevisionChangeKind.CREATED,
-            reason = "Initial validated record"
+            reason = "Initial validated record",
+            createdAt = Instant.parse("2026-12-11T00:00:00Z")
         )
         assertNull(first.predecessorRevisionId)
         assertEquals(1, first.revisionNumber)
@@ -27,7 +28,8 @@ class CognitiveLifecycleTest {
                 revisionNumber = 1,
                 predecessorRevisionId = previousRevisionId,
                 changeKind = RevisionChangeKind.CREATED,
-                reason = "Invalid first revision"
+                reason = "Invalid first revision",
+                createdAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
     }
@@ -40,7 +42,8 @@ class CognitiveLifecycleTest {
             predecessorRevisionId = previousRevisionId,
             changeKind = RevisionChangeKind.CORRECTED,
             reason = "Correction supported by new evidence",
-            contentFingerprint = "sha256:example"
+            contentFingerprint = "sha256:example",
+            createdAt = Instant.parse("2026-12-11T00:00:00Z")
         )
         assertEquals(previousRevisionId, next.predecessorRevisionId)
 
@@ -49,7 +52,8 @@ class CognitiveLifecycleTest {
                 subjectId = subjectId,
                 revisionNumber = 2,
                 changeKind = RevisionChangeKind.UPDATED,
-                reason = "Missing predecessor"
+                reason = "Missing predecessor",
+                createdAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
     }
@@ -69,7 +73,8 @@ class CognitiveLifecycleTest {
             preconditions = listOf("Input unit is known"),
             requiredResources = listOf("Unit definitions"),
             risks = listOf("Incorrect or ambiguous unit"),
-            validationTests = listOf(test)
+            validationTests = listOf(test),
+            createdAt = Instant.parse("2026-12-11T00:00:00Z")
         )
         assertEquals(CompetencyApprovalStatus.DRAFT, draft.approvalStatus)
 
@@ -82,15 +87,37 @@ class CognitiveLifecycleTest {
                 preconditions = emptyList(),
                 requiredResources = emptyList(),
                 risks = emptyList(),
-                validationTests = emptyList()
+                validationTests = emptyList(),
+                createdAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
         assertFailsWith<IllegalArgumentException> {
             draft.copy(
                 approvalStatus = CompetencyApprovalStatus.APPROVED,
-                reviewedAt = null
+                reviewedAt = Instant.EPOCH
             )
         }
+        assertFailsWith<IllegalArgumentException> {
+            draft.copy(
+                validationTests = listOf(
+                    test.copy(outcome = CompetencyTestOutcome.FAILED, lastRunAt = Instant.EPOCH)
+                ),
+                approvalStatus = CompetencyApprovalStatus.APPROVED,
+                reviewedAt = Instant.EPOCH
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            draft.copy(
+                validationTests = listOf(test.copy(outcome = CompetencyTestOutcome.NOT_RUN, lastRunAt = null)),
+                approvalStatus = CompetencyApprovalStatus.APPROVED,
+                reviewedAt = Instant.EPOCH
+            )
+        }
+        val approved = draft.copy(
+            approvalStatus = CompetencyApprovalStatus.APPROVED,
+            reviewedAt = Instant.EPOCH
+        )
+        assertEquals(CompetencyApprovalStatus.APPROVED, approved.approvalStatus)
     }
 
     @Test
@@ -119,7 +146,8 @@ class CognitiveLifecycleTest {
             CognitiveObjective(
                 statement = "Improve retrieval",
                 domain = "Memory",
-                successCriteria = emptyList()
+                successCriteria = emptyList(),
+                createdAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
         val objective = CognitiveObjective(
@@ -127,7 +155,8 @@ class CognitiveLifecycleTest {
             domain = "Knowledge",
             successCriteria = listOf(
                 ObjectiveCriterion("Traceability", "Every result identifies its evidence")
-            )
+            ),
+            createdAt = Instant.parse("2026-12-11T00:00:00Z")
         )
         assertEquals(ObjectiveStatus.PROPOSED, objective.status)
     }
@@ -136,7 +165,8 @@ class CognitiveLifecycleTest {
     fun intentionIsOnlyProspectiveAndDoesNotRequireSchedule() {
         val intention = CognitiveIntention(
             objectiveId = subjectId,
-            intendedAction = "Review the candidate knowledge during the next user session"
+            intendedAction = "Review the candidate knowledge during the next user session",
+            createdAt = Instant.parse("2026-12-11T00:00:00Z")
         )
         assertEquals(IntentionStatus.PENDING, intention.status)
         assertNull(intention.reviewedAt)
@@ -147,7 +177,8 @@ class CognitiveLifecycleTest {
         assertFailsWith<IllegalArgumentException> {
             CognitiveIntention(
                 intendedAction = "Perform an explicit review",
-                status = IntentionStatus.ACTIVE
+                status = IntentionStatus.ACTIVE,
+                createdAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
     }
