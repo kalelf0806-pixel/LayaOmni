@@ -198,6 +198,7 @@ public class SafetyCoreEvaluator(
     private val heartbeatVerifier: HeartbeatVerifier,
     private val evidenceVerifier: SafetyEvidenceVerifier,
     private val factsVerifier: ProposalFactsVerifier,
+    private val humanAccessController: HumanAccessController,
     private val safeStateSink: SafeStateSink
 ) {
     private var highestAcceptedSequence: Long? = null
@@ -206,7 +207,15 @@ public class SafetyCoreEvaluator(
     @Synchronized
     public fun signalHardwareEmergencyStop(at: Instant): Unit {
         emergencyStopped = true
+        humanAccessController.hardwareEmergencyStop()
         safeStateSink.request(SafeStateCommand(SafeStateReason.HARDWARE_EMERGENCY_STOP, at, null))
+    }
+
+    @Synchronized
+    public fun rearmAfterEmergencyStop(proof: LocalAuthenticationProof): Boolean {
+        if (!emergencyStopped || !humanAccessController.rearm(proof)) return false
+        emergencyStopped = false
+        return true
     }
 
     @Synchronized
