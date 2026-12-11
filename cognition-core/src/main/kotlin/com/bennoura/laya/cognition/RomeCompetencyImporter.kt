@@ -111,6 +111,9 @@ public class RomeCompetencyImporter(
             val iterator = lines.iterator()
             if (!iterator.hasNext()) return@sequence
             val headerLine = iterator.next()
+            require(headerLine.length <= config.maximumLineLength) {
+                "ROME header exceeds the configured maximum line length"
+            }
             val separator = delimiter ?: when {
                 '\t' in headerLine -> '\t'
                 ';' in headerLine && ',' !in headerLine -> ';'
@@ -124,6 +127,10 @@ public class RomeCompetencyImporter(
                 val line = iterator.next()
                 if (line.isBlank()) continue
                 seen++
+                if (line.length > config.maximumLineLength) {
+                    malformed++
+                    continue
+                }
                 val cells = runCatching { parseDelimitedRow(line, separator) }.getOrNull()
                 val values = cells?.let { headers.indices.associate { index ->
                     headers[index] to it.getOrElse(index) { "" }
