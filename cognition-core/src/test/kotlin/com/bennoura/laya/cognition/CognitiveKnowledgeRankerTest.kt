@@ -106,7 +106,7 @@ class CognitiveKnowledgeRankerTest {
         val ec = evidence(c)
         val first = claim(
             "First",
-            EpistemicStatus.CORROBORATED,
+            EpistemicStatus.HYPOTHESIS,
             listOf(
                 ClaimEvidenceLink(ea.id, EvidenceRelation.SUPPORTS),
                 ClaimEvidenceLink(eb.id, EvidenceRelation.SUPPORTS)
@@ -114,7 +114,7 @@ class CognitiveKnowledgeRankerTest {
         )
         val second = claim(
             "Second",
-            EpistemicStatus.CONTESTED,
+            EpistemicStatus.HYPOTHESIS,
             listOf(
                 ClaimEvidenceLink(ec.id, EvidenceRelation.SUPPORTS),
                 ClaimEvidenceLink(ea.id, EvidenceRelation.CONTRADICTS)
@@ -267,6 +267,37 @@ class CognitiveKnowledgeRankerTest {
         )
         assertEquals(PairwiseKnowledgeRankingOutcome.INCOMPARABLE, pair.outcome)
         assertEquals(setOf(first.id, second.id), result.nonDominatedClaimIds.toSet())
+    }
+
+    @Test
+    fun anIncomparableDimensionPreventsAFalseDominanceConclusion() {
+        val a = source("one-supporting-source")
+        val evidenceA = evidence(a)
+        val first = claim(
+            "Observed proposition",
+            EpistemicStatus.OBSERVATION,
+            listOf(ClaimEvidenceLink(evidenceA.id, EvidenceRelation.SUPPORTS))
+        )
+        val second = claim("Hypothesis without evidence", EpistemicStatus.HYPOTHESIS)
+        val pair = rank(
+            listOf(first, second),
+            listOf(evidenceA),
+            listOf(a),
+            listOf(authority(a)),
+            current(listOf(first, second))
+        ).pairwiseComparisons.single()
+        assertEquals(
+            PairwiseKnowledgeRankingOutcome.FIRST_FAVORED_BUT_NOT_DOMINANT,
+            pair.outcome
+        )
+        assertEquals(
+            RankingDimensionRelation.FIRST_PREFERRED,
+            dimension(pair, KnowledgeRankingDimension.INDEPENDENT_SUPPORTING_GROUPS).relation
+        )
+        assertEquals(
+            RankingDimensionRelation.INCOMPARABLE,
+            dimension(pair, KnowledgeRankingDimension.EPISTEMIC_STATUS).relation
+        )
     }
 
     @Test
