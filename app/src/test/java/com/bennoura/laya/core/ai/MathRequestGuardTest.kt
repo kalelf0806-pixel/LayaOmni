@@ -11,6 +11,7 @@ class MathRequestGuardTest {
         assertFalse(isExplicitMathRequest("Présente les 5 étapes de fabrication"))
         assertFalse(isExplicitMathRequest("Donne-moi 2 exemples de moteurs"))
         assertFalse(isExplicitMathRequest("Il existe 12 types de capteurs"))
+        assertFalse(isExplicitMathRequest("Réponds en 3-lignes maximum"))
     }
 
     @Test
