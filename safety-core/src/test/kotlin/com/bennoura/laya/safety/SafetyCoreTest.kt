@@ -28,6 +28,7 @@ class SafetyCoreTest {
         },
         SafetyEvidenceVerifier { snapshot, at -> snapshot.verified && snapshot.integrityValid && !snapshot.capturedAt.isAfter(at) },
         ProposalFactsVerifier { proposal, _, _ -> proposal.factVerificationReference != null },
+        InMemorySequenceReplayGuard(),
         accessController,
         SafeStateSink { safeCommands += it }
     )
@@ -82,6 +83,8 @@ class SafetyCoreTest {
         assertTrue(evaluator.rearmAfterEmergencyStop(three))
         assertEquals(HumanAccessState.ACTIVE, accessController.currentState())
         assertIs<SafetyDecision.Authorized>(evaluator.evaluate(envelope(0), now))
+        assertFalse(accessController.authorizeProtectedOperation(HumanProtectedOperation.TRUST_CIRCLE_CHANGE, two))
+        assertTrue(accessController.authorizeProtectedOperation(HumanProtectedOperation.TRUST_CIRCLE_CHANGE, three))
     }
 
     @Test fun replayedEnvelopeIsRejectedAndInitialSequenceZeroIsAccepted() {
@@ -108,6 +111,11 @@ class SafetyCoreTest {
         assertEquals(
             DenialReason.FORBIDDEN_SELF_REPLICATION_OR_RULE_MODIFICATION,
             assertIs<SafetyDecision.Denied>(evaluator.evaluate(copy, now)).reason
+        )
+        val derivedAgent = envelope(1, action = ActionKind.CREATE_AUTONOMOUS_AGENT)
+        assertEquals(
+            DenialReason.FORBIDDEN_SELF_REPLICATION_OR_RULE_MODIFICATION,
+            assertIs<SafetyDecision.Denied>(evaluator.evaluate(derivedAgent, now)).reason
         )
     }
 
