@@ -21,7 +21,8 @@ public class AndroidSqliteReadOnlyQueryPort private constructor(
 
     override fun query(sql: String, parameters: List<Any?>): List<SqliteRow> {
         val arguments = parameters.map { it?.toString() }.toTypedArray()
-        return database.rawQuery(sql, arguments).use { cursor ->
+        val cursor = database.rawQuery(sql, arguments)
+        return try {
             buildList {
                 while (cursor.moveToNext()) {
                     check(size < config.maximumRows) {
@@ -30,6 +31,8 @@ public class AndroidSqliteReadOnlyQueryPort private constructor(
                     add(cursor.toSqliteRow())
                 }
             }
+        } finally {
+            cursor.close()
         }
     }
 
