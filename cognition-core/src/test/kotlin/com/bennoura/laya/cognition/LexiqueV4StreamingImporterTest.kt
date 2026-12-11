@@ -110,8 +110,8 @@ class LexiqueV4StreamingImporterTest {
             LexiqueImportConfig(maximumLineLength = 24)
         )
         val stream = boundedImporter.importLines(sequenceOf(
-            "forme\\tlemme\\tcgram",
-            "une_forme_beaucoup_trop_longue\\tune_forme_beaucoup_trop_longue\\tNOM"
+            "forme\tlemme\tcgram",
+            "une_forme_beaucoup_trop_longue\tune_forme_beaucoup_trop_longue\tNOM"
         ))
         assertEquals(emptyList(), stream.records.toList())
         assertEquals(1L, stream.report().dataLinesSeen)
