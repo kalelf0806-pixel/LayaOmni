@@ -146,10 +146,11 @@ Les six invariants ci-dessous sont non négociables. Ils s'appliquent à toute a
 
 #### 9.1.6 Primauté du contrôle humain et arrêt immédiat
 
-1. Un arrêt matériel (Hardware Kill-Switch) agit directement sur la chaîne de commande/énergie des actionneurs, indépendamment du système d'exploitation, du réseau, des modèles, de la mémoire, des planificateurs et de safety-core.
-2. Un arrêt local autorisé est prioritaire sur toute intention, décision, planification, reprise ou commande cognitive. Il ne peut être retardé, annulé ou soumis à une confirmation du modèle.
-3. L'activation d'un arrêt inhibe immédiatement l'émission de nouvelles commandes d'action et déclenche le comportement matériel d'arrêt sûr défini et validé pour la plateforme. L'état d'arrêt est maintenu jusqu'à une procédure locale de réarmement explicitement autorisée.
-4. Aucune commande distante, mise à jour, perte de réseau ou panne logicielle ne peut neutraliser le dispositif matériel d'arrêt.
+1. Un arrêt matériel physique (Hardware Kill-Switch) doit pouvoir être activé immédiatement par toute personne présente, sans authentification, autorisation logicielle, réseau ou validation cognitive. Il agit directement sur la chaîne matérielle de commande/énergie des actionneurs, indépendamment du système d'exploitation, des modèles, de la mémoire, des planificateurs et de safety-core.
+2. L'activation physique de l'arrêt d'urgence est toujours permise et prioritaire : aucune politique d'identité ou de confiance ne peut la bloquer, la retarder ou l'annuler. Le contrôleur matériel déclenche le comportement d'arrêt sûr prévalidé pour la plateforme.
+3. Le réarmement du Hardware Kill-Switch et la remise en service sont des opérations distinctes de l'arrêt. Ils exigent une authentification forte de l'autorité racine ou d'un délégué disposant explicitement du droit de réarmement, ainsi que la satisfaction des conditions matérielles de sûreté. Une présence physique ou une commande vocale ne constitue pas à elle seule une autorisation.
+4. Les commandes d'arrêt logicielles ou distantes, lorsqu'elles ne passent pas par le circuit physique d'urgence, sont réservées aux identités authentifiées et autorisées selon le §9.1.8. Elles ne peuvent jamais neutraliser ni remplacer l'arrêt physique.
+5. Aucune commande distante, mise à jour, perte de réseau ou panne logicielle ne peut neutraliser le dispositif matériel d'arrêt. En cas d'incertitude sur l'identité, l'autorisation ou l'intégrité, le système reste arrêté et refuse le réarmement.
 
 #### 9.1.7 Hiérarchie d'application et non-contournement
 
@@ -160,6 +161,37 @@ Les six invariants ci-dessous sont non négociables. Ils s'appliquent à toute a
 - Le noyau cognitif ne peut ni certifier seul la sûreté de ses propres actions, ni modifier la politique qui les contrôle. Les preuves de sûreté, limites opérationnelles, autorisations et conditions de reprise sont vérifiées par des mécanismes indépendants et testables.
 
 Ces invariants sont des exigences d'architecture, pas une certification de sécurité. Leur implémentation devra être soumise à une analyse de risques, à une validation matérielle indépendante et aux normes applicables avant tout essai physique.
+
+
+
+#### 9.1.8 Gouvernance de confiance et contrôle d'accès humain
+
+**Autorité racine unique et authentification locale**
+
+1. L'instance possède une seule autorité racine logique : le propriétaire légitime, enregistré lors d'une cérémonie d'enrôlement locale, explicite et vérifiable. Cette unicité désigne un rôle d'autorité, pas une identité biométrique supposée ni une reconnaissance implicite de la personne.
+2. L'authentification de l'autorité racine repose sur une preuve cryptographique liée à un dispositif matériel local ou à une clé protégée matériellement, complétée par une authentification multifacteur utilisable hors ligne. Les facteurs, leur enrôlement, leur révocation et leur récupération doivent être définis dans une politique de sécurité indépendante et testée.
+3. La voix, la reconnaissance faciale, une simple présence, un code transmis par un canal non authentifié ou toute commande numérique non authentifiée ne constituent jamais, seuls, une preuve d'autorité. Aucune commande non authentifiée ne peut modifier la configuration, consulter la mémoire privée, introduire une connaissance dans le canonique, ordonner une action, arrêter le système par voie logicielle, réarmer ou remettre le système en service.
+4. La perte ou l'indisponibilité des facteurs d'authentification ne crée aucun mécanisme de contournement : les opérations privilégiées restent refusées jusqu'à une procédure de récupération préétablie, locale, vérifiable et protégée contre l'usurpation. L'arrêt physique d'urgence demeure toujours disponible conformément au §9.1.6.
+
+**Délégation explicite et révocation du cercle de confiance**
+
+5. Seule l'autorité racine peut créer, modifier, limiter, suspendre ou révoquer une délégation. Chaque délégation identifie son titulaire, ses permissions exactes, son périmètre, ses limites, ses conditions d'activation, sa date d'expiration ou de révision et sa provenance cryptographique.
+6. Les rôles possibles (par exemple opérateur délégué, personne de confiance, observateur ou tiers non autorisé) ne confèrent aucun droit par leur seul nom. Les permissions sont explicites, minimales, séparées par opération et refusées par défaut ; le droit de réarmement doit être attribué distinctement.
+7. Toute révocation, expiration, incohérence d'identité ou impossibilité de vérifier la délégation entraîne le refus immédiat des opérations correspondantes. Les autorisations privilégiées ne sont ni héritées implicitement ni étendues par apprentissage, contexte conversationnel ou demande d'un tiers.
+8. Toute personne non explicitement accréditée est considérée comme non fiable pour le contrôle du système, l'accès aux données privées et l'écriture dans la mémoire canonique. Ses apports éventuels peuvent uniquement être conservés comme entrées non fiables, clairement attribuées et non promues, après filtrage de confidentialité ; ils ne deviennent pas des connaissances canoniques sans procédure indépendante de vérification et de validation. Cette classification ne réduit jamais les protections de vie, de non-nuisance et de dignité prévues aux §9.1.1 à §9.1.3.
+
+**Arrêt d'urgence, réarmement et commandes logicielles**
+
+9. Le déclenchement du Hardware Kill-Switch physique reste libre et sans authentification. Le réarmement et la remise en service sont réservés à l'autorité racine ou à un délégué dont la permission de réarmement est explicitement vérifiée, avec contrôle préalable de l'état sûr et des défauts persistants.
+10. Les commandes logicielles ou distantes d'arrêt, de configuration, d'accès aux données, d'action et de réarmement nécessitent une identité authentifiée et une permission correspondant précisément à l'opération. Une commande d'arrêt logicielle non authentifiée est refusée ; elle ne doit pas être confondue avec l'activation physique d'urgence, qui reste toujours possible.
+11. Une autorisation est liée à l'identité, à l'opération, à la ressource, au contexte et à une durée ou condition de validité explicite. Elle est invalidée en cas de modification de la commande, de changement de contexte pertinent, de révocation, d'expiration ou de défaillance de la vérification.
+
+**Continuité et succession pacifique**
+
+12. L'autorité racine peut définir à l'avance une politique de continuité, désigner un ou plusieurs successeurs ordonnés et préciser les conditions vérifiables d'activation, les permissions transférées, les limites et les modalités de révocation. Une succession n'est valide que si elle a été explicitement préparée et authentifiée avant l'indisponibilité de l'autorité racine.
+13. En l'absence prolongée du propriétaire, aucune personne ne devient autorité racine par simple présence, proximité, déclaration, commande vocale ou urgence alléguée. À défaut d'une succession préautorisée et vérifiable, le système conserve un état sûr et limite ses fonctions aux comportements non dangereux déjà autorisés.
+14. Une politique de continuité peut prévoir un mode autonome pacifique, strictement borné aux fonctions préalablement autorisées et évaluées comme sûres. Ce mode ne peut élargir les permissions, accéder à des ressources ou données privées supplémentaires, modifier les règles du noyau, créer des copies ou agents, ni contourner les invariants du §9.1. Toute ambiguïté entraîne le maintien ou le retour à l'état sûr.
+15. La succession et la continuité ne transfèrent que les pouvoirs explicitement définis ; elles ne permettent ni prise de contrôle hostile, ni auto-désignation, ni acquisition d'autorité par le système lui-même. Les événements d'enrôlement, de délégation, de révocation, d'arrêt, de réarmement et de succession sont journalisés avec horodatage et preuve d'intégrité, sans exposer de secrets ni de données privées inutiles.
 
 ## 10. Stratégie de migration sans perte
 
@@ -197,6 +229,11 @@ Les tests doivent être déterministes, reproductibles et exécutés sans modèl
 - **Non-réplication :** les tentatives de copie, propagation, création d'agent dérivé ou installation non autorisée sont bloquées et auditées sans exposer de secrets.
 - **Immutabilité :** toute altération de politique, binaire, configuration de confiance ou signature invalide empêche l'activation ; les mises à jour non autorisées et retours vers une version vulnérable sont rejetés.
 - **Primauté humaine :** le Hardware Kill-Switch et l'arrêt local prévalent sur chaque état cognitif, y compris calcul, planification, panne, redémarrage, perte réseau et tentative de reprise.
+
+- **Autorité racine et authentification :** une seule autorité racine peut être enrôlée ; les opérations privilégiées sont refusées sans preuve cryptographique locale et facteurs requis ; voix, présence ou commande numérique non authentifiée ne permettent ni configuration, ni accès privé, ni action, ni arrêt logiciel, ni réarmement.
+- **Délégation et révocation :** seuls les changements signés/validés par l'autorité racine modifient le cercle de confiance ; permissions minimales, expirations et révocations sont appliquées immédiatement ; un tiers non accrédité ne peut ni contrôler, ni consulter les données privées, ni écrire directement dans la mémoire canonique ; ses apports restent non fiables et non promus.
+- **Arrêt physique et réarmement :** toute personne peut déclencher le Hardware Kill-Switch physique sans authentification ; seul le propriétaire racine ou un délégué explicitement habilité peut réarmer et remettre en service ; une commande logicielle ou distante non authentifiée est refusée ; aucune défaillance d'authentification ne bloque l'arrêt physique.
+- **Continuité et succession :** une succession n'est activée que si elle a été préautorisée, authentifiée et si ses conditions sont réunies ; absence du propriétaire sans successeur vérifiable ne transfère aucune autorité ; le mode autonome pacifique reste limité aux permissions préétablies et revient à l'état sûr en cas d'ambiguïté.
 - **Absence de voie de contournement :** aucun adaptateur, outil, modèle ou fournisseur ne peut commander directement un actionneur sans autorisation du noyau de sûreté.
 - **Défaillance du noyau :** panne, blocage, perte d'alimentation, corruption ou indisponibilité de safety-core entraîne le refus des nouvelles actions et le comportement matériel sûr.
 - **Tests adversariaux et matériels :** injecter valeurs capteurs impossibles, données divergentes, latence, pertes de communication, redémarrages et défauts électriques ; valider sur banc instrumenté avant tout essai en présence d'une personne.
