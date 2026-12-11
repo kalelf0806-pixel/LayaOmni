@@ -8,6 +8,7 @@ This document defines two pure-JVM domain mechanisms. They are inspired by worki
 
 - One explicitly owned session buffer with a caller-supplied positive capacity.
 - Entries can represent active perceptual cues, lexical cues, objectives, intentions or recalled records.
+- Each entry is assigned to an explicit Baddeley-inspired subsystem: visuospatial sketchpad, phonological loop, central executive or episodic buffer. Kind/subsystem mismatches are rejected.
 - Every entry has a stable ID, explicit creation and expiry instants, optional references and explicit priority.
 - Expiration is evaluated only against the caller's `asOf`; no hidden clock, timer, worker or background process exists.
 - At capacity, deterministic retention order is priority descending, creation time descending, then stable ID ascending.
@@ -27,3 +28,10 @@ This document defines two pure-JVM domain mechanisms. They are inspired by worki
 ## Validation boundaries
 
 Unit tests cover capacity, eviction tie-breaks, expiration boundaries, independent-group thresholds, incoherence, deterministic identity, uncorroborated status and preservation of source episodes. These tests establish deterministic domain behavior; they do not establish scientific validity of any proposed proposition or replace external evidence review.
+
+## Research alignment
+
+- Baddeley: explicit functional channels distinguish verbal/lexical, visuospatial, executive and episodic-buffer content.
+- Soar: active objectives and intentions remain explicit working-state references, not implicit durable memories.
+- Kahana: episodes remain contextual source records; the consolidation caller must provide explicit source grouping and proposition mapping.
+- CLS: repeated independent episodic experiences may produce a semantic candidate, while episodic traces remain preserved. The threshold is supplied by policy and is not hardcoded as a universal cognitive constant.
