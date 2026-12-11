@@ -246,6 +246,7 @@ class StorageGuard(context: Context) {
                 val oldExample = """{"intent":"SKILL","skillId":"math_calc","cleanArg":"42 * 18","needsMemory":false}"""
                 val newExample = """{"intent":"TEXT_CHAT","skillId":"","cleanArg":"","needsMemory":false}"""
                 var migrated = current.replace(oldExample, newExample)
+                migrated = migrated.replace("« 42 * 18 »", "une expression arithmétique explicite")
                 val antiCopyRule = "- Ne recopie JAMAIS un exemple du prompt dans ta réponse JSON. Les exemples servent uniquement à illustrer le format et ne sont jamais des demandes de l'utilisateur."
                 if (!migrated.contains(antiCopyRule)) {
                     migrated = migrated.replace(
