@@ -106,6 +106,25 @@ class SqliteKnowledgeRepositoriesTest {
     }
 
     @Test
+    fun oversizedRomeJsonFailsClosedBeforeTreeParsing() {
+        val connection = romeDatabase()
+        connection.createStatement().use { statement ->
+            statement.executeUpdate(
+                "UPDATE metiers SET contextes_json = '" + "x".repeat(1_025) + "' WHERE code_rome = 'M1805'"
+            )
+        }
+        val repository = SqliteRomeRepository(
+            SqliteReadOnlyDatabase(connection),
+            RomeRepositoryConfig(maximumJsonCharacters = 1_024)
+        )
+
+        assertFailsWith<IllegalArgumentException> {
+            repository.occupationByCode("M1805", Instant.parse("2026-12-11T12:00:00Z"))
+        }
+        connection.close()
+    }
+
+    @Test
     fun fileBackedReadOnlyOpenSupportsPathsWithSpacesAndRejectsWrites() {
         val directory = java.nio.file.Files.createTempDirectory("laya sqlite audit ")
         val path = directory.resolve("lexicon database.db")
