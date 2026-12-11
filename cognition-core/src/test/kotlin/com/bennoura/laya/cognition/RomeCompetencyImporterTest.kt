@@ -52,6 +52,10 @@ class RomeCompetencyImporterTest {
         assertTrue(mechanic.concept.definitions.getValue("fr").contains("Électricité automobile"))
         assertEquals(2, mechanic.competencies.size)
 
+        val conceptCodec = CanonicalCognitiveCodecs.forConcept()
+        val encodedConcept = conceptCodec.encode(mechanic.concept)
+        assertEquals(mechanic.concept, conceptCodec.decode(encodedConcept.json))
+
         mechanic.competencies.forEach { competency ->
             assertEquals(CompetencyApprovalStatus.DRAFT, competency.approvalStatus)
             assertEquals(CompetencyTestOutcome.NOT_RUN, competency.validationTests.single().outcome)
