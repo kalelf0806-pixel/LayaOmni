@@ -4,6 +4,7 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class CognitiveClaimComparatorTest {
@@ -22,37 +23,60 @@ class CognitiveClaimComparatorTest {
         measuredValue = 12.5, unit = "°C"
     )
 
-    private fun authority(source: CognitiveSource, group: String) = SourceAuthorityAssessment(
-        sourceId = source.id,
+    private fun authority(source: CognitiveSource, group: String, domain: String = "environment") =
+        SourceAuthorityAssessment(
+            sourceId = source.id,
+            domain = domain,
+            role = SourceAuthorityRole.PRIMARY,
+            independenceGroupId = group,
+            rationale = "Assessed for this domain and use case.",
+            assessedAt = now,
+            assessmentMethod = "documented-review-v1"
+        )
+
+    private fun claim(
+        evidence: List<ClaimEvidenceLink>,
+        status: EpistemicStatus = EpistemicStatus.HYPOTHESIS
+    ) = CognitiveClaim(
+        statement = "The measured condition is present.",
         domain = "environment",
-        role = SourceAuthorityRole.PRIMARY,
-        independenceGroupId = group,
-        rationale = "Assessed for this domain and use case.",
-        assessedAt = now,
-        assessmentMethod = "documented-review-v1"
+        status = status,
+        evidence = evidence
+    )
+
+    private fun compare(
+        claim: CognitiveClaim,
+        sources: Map<CognitiveId, CognitiveSource>,
+        evidence: Map<CognitiveId, CognitiveEvidence>,
+        authorities: Iterable<SourceAuthorityAssessment>,
+        freshness: Map<CognitiveId, FreshnessAssessment> = emptyMap()
+    ) = CognitiveClaimComparator.compare(
+        comparisonKey = "condition-X",
+        candidates = listOf(ClaimComparisonCandidate(claim, ClaimPosition.AFFIRMS)),
+        evidenceById = evidence,
+        sourcesById = sources,
+        authorityAssessments = authorities,
+        freshnessByClaimId = freshness,
+        assessedAt = now
     )
 
     @Test
     fun mirroredSourcesCountAsOneIndependentGroupAndRetainAuthorityAssessment() {
-        val claim = CognitiveClaim(
-            statement = "The measured condition is present.",
-            domain = "environment",
-            status = EpistemicStatus.CORROBORATED,
-            evidence = listOf(
+        val claim = claim(
+            listOf(
                 ClaimEvidenceLink(evidenceA.id, EvidenceRelation.SUPPORTS),
                 ClaimEvidenceLink(evidenceMirror.id, EvidenceRelation.SUPPORTS)
-            )
-        )
-        val report = CognitiveClaimComparator.compare(
-            comparisonKey = "condition-X",
-            candidates = listOf(ClaimComparisonCandidate(claim, ClaimPosition.AFFIRMS)),
-            evidenceById = listOf(evidenceA, evidenceMirror).associateBy { it.id },
-            sourcesById = listOf(sourceA, sourceMirror).associateBy { it.id },
-            authorityBySourceId = mapOf(
-                sourceA.id to authority(sourceA, "publisher-record-42"),
-                sourceMirror.id to authority(sourceMirror, "publisher-record-42")
             ),
-            assessedAt = now
+            EpistemicStatus.CORROBORATED
+        )
+        val report = compare(
+            claim,
+            listOf(sourceA, sourceMirror).associateBy { it.id },
+            listOf(evidenceA, evidenceMirror).associateBy { it.id },
+            listOf(
+                authority(sourceA, "publisher-record-42"),
+                authority(sourceMirror, "publisher-record-42")
+            )
         )
         val result = report.candidates.single()
         assertEquals(2, result.supportingEvidenceCount)
@@ -63,37 +87,21 @@ class CognitiveClaimComparatorTest {
 
     @Test
     fun independentEvidenceGroupsRemainDistinct() {
-        val claim = CognitiveClaim(
-            statement = "The measured condition is present.",
-            domain = "environment",
-            status = EpistemicStatus.CORROBORATED,
-            evidence = listOf(
+        val report = compare(
+            claim(listOf(
                 ClaimEvidenceLink(evidenceA.id, EvidenceRelation.SUPPORTS),
                 ClaimEvidenceLink(evidenceB.id, EvidenceRelation.SUPPORTS)
-            )
-        )
-        val report = CognitiveClaimComparator.compare(
-            comparisonKey = "condition-X",
-            candidates = listOf(ClaimComparisonCandidate(claim, ClaimPosition.AFFIRMS)),
-            evidenceById = listOf(evidenceA, evidenceB).associateBy { it.id },
-            sourcesById = listOf(sourceA, sourceB).associateBy { it.id },
-            authorityBySourceId = mapOf(
-                sourceA.id to authority(sourceA, "publisher-A"),
-                sourceB.id to authority(sourceB, "instrument-B")
-            ),
-            assessedAt = now
+            ), EpistemicStatus.CORROBORATED),
+            listOf(sourceA, sourceB).associateBy { it.id },
+            listOf(evidenceA, evidenceB).associateBy { it.id },
+            listOf(authority(sourceA, "publisher-A"), authority(sourceB, "instrument-B"))
         )
         assertEquals(2, report.candidates.single().independentSupportingSourceGroups.size)
     }
 
     @Test
     fun explicitlyOpposingClaimsAreFlaggedWithoutSelectingAWinner() {
-        val affirmative = CognitiveClaim(
-            statement = "Condition X is present.",
-            domain = "environment",
-            status = EpistemicStatus.HYPOTHESIS,
-            evidence = emptyList()
-        )
+        val affirmative = claim(emptyList())
         val negative = CognitiveClaim(
             statement = "Condition X is absent.",
             domain = "environment",
@@ -108,7 +116,7 @@ class CognitiveClaimComparatorTest {
             ),
             evidenceById = emptyMap(),
             sourcesById = emptyMap(),
-            authorityBySourceId = emptyMap(),
+            authorityAssessments = emptyList(),
             assessedAt = now
         )
         assertEquals(1, report.opposingPairs.size)
@@ -117,53 +125,165 @@ class CognitiveClaimComparatorTest {
     }
 
     @Test
-    fun missingEvidenceAndUnassessedSourcesRemainVisible() {
-        val missingId = CognitiveId.generate()
-        val claim = CognitiveClaim(
-            statement = "A claim with incomplete provenance.",
-            domain = "environment",
-            status = EpistemicStatus.OBSERVATION,
-            evidence = listOf(
-                ClaimEvidenceLink(missingId, EvidenceRelation.SUPPORTS),
-                ClaimEvidenceLink(evidenceA.id, EvidenceRelation.SUPPORTS)
-            )
-        )
-        val report = CognitiveClaimComparator.compare(
-            comparisonKey = "incomplete",
-            candidates = listOf(ClaimComparisonCandidate(claim, ClaimPosition.UNCLASSIFIED)),
-            evidenceById = mapOf(evidenceA.id to evidenceA),
-            sourcesById = emptyMap(),
-            authorityBySourceId = emptyMap(),
-            assessedAt = now
+    fun resolvedEvidenceIsCountedEvenWhenItsExistingSourceIsNotYetAssessed() {
+        val claim = claim(listOf(
+            ClaimEvidenceLink(evidenceA.id, EvidenceRelation.SUPPORTS),
+            ClaimEvidenceLink(evidenceA.id, EvidenceRelation.SUPPORTS),
+            ClaimEvidenceLink(evidenceB.id, EvidenceRelation.CONTRADICTS)
+        ))
+        val report = compare(
+            claim,
+            listOf(sourceA, sourceB).associateBy { it.id },
+            listOf(evidenceA, evidenceB).associateBy { it.id },
+            emptyList()
         )
         val result = report.candidates.single()
+        assertEquals(2, result.supportingEvidenceCount)
+        assertEquals(1, result.contradictingEvidenceCount)
+        assertEquals(setOf(sourceA.id, sourceB.id), result.unassessedSourceIds)
+        assertTrue(result.independentSupportingSourceGroups.isEmpty())
+        assertTrue(result.independentContradictingSourceGroups.isEmpty())
+    }
+
+    @Test
+    fun missingEvidenceAndMissingSourceAreReportedSeparatelyFromUnassessedSources() {
+        val missingEvidenceId = CognitiveId.generate()
+        val missingSourceId = CognitiveId.generate()
+        val evidenceWithMissingSource = CognitiveEvidence(
+            sourceId = missingSourceId,
+            kind = EvidenceKind.EXCERPT,
+            locator = "orphaned-source",
+            content = "Evidence whose source record is absent"
+        )
+        val report = compare(
+            claim(listOf(
+                ClaimEvidenceLink(missingEvidenceId, EvidenceRelation.SUPPORTS),
+                ClaimEvidenceLink(evidenceWithMissingSource.id, EvidenceRelation.SUPPORTS),
+                ClaimEvidenceLink(evidenceA.id, EvidenceRelation.SUPPORTS)
+            )),
+            mapOf(sourceA.id to sourceA),
+            mapOf(evidenceWithMissingSource.id to evidenceWithMissingSource, evidenceA.id to evidenceA),
+            emptyList()
+        )
+        val result = report.candidates.single()
+        assertEquals(setOf(missingEvidenceId), result.missingEvidenceIds)
+        assertEquals(setOf(missingSourceId), result.missingSourceIds)
+        assertEquals(setOf(sourceA.id), result.unassessedSourceIds)
+        assertEquals(2, result.supportingEvidenceCount)
         assertTrue(result.hasMissingEvidence)
+        assertTrue(result.hasMissingSources)
         assertTrue(result.hasUnassessedSources)
-        assertFalse(result.independentSupportingSourceGroups.isNotEmpty())
+        assertTrue(report.notes.any { it.contains("sources that could not be found") })
+    }
+
+    @Test
+    fun authorityAssessmentsForDifferentDomainsDoNotCollide() {
+        val medicine = authority(sourceA, "medical-primary", "medicine")
+        val environment = authority(sourceA, "environment-secondary", "environment").copy(
+            role = SourceAuthorityRole.SECONDARY
+        )
+        val report = compare(
+            claim(listOf(ClaimEvidenceLink(evidenceA.id, EvidenceRelation.SUPPORTS))),
+            mapOf(sourceA.id to sourceA),
+            mapOf(evidenceA.id to evidenceA),
+            listOf(medicine, environment)
+        )
+        val result = report.candidates.single()
+        assertEquals(listOf(environment), result.applicableSourceAuthority)
+        assertEquals(setOf("environment-secondary"), result.independentSupportingSourceGroups)
+    }
+
+    @Test
+    fun rejectsDuplicateAuthorityAssessmentForSameSourceAndDomain() {
+        val assessment = authority(sourceA, "group-a")
+        assertFailsWith<IllegalArgumentException> {
+            compare(
+                claim(listOf(ClaimEvidenceLink(evidenceA.id, EvidenceRelation.SUPPORTS))),
+                mapOf(sourceA.id to sourceA),
+                mapOf(evidenceA.id to evidenceA),
+                listOf(assessment, assessment.copy(independenceGroupId = "group-b"))
+            )
+        }
+    }
+
+    @Test
+    fun rejectsFreshnessMapKeyThatDoesNotMatchItsSubjectId() {
+        val claim = claim(emptyList())
+        val mismatched = FreshnessAssessment(
+            subjectId = CognitiveId.generate(),
+            status = InformationFreshness.VALIDITY_EXPIRED,
+            assessedAt = now,
+            basisAt = now,
+            explanation = "Expired."
+        )
+        assertFailsWith<IllegalArgumentException> {
+            compare(claim, emptyMap(), emptyMap(), emptyList(), mapOf(claim.id to mismatched))
+        }
+    }
+
+    @Test
+    fun notesExpiredSupersededAndUnknownFreshnessWithoutChangingComparisonOutcome() {
+        val expiredClaim = claim(emptyList())
+        val unknownClaim = CognitiveClaim(
+            statement = "A second proposition.",
+            domain = "environment",
+            status = EpistemicStatus.HYPOTHESIS,
+            evidence = emptyList()
+        )
+        val expired = FreshnessAssessment(
+            subjectId = expiredClaim.id,
+            status = InformationFreshness.SUPERSEDED,
+            assessedAt = now,
+            basisAt = now,
+            explanation = "Superseded."
+        )
+        val unknown = FreshnessAssessment(
+            subjectId = unknownClaim.id,
+            status = InformationFreshness.FRESHNESS_UNKNOWN,
+            assessedAt = now,
+            basisAt = null,
+            explanation = "Temporal anomaly."
+        )
+        val report = CognitiveClaimComparator.compare(
+            comparisonKey = "condition-X",
+            candidates = listOf(
+                ClaimComparisonCandidate(expiredClaim, ClaimPosition.AFFIRMS),
+                ClaimComparisonCandidate(unknownClaim, ClaimPosition.DENIES)
+            ),
+            evidenceById = emptyMap(),
+            sourcesById = emptyMap(),
+            authorityAssessments = emptyList(),
+            freshnessByClaimId = mapOf(expiredClaim.id to expired, unknownClaim.id to unknown),
+            assessedAt = now
+        )
+        assertTrue(report.notes.any { it.contains("expired or superseded") })
+        assertTrue(report.notes.any { it.contains("Freshness is unknown") })
+        assertEquals(1, report.opposingPairs.size)
+        assertEquals(InformationFreshness.SUPERSEDED, report.candidates[0].freshness?.status)
     }
 
     @Test
     fun rejectsCandidatesFromDifferentDomainsAndDuplicateClaims() {
-        val first = CognitiveClaim(
-            statement = "First.", domain = "environment",
-            status = EpistemicStatus.HYPOTHESIS, evidence = emptyList()
-        )
+        val first = claim(emptyList())
         val second = CognitiveClaim(
-            statement = "Second.", domain = "medicine",
-            status = EpistemicStatus.HYPOTHESIS, evidence = emptyList()
+            statement = "Second.",
+            domain = "medicine",
+            status = EpistemicStatus.HYPOTHESIS,
+            evidence = emptyList()
         )
-        fun compare(candidates: List<ClaimComparisonCandidate>) =
+        fun compareCandidates(candidates: List<ClaimComparisonCandidate>) =
             CognitiveClaimComparator.compare(
-                "explicit-group", candidates, emptyMap(), emptyMap(), emptyMap(), assessedAt = now
+                "explicit-group", candidates, emptyMap(), emptyMap(),
+                emptyList(), assessedAt = now
             )
-        kotlin.test.assertFailsWith<IllegalArgumentException> {
-            compare(listOf(
+        assertFailsWith<IllegalArgumentException> {
+            compareCandidates(listOf(
                 ClaimComparisonCandidate(first, ClaimPosition.AFFIRMS),
                 ClaimComparisonCandidate(second, ClaimPosition.DENIES)
             ))
         }
-        kotlin.test.assertFailsWith<IllegalArgumentException> {
-            compare(listOf(
+        assertFailsWith<IllegalArgumentException> {
+            compareCandidates(listOf(
                 ClaimComparisonCandidate(first, ClaimPosition.AFFIRMS),
                 ClaimComparisonCandidate(first, ClaimPosition.DENIES)
             ))
