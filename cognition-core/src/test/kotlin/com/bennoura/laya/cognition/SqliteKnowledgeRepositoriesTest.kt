@@ -69,6 +69,7 @@ class SqliteKnowledgeRepositoriesTest {
         assertEquals("Développeur / Développeuse informatique", first.concept.labels.getValue("fr"))
         assertTrue(first.concept.externalUris.getValue("rome").startsWith("urn:rome:v463:"))
         assertTrue(first.concept.definitions.getValue("fr").contains("Transition numérique"))
+        assertTrue(first.concept.definitions.getValue("fr").contains("Algorithmique"))
 
         val competency = first.competencies.single()
         assertEquals("Programmer une application", competency.name)
