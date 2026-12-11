@@ -7,6 +7,7 @@ on:
       - cognitive-memory-audit-v1
     paths:
       - "cognition-core/**"
+      - "safety-core/**"
       - "gradle/**"
       - "settings.gradle.kts"
       - "build.gradle.kts"
@@ -37,5 +38,5 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
-      - name: Run platform-independent cognitive tests
-        run: gradle :cognition-core:test --no-daemon --stacktrace
+      - name: Run platform-independent cognitive and safety tests
+        run: gradle :cognition-core:test :safety-core:test --no-daemon --stacktrace
