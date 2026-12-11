@@ -1,3 +1,5 @@
+@file:kotlinx.serialization.UseSerializers(com.bennoura.laya.cognition.InstantIso8601Serializer::class)
+
 package com.bennoura.laya.cognition
 
 import kotlinx.serialization.Serializable
