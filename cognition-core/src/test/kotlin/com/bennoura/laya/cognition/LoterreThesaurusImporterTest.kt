@@ -132,8 +132,8 @@ class LoterreThesaurusImporterTest {
         val first = realImporter.importGraph(json, recordedAt)
         val second = realImporter.importGraph(json, recordedAt)
 
-        assertEquals(4, first.sourceNodeCount)
-        assertEquals(0, first.ignoredNonConceptNodeCount)
+        assertEquals(5, first.sourceNodeCount)
+        assertEquals(1, first.ignoredNonConceptNodeCount)
         assertEquals(4, first.concepts.size)
         assertEquals(first.concepts, second.concepts)
         assertEquals(first.relations, second.relations)
