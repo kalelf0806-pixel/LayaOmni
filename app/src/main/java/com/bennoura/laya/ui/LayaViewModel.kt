@@ -839,7 +839,19 @@ $transcript"""
                     _chat.update { (it + reply).takeLast(40) }
                 } else {
                     _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Décision sémantique..."
-                    val routable = if (atts.isEmpty()) allSkills.value.filter { it.isNative || it.isDynamic }.map { RoutableToolSpec(it.id, it.name, it.description) } else emptyList()
+                    val routable = if (atts.isEmpty()) {
+                        val catalogTools = allSkills.value.filter { it.isNative || it.isDynamic }
+                            .map { RoutableToolSpec(it.id, it.name, it.description) }
+                        // Always expose the optional offline CogMemo corpus to semantic routing;
+                        // the model selects it only when the request concerns cognitive science,
+                        // memory architecture, SOAR or CogMemo concepts.
+                        if (catalogTools.any { it.id == "cognition_ref" }) catalogTools
+                        else catalogTools + RoutableToolSpec(
+                            "cognition_ref",
+                            "Référentiel CogMemo & SOAR",
+                            "Recherche documentaire locale en lecture seule sur les sciences cognitives, l’architecture de mémoire, SOAR et les concepts CogMemo dans cognition_ref.db."
+                        )
+                    } else emptyList()
                     val decisionStep = c.eventStream.beginStep(CognitivePhase.DECISION, "Passe 1 : Décision sémantique", query.take(100))
                     refreshCognitiveFlows()
                     val recentCtx = history.takeLast(2).joinToString("\n") { "${it.role}: ${it.text.take(300)}" }
