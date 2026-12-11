@@ -10,11 +10,11 @@ import java.util.UUID
  * Existing MemoryTrace identifiers are not converted implicitly.
  */
 @JvmInline
-value class CognitiveId private constructor(val value: String) {
-    companion object {
+public value class CognitiveId private constructor(val value: String) {
+    public companion object {
         fun generate(): CognitiveId = CognitiveId(UUID.randomUUID().toString())
 
-        fun parse(raw: String): CognitiveId {
+        fun parse(raw: String): CognitiveId CognitiveId {
             val normalized = raw.trim().lowercase(Locale.ROOT)
             require(normalized.isNotEmpty()) { "CognitiveId must not be blank" }
             val parsed = UUID.fromString(normalized)
@@ -23,5 +23,5 @@ value class CognitiveId private constructor(val value: String) {
         }
     }
 
-    override fun toString(): String = value
+    public public override fun toString(): String String = value
 }
