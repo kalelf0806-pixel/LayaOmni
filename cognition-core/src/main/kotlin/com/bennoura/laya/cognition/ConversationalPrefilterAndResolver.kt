@@ -23,6 +23,9 @@ public class ConversationalPrefilterEngine(
         evaluatedAt: Instant
     ): ConversationalPrefilterResult {
         require(text.isNotBlank()) { "A conversational turn cannot be blank" }
+        require(text.length <= config.maximumInputCharacters) {
+            "Conversational turn exceeds the configured character limit of " + config.maximumInputCharacters
+        }
         // Preserve diacritics for exact indexed Lexique lookups; deaccent only for policy matching.
         val normalized = LexicalTokenPolicy.normalize(text)
         val surfaceText = text.lowercase(java.util.Locale.ROOT).replace('’', '\'')
