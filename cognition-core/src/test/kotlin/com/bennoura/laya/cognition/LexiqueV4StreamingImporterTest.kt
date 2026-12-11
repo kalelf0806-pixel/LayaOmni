@@ -10,6 +10,18 @@ class LexiqueV4StreamingImporterTest {
     private val importer = LexiqueV4StreamingImporter()
 
     @Test
+    fun sharedPrimitiveVocabularyFindsCompoundPhrasesAndAccents() {
+        val projections = LexicalPrimitiveVocabulary.projectAllInText(
+            "Placer la pièce au-dessus du support, à gauche du maximum."
+        )
+        assertEquals(
+            setOf("ABOVE", "LEFT_OF", "MAX"),
+            projections.map { it.primitiveId }.toSet()
+        )
+        assertEquals("BELOW", LexicalPrimitiveVocabulary.project("en dessous de")?.primitiveId)
+    }
+
+    @Test
     fun lazilyImportsSpatialAndMathematicalProjectionsAndLatinGreekRoots() {
         val lines = sequenceOf(
             "forme\tlemme\tcgram\ttype_racine\tracine\tetymologie",
