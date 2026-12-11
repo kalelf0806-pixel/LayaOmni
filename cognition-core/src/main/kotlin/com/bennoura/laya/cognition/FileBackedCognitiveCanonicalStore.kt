@@ -1,0 +1,203 @@
+package com.bennoura.laya.cognition
+
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.nio.channels.FileChannel
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.util.HexFormat
+
+/**
+ * Durable JVM file adapter. The supplied directory must be dedicated to the canonical
+ * cognitive store and must not be the legacy vault/Room database directory.
+ *
+ * Every commit serializes a complete validated snapshot to a sibling temporary file,
+ * forces it to stable storage, then atomically replaces the store file. No legacy files
+ * are opened or modified by this adapter.
+ */
+public class FileBackedCognitiveCanonicalStore(
+    private val storeFile: Path,
+    private val codecs: CanonicalCodecRegistry,
+    private val accessController: CanonicalStoreAccessController
+) : CognitiveCanonicalStore {
+    private val lock: Any = Any()
+    private var delegate: InMemoryTransactionalCognitiveCanonicalStore = newEmptyStore()
+
+    init {
+        require(storeFile.fileName != null)
+        Files.createDirectories(storeFile.toAbsolutePath().parent)
+        if (Files.exists(storeFile)) {
+            val backup = readSnapshot(storeFile)
+            delegate.restoreBackup(backup)
+        }
+    }
+
+    override fun <T> transaction(block: CognitiveCanonicalTransaction.() -> T): T = synchronized(lock) {
+        val candidate = newEmptyStore()
+        candidate.restoreBackup(delegate.exportBackup(java.time.Instant.EPOCH))
+        val result = candidate.transaction {
+            val guarded = GuardedTransaction(this, accessController)
+            guarded.block()
+        }
+        val snapshot = candidate.exportBackup(java.time.Instant.EPOCH)
+        persist(snapshot)
+        delegate = candidate
+        result
+    }
+
+    override fun <T : Any> read(id: CognitiveId, codec: CanonicalCognitiveCodec<T>): T? =
+        synchronized(lock) { delegate.read(id, codec) }
+
+    override fun exportBackup(createdAt: java.time.Instant): CanonicalBackup =
+        synchronized(lock) { delegate.exportBackup(createdAt) }
+
+    override fun restoreBackup(backup: CanonicalBackup): Unit = synchronized(lock) {
+        accessController.requireAuthorized(CanonicalStoreAction.RESTORE_BACKUP)
+        val candidate = newEmptyStore()
+        candidate.restoreBackup(backup)
+        persist(backup)
+        delegate = candidate
+    }
+
+    private fun newEmptyStore(): InMemoryTransactionalCognitiveCanonicalStore =
+        InMemoryTransactionalCognitiveCanonicalStore(codecs, CanonicalStoreAccessController { })
+
+    private fun persist(backup: CanonicalBackup): Unit {
+        val absolute = storeFile.toAbsolutePath()
+        val parent = absolute.parent
+        Files.createDirectories(parent)
+        val temp = Files.createTempFile(parent, absolute.fileName.toString(), ".pending")
+        try {
+            DataOutputStream(BufferedOutputStream(Files.newOutputStream(
+                temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING
+            ))).use { out ->
+                out.writeInt(MAGIC)
+                out.writeInt(VERSION)
+                out.writeUTF(backup.createdAt.toString())
+                val keys = backup.records.keys.sortedWith(compareBy<CanonicalRecordKey>({ it.objectType }, { it.recordId.value }))
+                out.writeInt(keys.size)
+                keys.forEach { key ->
+                    out.writeUTF(key.objectType)
+                    out.writeUTF(key.recordId.value)
+                    out.writeUTF(backup.records.getValue(key))
+                    out.writeUTF(backup.recordFingerprints.getValue(key))
+                }
+                val invalidations = backup.invalidations.sortedWith(compareBy<ProjectionInvalidation>({ it.subjectId.value }, { it.markedAt }))
+                out.writeInt(invalidations.size)
+                invalidations.forEach { out.writeUTF(it.subjectId.value); out.writeUTF(it.markedAt.toString()) }
+                out.writeInt(backup.auditEntries.size)
+                backup.auditEntries.sortedBy { it.auditId.value }.forEach {
+                    out.writeUTF(it.auditId.value); out.writeUTF(it.erasedAt.toString()); out.writeUTF(it.reason.name)
+                }
+                out.writeUTF(backup.manifestSha256)
+                out.flush()
+            }
+            FileChannel.open(temp, StandardOpenOption.WRITE).use { it.force(true) }
+            try {
+                Files.move(temp, absolute, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (unsupported: java.nio.file.AtomicMoveNotSupportedException) {
+                throw IllegalStateException("Atomic replacement is required for canonical persistence", unsupported)
+            }
+            runCatching {
+                FileChannel.open(parent, StandardOpenOption.READ).use { it.force(true) }
+            }
+        } finally {
+            Files.deleteIfExists(temp)
+        }
+    }
+
+    private fun readSnapshot(path: Path): CanonicalBackup {
+        try {
+            DataInputStream(BufferedInputStream(Files.newInputStream(path, StandardOpenOption.READ))).use { input ->
+                if (input.readInt() != MAGIC || input.readInt() != VERSION) {
+                    throw CanonicalStoreIntegrityException("Unsupported canonical store file format")
+                }
+                val createdAt = java.time.Instant.parse(input.readUTF())
+                val count = input.readInt()
+                if (count < 0 || count > MAX_ENTRIES) throw CanonicalStoreIntegrityException("Invalid canonical record count")
+                val records = linkedMapOf<CanonicalRecordKey, String>()
+                val fingerprints = linkedMapOf<CanonicalRecordKey, String>()
+                repeat(count) {
+                    val key = CanonicalRecordKey(input.readUTF(), CognitiveId.parse(input.readUTF()))
+                    if (records.put(key, input.readUTF()) != null) throw CanonicalStoreIntegrityException("Duplicate canonical record key")
+                    fingerprints[key] = input.readUTF()
+                }
+                val invalidationCount = input.readInt()
+                if (invalidationCount < 0 || invalidationCount > MAX_ENTRIES) throw CanonicalStoreIntegrityException("Invalid invalidation count")
+                val invalidations = linkedSetOf<ProjectionInvalidation>()
+                repeat(invalidationCount) { invalidations += ProjectionInvalidation(CognitiveId.parse(input.readUTF()), java.time.Instant.parse(input.readUTF())) }
+                val auditCount = input.readInt()
+                if (auditCount < 0 || auditCount > MAX_ENTRIES) throw CanonicalStoreIntegrityException("Invalid audit count")
+                val audits = mutableListOf<AnonymousErasureAuditEntry>()
+                repeat(auditCount) {
+                    audits += AnonymousErasureAuditEntry(
+                        CognitiveId.parse(input.readUTF()), java.time.Instant.parse(input.readUTF()),
+                        CanonicalErasureReason.valueOf(input.readUTF())
+                    )
+                }
+                val manifest = input.readUTF()
+                if (input.read() != -1) throw CanonicalStoreIntegrityException("Trailing bytes in canonical store")
+                if (records.keys != fingerprints.keys) throw CanonicalStoreIntegrityException("Fingerprint index mismatch")
+                records.forEach { (key, value) ->
+                    val actual = sha256(value)
+                    if (!MessageDigest.isEqual(actual.toByteArray(), fingerprints.getValue(key).toByteArray())) {
+                        throw CanonicalStoreIntegrityException("On-disk record fingerprint mismatch")
+                    }
+                }
+                return CanonicalBackup(createdAt, records, fingerprints, invalidations, audits, manifest)
+            }
+        } catch (failure: CanonicalStoreIntegrityException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw CanonicalStoreIntegrityException("Cannot read canonical store file", failure)
+        }
+    }
+
+    private class GuardedTransaction(
+        private val delegate: CognitiveCanonicalTransaction,
+        private val access: CanonicalStoreAccessController
+    ) : CognitiveCanonicalTransaction {
+        override fun <T : Any> put(id: CognitiveId, codec: CanonicalCognitiveCodec<T>, value: T) {
+            access.requireAuthorized(CanonicalStoreAction.WRITE); delegate.put(id, codec, value)
+        }
+        override fun <T : Any> read(id: CognitiveId, codec: CanonicalCognitiveCodec<T>): T? {
+            access.requireAuthorized(CanonicalStoreAction.READ); return delegate.read(id, codec)
+        }
+        override fun <T : Any> readAll(codec: CanonicalCognitiveCodec<T>): List<T> {
+            access.requireAuthorized(CanonicalStoreAction.READ); return delegate.readAll(codec)
+        }
+        override fun <T : Any> replaceWithRevision(id: CognitiveId, codec: CanonicalCognitiveCodec<T>, value: T, revision: CognitiveRevision) {
+            access.requireAuthorized(CanonicalStoreAction.WRITE); delegate.replaceWithRevision(id, codec, value, revision)
+        }
+        override fun appendRevision(revision: CognitiveRevision) {
+            access.requireAuthorized(CanonicalStoreAction.WRITE); delegate.appendRevision(revision)
+        }
+        override fun erase(subjectId: CognitiveId, ownedRecordIds: Set<CognitiveId>, erasedAt: java.time.Instant, reason: CanonicalErasureReason): CanonicalErasureResult {
+            access.requireAuthorized(CanonicalStoreAction.ERASE); return delegate.erase(subjectId, ownedRecordIds, erasedAt, reason)
+        }
+        override fun pendingProjectionInvalidations(): Set<ProjectionInvalidation> {
+            access.requireAuthorized(CanonicalStoreAction.READ); return delegate.pendingProjectionInvalidations()
+        }
+        override fun auditEntries(): List<AnonymousErasureAuditEntry> {
+            access.requireAuthorized(CanonicalStoreAction.READ); return delegate.auditEntries()
+        }
+        override fun acknowledgeProjectionInvalidation(subjectId: CognitiveId) {
+            access.requireAuthorized(CanonicalStoreAction.PURGE_PROJECTION); delegate.acknowledgeProjectionInvalidation(subjectId)
+        }
+    }
+
+    private companion object {
+        const val MAGIC: Int = 0x4C415943
+        const val VERSION: Int = 1
+        const val MAX_ENTRIES: Int = 10_000_000
+        fun sha256(value: String): String = HexFormat.of().formatHex(
+            MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8))
+        )
+    }
+}
