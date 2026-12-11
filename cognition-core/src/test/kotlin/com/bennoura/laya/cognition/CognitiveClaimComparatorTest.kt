@@ -128,7 +128,7 @@ class CognitiveClaimComparatorTest {
     fun resolvedEvidenceIsCountedEvenWhenItsExistingSourceIsNotYetAssessed() {
         val claim = claim(listOf(
             ClaimEvidenceLink(evidenceA.id, EvidenceRelation.SUPPORTS),
-            ClaimEvidenceLink(evidenceA.id, EvidenceRelation.SUPPORTS),
+            ClaimEvidenceLink(evidenceMirror.id, EvidenceRelation.SUPPORTS),
             ClaimEvidenceLink(evidenceB.id, EvidenceRelation.CONTRADICTS)
         ))
         val report = compare(
