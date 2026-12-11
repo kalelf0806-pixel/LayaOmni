@@ -28,6 +28,14 @@ public data class RomeImportReport(
     public val malformedRecords: Int
 )
 
+/** Single-pass lazy stream for large delimited ROME exports. */
+public class RomeImportStream internal constructor(
+    public val records: Sequence<RomeImportedOccupation>,
+    private val reportProvider: () -> RomeImportReport
+) {
+    public fun report(): RomeImportReport = reportProvider()
+}
+
 /** Materialized domain output; source files themselves are never copied into the repository. */
 public data class RomeImportResult(
     public val occupations: List<RomeImportedOccupation>,
