@@ -125,10 +125,10 @@ public class CognitiveCanonicalStoreTest {
     @Test
     public fun revisionsMustBeAppendOnlyAndExactlySequential(): Unit {
         val store = newStore()
-        val value = claim()
+        val value = CognitiveSource(kind = CognitiveSourceKind.DOCUMENT, locator = "synthetic://revision-ledger")
         val first = revision(value.id, 1)
         store.transaction {
-            put(value.id, claimCodec, value)
+            put(value.id, sourceCodec, value)
             appendRevision(first)
         }
 
@@ -145,6 +145,44 @@ public class CognitiveCanonicalStoreTest {
         assertFailsWith<IllegalArgumentException> {
             store.transaction { appendRevision(second) }
         }
+    }
+
+    @Test
+    public fun versionedRecordsRequireAtomicReplacementForSubsequentRevisions(): Unit {
+        val store = newStore()
+        val original = claim("Versioned current record")
+        val first = revision(original.id, 1)
+        store.transaction {
+            put(original.id, claimCodec, original)
+            appendRevision(first)
+        }
+
+        val second = revision(original.id, 2, first.id)
+        assertFailsWith<IllegalArgumentException> {
+            store.transaction { appendRevision(second) }
+        }
+        assertEquals(original, store.read(original.id, claimCodec))
+        assertEquals(listOf(first), store.readAllForTest(revisionCodec).sortedBy { it.revisionNumber })
+
+        val updated = original.copy(statement = "Updated atomically", revision = 2)
+        store.transaction {
+            replaceWithRevision(original.id, claimCodec, updated, second)
+        }
+        assertEquals(updated, store.read(original.id, claimCodec))
+        assertEquals(
+            listOf(first, second),
+            store.readAllForTest(revisionCodec).sortedBy { it.revisionNumber }
+        )
+    }
+
+    @Test
+    public fun putRejectsVersionedRecordsThatDoNotStartAtRevisionOne(): Unit {
+        val store = newStore()
+        val invalid = claim("Invalid initial revision").copy(revision = 2)
+        assertFailsWith<IllegalArgumentException> {
+            store.transaction { put(invalid.id, claimCodec, invalid) }
+        }
+        assertTrue(store.exportBackup(now).records.isEmpty())
     }
 
     @Test
