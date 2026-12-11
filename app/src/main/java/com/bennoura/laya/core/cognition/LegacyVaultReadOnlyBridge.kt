@@ -88,7 +88,10 @@ public class LegacyVaultReadOnlyBridge(
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().joinToString("") { byte ->\n            val value = byte.toInt() and 0xff\n            HEX_DIGITS[value ushr 4].toString() + HEX_DIGITS[value and 0x0f]\n        }
+        return digest.digest().joinToString("") { byte ->
+            val value = byte.toInt() and 0xff
+            HEX_DIGITS[value ushr 4].toString() + HEX_DIGITS[value and 0x0f]
+        }
     }
 
     private companion object {
