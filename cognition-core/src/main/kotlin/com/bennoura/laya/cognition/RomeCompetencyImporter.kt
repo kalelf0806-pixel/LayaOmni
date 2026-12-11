@@ -204,11 +204,11 @@ public class RomeCompetencyImporter(
         require(title.isNotBlank() && definition.isNotBlank()) { "ROME title and definition are required" }
         val uri = config.occupationBaseUri.trimEnd('/') + "/" +
             URLEncoder.encode(code, StandardCharsets.UTF_8).replace("+", "%20")
-        val conceptId = stableId("rome:occupation:$code")
+        val conceptId = stableId("rome:${config.taxonomyVersion}:occupation:$code")
         val concept = CognitiveConcept(
             id = conceptId,
-            labels = mapOf("fr" to title.trim()),
-            definitions = mapOf("fr" to definition.trim()),
+            labels = mapOf(config.languageTag to title.trim()),
+            definitions = mapOf(config.languageTag to definition.trim()),
             externalUris = mapOf("rome" to uri)
         )
         val distinctSkills = skills.filter { it.name.isNotBlank() }
@@ -216,7 +216,7 @@ public class RomeCompetencyImporter(
             .sortedBy { it.name }
         val competencies = distinctSkills.map { skill ->
             RomeDraftCompetencyFactory.create(
-                id = stableId("rome:competency:$code:${skill.name}"),
+                id = stableId("rome:${config.taxonomyVersion}:competency:$code:${skill.name}"),
                 name = skill.name,
                 domain = "ROME:$code",
                 description = skill.description,
@@ -230,7 +230,7 @@ public class RomeCompetencyImporter(
         }
         // Theoretical knowledge is retained as descriptive context, not converted into executable steps.
         val enrichedConcept = if (knowledge.isEmpty()) concept else concept.copy(
-            definitions = mapOf("fr" to (definition.trim() + "\nSavoirs associés : " + knowledge.joinToString("; ")))
+            definitions = mapOf(config.languageTag to (definition.trim() + "\n" + config.knowledgeMetadataPrefix + " " + knowledge.joinToString("; ")))
         )
         return RomeImportedOccupation(code, enrichedConcept, competencies)
     }
