@@ -147,15 +147,23 @@ class UnifiedAiRouter(
         keyIndex: Int,
         systemInstruction: String = "",
         temperature: Double = 0.2
-    ): Result<RouterResponse> = generate(
-        prompt = prompt,
-        systemInstruction = systemInstruction,
-        mode = AiMode.HIGH_QUALITY,
-        temperature = temperature,
-        allowLocalFallback = false,
-        pinnedKeyIndex = keyIndex,
-        pinnedModelId = modelId
-    )
+    ): Result<RouterResponse> {
+        if (vault.getExecutionMode() == ExecutionMode.LOCAL_ONLY) {
+            return Result.failure(IllegalStateException("Le débat multi-clés Gemini est indisponible en mode Local uniquement."))
+        }
+        if (modelId.isBlank() || keyIndex !in vault.getGeminiApiKeys().indices) {
+            return Result.failure(IllegalArgumentException("Modèle commun ou index de clé Gemini invalide."))
+        }
+        return generate(
+            prompt = prompt,
+            systemInstruction = systemInstruction,
+            mode = AiMode.HIGH_QUALITY,
+            temperature = temperature,
+            allowLocalFallback = false,
+            pinnedKeyIndex = keyIndex,
+            pinnedModelId = modelId
+        )
+    }
 
     suspend fun generate(
         prompt: String,
