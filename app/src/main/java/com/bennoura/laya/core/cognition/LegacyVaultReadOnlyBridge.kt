@@ -41,8 +41,10 @@ public class LegacyVaultReadOnlyBridge(
         val before = listOf(databaseFile, journalFile, embeddingsFile).associateWith(::fingerprint)
         val rows = driver.open(databaseFile.absolutePath, SQLITE_OPEN_READONLY).use { connection ->
             connection.prepare(
-                """SELECT rowid, trace_id, created_at, domaine, entites, mots_cles,
-                    liens_assoc, statut, valence, source_ref, contenu
+                """SELECT rowid, COALESCE(trace_id, ''), COALESCE(created_at, ''),
+                    COALESCE(domaine, ''), COALESCE(entites, ''), COALESCE(mots_cles, ''),
+                    COALESCE(liens_assoc, ''), COALESCE(statut, ''), COALESCE(valence, '3'),
+                    COALESCE(source_ref, ''), COALESCE(contenu, '')
                    FROM memory_fts ORDER BY rowid ASC LIMIT ?""".trimIndent()
             ).use { statement ->
                 statement.bindLong(1, limit.toLong())
