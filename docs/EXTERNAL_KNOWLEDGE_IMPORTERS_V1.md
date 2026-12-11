@@ -3,6 +3,8 @@
 ## ROME occupation and competency import
 
 `RomeCompetencyImporter` accepts a JSON array/object export or a header-first CSV/TSV sequence.
+For large delimited exports, `streamDelimited` exposes a single-pass lazy sequence and
+progressive report; `importDelimited` is a convenience materializer built on that stream.
 The stable occupation concept ID is derived from the normalized ROME code, and
 `externalUris["rome"]` points to the France Travail Metierscope occupation page.
 Each imported savoir-faire becomes a `CognitiveCompetency` linked through
