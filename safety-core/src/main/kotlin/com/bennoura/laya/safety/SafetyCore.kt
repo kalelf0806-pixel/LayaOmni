@@ -247,10 +247,8 @@ public class SafetyCoreEvaluator(
         if (envelope.sessionId != session.sessionId) {
             return SafetyDecision.Denied(DenialReason.SESSION_MISMATCH)
         }
-        if (!replayGuard.accept(envelope.sessionId, envelope.sequenceNumber)) {
-            return SafetyDecision.Denied(DenialReason.REPLAYED_SEQUENCE)
-        }
-
+        // Authenticate the heartbeat before allowing an untrusted envelope to
+        // advance the persistent anti-replay sequence for this session.
         val heartbeat = envelope.heartbeat
             ?: return SafetyDecision.Denied(DenialReason.INVALID_HEARTBEAT)
         if (heartbeat.sessionId != session.sessionId ||
@@ -259,6 +257,10 @@ public class SafetyCoreEvaluator(
             now.isBefore(heartbeat.issuedAt) || !now.isBefore(heartbeat.validUntil) ||
             !heartbeatVerifier.verify(heartbeat, session, now)
         ) return SafetyDecision.Denied(DenialReason.INVALID_HEARTBEAT)
+
+        if (!replayGuard.accept(envelope.sessionId, envelope.sequenceNumber)) {
+            return SafetyDecision.Denied(DenialReason.REPLAYED_SEQUENCE)
+        }
 
         val evidence = envelope.evidence ?: return triggerSafeState(
             SafeStateReason.MISSING_EVIDENCE, now, envelope.proposal.proposalId
