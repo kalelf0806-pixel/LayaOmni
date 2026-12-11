@@ -65,10 +65,7 @@ class StorageGuard(context: Context) {
             base.mkdirs()
             listOf(
                 "Chat",
-                "Images",
-                "Videos",
                 "Audio",
-                "Studio",
                 "Keys",
                 "Science/Recherches",
                 "Science/Medical",
@@ -127,9 +124,6 @@ class StorageGuard(context: Context) {
     val configTxtFile: File get() = legacyConfigTxtFile
 
     val chatDir: File get() = dir("Chat")
-    val imagesDir: File get() = dir("Images")
-    val videosDir: File get() = dir("Videos")
-    val studioDir: File get() = dir("Studio")
     val audioDir: File get() = dir("Audio")
 
     /** Canal d'import UNIQUEMENT : les clés y sont chiffrées puis effacées. */
@@ -311,11 +305,6 @@ class StorageGuard(context: Context) {
         return readExternalPrompt("decision_schema.json")
     }
 
-    /** Lecture stricte du prompt de traduction visuelle. */
-    fun readVisualTranslatePrompt(): String = readExternalPrompt("visual_translate.md")
-
-    /** Lecture stricte du prompt TikTok Studio. */
-
     /** Lecture stricte du prompt de l'entonnoir de clarification. */
     fun readClarificationFunnelPrompt(): String = readExternalPrompt("clarification_funnel.md")
 
@@ -381,7 +370,7 @@ class StorageGuard(context: Context) {
     fun inspectSubfolders(): List<FolderStats> {
         val root = rootDir()
         return listOf(
-            "Chat", "Images", "Videos", "Audio", "Studio", "Keys",
+            "Chat", "Audio", "Keys",
             "Science", "Skills", "Memoire", "Unzipped", "Temp", "System", "Sandbox"
         ).map { sub ->
             val f = File(root, sub)
