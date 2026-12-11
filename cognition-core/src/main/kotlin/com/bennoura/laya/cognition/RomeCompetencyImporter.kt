@@ -116,7 +116,11 @@ public class RomeCompetencyImporter(
             val iterator = lines.iterator()
             if (!iterator.hasNext()) return@sequence
             val headerLine = iterator.next()
-            val separator = delimiter ?: if ('\t' in headerLine) '\t' else ','
+            val separator = delimiter ?: when {
+                '\t' in headerLine -> '\t'
+                ';' in headerLine && ',' !in headerLine -> ';'
+                else -> ','
+            }
             val headers = parseDelimitedRow(headerLine, separator).map(::normalizeHeader)
             require("code_rome" in headers && ("intitule" in headers || "titre" in headers)) {
                 "ROME export header requires code_rome and intitule"
