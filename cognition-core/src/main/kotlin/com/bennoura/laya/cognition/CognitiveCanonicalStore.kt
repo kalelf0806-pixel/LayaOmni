@@ -317,6 +317,10 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             require(codec.objectType != REVISION_OBJECT_TYPE) {
                 "CognitiveRevision records must be appended with appendRevision"
             }
+            val initialRevision = (value as? CognitiveRevisioned)?.revision
+            require(initialRevision == null || initialRevision == 1) {
+                "A newly inserted revisioned record must begin at revision 1"
+            }
             val key = CanonicalRecordKey(codec.objectType, id)
             require(key !in working.records) { "Canonical record already exists: $key" }
             val encoded = codec.encode(value)
@@ -374,14 +378,39 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             require(objectRevision == null || objectRevision == revision.revisionNumber) {
                 "The replaced object's revision must match the appended revision number"
             }
+            val currentJson = working.records.getValue(key)
+            val currentValue = codecs.decode(key, currentJson)
+            val currentRevision = (currentValue as? CognitiveRevisioned)?.revision
+            if (currentRevision != null) {
+                val latestStoredRevision = loadRevisionHistory(setOf(id)).maxByOrNull { it.revisionNumber }
+                require(latestStoredRevision?.revisionNumber == currentRevision) {
+                    "The current object's revision must match its latest stored revision before replacement"
+                }
+            }
             val encoded = codec.encode(value)
             codecs.verify(key, encoded.json)
-            appendRevision(revision)
+            appendRevisionRecord(revision)
             working.records[key] = encoded.json
         }
 
         override fun appendRevision(revision: CognitiveRevision): Unit {
             accessController.requireAuthorized(CanonicalStoreAction.WRITE)
+            val revisionCodec = CanonicalCognitiveCodecs.forRevision()
+            val subjectEntry = working.records.entries.firstOrNull {
+                it.key.recordId == revision.subjectId && it.key.objectType != revisionCodec.objectType
+            }
+            if (subjectEntry != null) {
+                val currentSubject = codecs.decode(subjectEntry.key, subjectEntry.value)
+                val currentRevision = (currentSubject as? CognitiveRevisioned)?.revision
+                require(currentRevision == null ||
+                    (currentRevision == 1 && revision.revisionNumber == 1)) {
+                    "Subsequent revisions of revisioned records must use replaceWithRevision"
+                }
+            }
+            appendRevisionRecord(revision)
+        }
+
+        private fun appendRevisionRecord(revision: CognitiveRevision): Unit {
             val codec = CanonicalCognitiveCodecs.forRevision()
             val key = CanonicalRecordKey(codec.objectType, revision.id)
             require(key !in working.records) { "Revision IDs are append-only and cannot be reused" }
