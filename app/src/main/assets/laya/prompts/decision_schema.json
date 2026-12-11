@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "confidenceThreshold": 0.62,
   "saveMemoryThreshold": 0.78,
   "webThreshold": 0.65,
@@ -11,8 +11,6 @@
       "instructions": "Which primary capability best handles this user request?",
       "criteria": {
         "TEXT_CHAT": "Direct conversation, explanation, simple coding help, translation, or general question without invoking a specialized tool.",
-        "IMAGE_GEN": "User asks to draw, paint, design, or generate static image(s), photo(s), or logo(s).",
-        "VIDEO_GEN": "User asks solely for a short raw animated video clip WITHOUT asking for a TikTok video, documentary, script, narration, or multi-scene studio production.",
         "TTS_AUDIO": "User asks to read aloud or generate a spoken audio or voice file.",
         "CREATE_TOOL": "User wants to create, learn, or acquire a new reusable tool, workflow, or capability.",
         "MODIFY_TOOL": "User wants to edit, improve, fix, or customize an existing tool or skill.",
@@ -59,17 +57,6 @@
       "criteria": {
         "true_description": "Contains new personal facts, preferences, or rules to remember long-term.",
         "false_description": "Only asks a question, gives a transient command, or makes small talk."
-      }
-    },
-    "visual_style": {
-      "type": "choice",
-      "instructions": "If generating an image or video, which visual style does the request imply?",
-      "criteria": {
-        "PHOTOREALISTIC": "Calls for a realistic photograph-like rendering.",
-        "ILLUSTRATION": "Calls for a drawn, painted, or illustrated rendering.",
-        "CINEMATIC": "Calls for a dramatic film-like rendering.",
-        "MINIMAL": "Calls for a simple, clean, uncluttered rendering.",
-        "UNSPECIFIED": "No visual generation requested or no specific style implied."
       }
     }
   }
