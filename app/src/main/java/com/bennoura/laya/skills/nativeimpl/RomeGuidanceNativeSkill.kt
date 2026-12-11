@@ -36,7 +36,7 @@ class RomeGuidanceNativeSkill(
             )
         }
         lastLoadError = null
-        val loadedResolver = resolver ?: return@withContext SkillResult.Error("Résolveur ROME indisponible après rechargement.")
+        val loadedResolver = resolver
         runCatching {
             val result = loadedResolver.resolve(input, emptySet(), Instant.now())
             val plan = result.plan
