@@ -1,0 +1,128 @@
+package com.bennoura.laya.cognition
+
+import java.text.Normalizer
+import java.util.Locale
+
+/** Shared, closed French lexical policy used by import, prefilter and iterative retrieval. */
+public object LexicalTokenPolicy {
+    public val stopWords: Set<String> = setOf(
+        "a", "ai", "as", "au", "aux", "avec", "ce", "ces", "dans", "de", "des", "du",
+        "elle", "en", "et", "eux", "il", "ils", "je", "la", "le", "les", "leur", "lui",
+        "ma", "mais", "me", "mes", "mon", "ne", "nos", "notre", "nous", "on", "ou",
+        "par", "pas", "pour", "qu", "que", "qui", "sa", "se", "ses", "son", "ta", "te",
+        "tes", "ton", "tu", "un", "une", "vos", "votre", "vous", "y"
+    )
+    public val intentionWords: Set<String> = setOf(
+        "vouloir", "veux", "veut", "voulons", "voulez", "veulent",
+        "pouvoir", "peux", "peut", "pouvons", "pouvez", "peuvent",
+        "devoir", "dois", "doit", "devons", "devez", "doivent",
+        "faire", "fais", "fait", "faisons", "faites", "font",
+        "comment", "quoi", "pourquoi", "quand", "ou", "combien",
+        "chercher", "cherche", "rechercher", "recherche", "aider", "aide",
+        "permettre", "permet", "falloir", "faut", "etre", "avoir", "aller"
+    )
+    public fun normalize(value: String): String =
+        Normalizer.normalize(value.lowercase(Locale.ROOT).replace('’', '\''), Normalizer.Form.NFD)
+            .filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
+            .replace('-', ' ').replace('_', ' ').replace("'", " ")
+            .replace(Regex("\\s+"), " ").trim()
+
+    public fun shouldRetain(token: String): Boolean {
+        val normalized = normalize(token)
+        return normalized.isNotBlank() &&
+            (normalized !in stopWords && normalized !in intentionWords ||
+                LexicalPrimitiveVocabulary.project(normalized) != null)
+    }
+}
+
+/** One canonical projection vocabulary; phrases are matched longest-first and accent-insensitively. */
+public object LexicalPrimitiveVocabulary {
+    private val projections: Map<String, LexicalPrimitiveProjection> = buildMap {
+        fun spatial(id: String, vararg phrases: String) {
+            phrases.forEach { put(LexicalTokenPolicy.normalize(it), LexicalPrimitiveProjection(LexicalPrimitiveKind.SPATIAL, id)) }
+        }
+        fun math(id: String, vararg phrases: String) {
+            phrases.forEach { put(LexicalTokenPolicy.normalize(it), LexicalPrimitiveProjection(LexicalPrimitiveKind.MATHEMATICAL, id)) }
+        }
+        spatial("ABOVE", "sur", "au-dessus", "au-dessus de", "supérieur", "supérieure")
+        spatial("BELOW", "sous", "en dessous", "en dessous de", "inférieur", "inférieure")
+        spatial("LEFT_OF", "à gauche", "à gauche de", "gauche")
+        spatial("RIGHT_OF", "à droite", "à droite de", "droite")
+        spatial("IN_FRONT_OF", "devant", "en avant")
+        spatial("BEHIND", "derrière", "à l'arrière")
+        spatial("INSIDE", "dans", "à l'intérieur", "intérieur")
+        spatial("NEXT_TO", "à côté", "à côté de")
+        spatial("BOUNDARY_OF", "limite", "bord", "frontière")
+        spatial("EXTREMITY_OF", "extrémité", "bout")
+        math("MAX", "maximum", "maximal", "maximale", "max")
+        math("MIN", "minimum", "minimal", "minimale", "min")
+    }
+    private val phraseMatchers: List<Pair<Regex, LexicalPrimitiveProjection>> =
+        projections.entries.sortedByDescending { it.key.length }.map { (phrase, projection) ->
+            Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(phrase) + "(?![\\p{L}\\p{N}])") to projection
+        }
+
+    public fun project(term: String): LexicalPrimitiveProjection? =
+        projections[LexicalTokenPolicy.normalize(term)]
+
+    public fun projectAllInText(text: String): List<LexicalPrimitiveProjection> {
+        val normalized = LexicalTokenPolicy.normalize(text)
+        return phraseMatchers.filter { (matcher, _) -> matcher.containsMatchIn(normalized) }
+            .map { it.second }.distinct().sortedWith(
+                compareBy<LexicalPrimitiveProjection> { it.kind.name }.thenBy { it.primitiveId }
+            )
+    }
+}
+
+public data class PrefilterConfig(
+    public val morphologyLimit: Int = 50,
+    public val stopWords: Set<String> = LexicalTokenPolicy.stopWords,
+    public val intentionWords: Set<String> = LexicalTokenPolicy.intentionWords,
+    public val phaticPhrases: Set<String> = setOf(
+        "ok", "okay", "merci", "bonjour", "bonsoir", "salut", "coucou", "d accord",
+        "parfait", "super", "oui", "non", "bien", "compris", "entendu", "au revoir"
+    ),
+    public val emotionalMarkers: Set<String> = setOf(
+        "peur", "angoisse", "anxieux", "anxieuse", "stress", "stresse", "triste",
+        "colere", "furieux", "furieuse", "urgence", "panique", "fatigue", "heureux",
+        "heureuse", "inquiet", "inquiete", "douleur"
+    ),
+    public val hypothesisMarkers: Set<String> = setOf(
+        "hypothese", "supposons", "supposition", "peut etre", "je pense que",
+        "il semblerait", "imaginons", "probablement", "eventuellement"
+    )
+) {
+    init { require(morphologyLimit > 0) }
+    public fun shouldRetain(token: String): Boolean {
+        val normalized = LexicalTokenPolicy.normalize(token)
+        return normalized.isNotBlank() &&
+            (normalized !in stopWords && normalized !in intentionWords ||
+                LexicalPrimitiveVocabulary.project(normalized) != null)
+    }
+}
+
+public data class ResolverConfig(
+    public val maxIterations: Int = 5,
+    public val romeSearchLimit: Int = 100,
+    public val semanticAssociationLimit: Int = 50
+) {
+    init {
+        require(maxIterations > 0)
+        require(romeSearchLimit > 0)
+        require(semanticAssociationLimit > 0)
+    }
+}
+
+public data class RomeRepositoryConfig(
+    public val defaultSearchLimit: Int = 50,
+    public val maximumSearchLimit: Int = 1_000,
+    public val inClauseChunkSize: Int = 500,
+    public val languageTag: String = "fr"
+) {
+    init {
+        require(defaultSearchLimit > 0)
+        require(maximumSearchLimit >= defaultSearchLimit)
+        require(inClauseChunkSize in 1..900)
+        require(languageTag.isNotBlank())
+    }
+}
