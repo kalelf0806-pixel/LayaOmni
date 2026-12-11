@@ -444,6 +444,7 @@ public class SqliteRomeRepository(
     private data class RomeJsonProjection(
         val linkedItems: List<RomeLinkedItem> = emptyList(),
         val knowledgeIds: List<Long> = emptyList(),
+        val contextIds: List<Long> = emptyList(),
         val knowledge: List<String> = emptyList(),
         val resources: List<String> = emptyList(),
         val contexts: List<String> = emptyList(),
