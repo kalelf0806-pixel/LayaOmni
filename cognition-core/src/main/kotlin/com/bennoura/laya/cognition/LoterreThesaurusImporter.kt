@@ -365,11 +365,15 @@ public class LoterreThesaurusImporter(
             }
             is JsonObject -> {
                 val uri = firstString(element, URI_KEYS)
-                val labels = (
-                    flattenLiterals(element, LoterreLiteralKind.GENERIC_LABEL) +
-                        literals(element, METADATA_LABEL_KEYS, LoterreLiteralKind.GENERIC_LABEL)
-                    ).distinct()
-                    .sortedWith(compareBy<LoterreLiteral> { it.language }.thenBy { it.value })
+                // Prefer explicit label predicates when present. Falling back to direct
+                // language-tagged literals avoids traversing nested prefLabel values twice.
+                val labels = if (METADATA_LABEL_KEYS.any { it in element }) {
+                    literals(element, METADATA_LABEL_KEYS, LoterreLiteralKind.GENERIC_LABEL)
+                } else {
+                    flattenLiterals(element, LoterreLiteralKind.GENERIC_LABEL)
+                }.distinct().sortedWith(
+                    compareBy<LoterreLiteral> { it.language }.thenBy { it.value }
+                )
                 if (uri == null && labels.isEmpty()) {
                     throw LoterreImportException("Unsupported Loterre metadata object; expected URI or language-tagged label")
                 }
