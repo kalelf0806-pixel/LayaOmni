@@ -49,11 +49,9 @@ data class ChatEntry(
     val title: String,
     val body: String,
     val meta: String = "",
-    val imagePath: String? = null,
     val audioPath: String? = null,
     val webContext: String? = null,
     val filePathToOpen: String? = null,
-    val videoPath: String? = null,
     // Pipeline du tour (instantané par message) : étapes importantes + modèle.
     val pipelineSteps: List<CognitiveStep> = emptyList()
 )
@@ -513,7 +511,7 @@ $transcript"""
             val firstKey = keys.firstOrNull().orEmpty()
             val allFirst = if (firstKey.isNotBlank()) c.discovery.discoverAllModels(firstKey, forceRefresh = false) else emptyList()
             val okCnt = allFirst.count { c.discovery.isModelVerifiedHealthy(it.id) }
-            val summaryTxt = "API (${c.discovery.activeApiVersions.joinToString(", ")}) : Décision:${allFirst.count { it.nature == ModelNature.DECISION }} • Texte:${allFirst.count { it.nature == ModelNature.TEXT_CHAT }} • Image:${allFirst.count { it.nature == ModelNature.IMAGE_GEN }} • TTS:${allFirst.count { it.nature == ModelNature.TTS_AUDIO }} • Live:${c.discovery.liveAudioModels.size}" + if (okCnt > 0) " | OK: $okCnt" else ""
+            val summaryTxt = "API (${c.discovery.activeApiVersions.joinToString(", ")}) : Décision:${allFirst.count { it.nature == ModelNature.DECISION }} • Texte:${allFirst.count { it.nature == ModelNature.TEXT_CHAT }} • TTS:${allFirst.count { it.nature == ModelNature.TTS_AUDIO }} • Live:${c.discovery.liveAudioModels.size}" + if (okCnt > 0) " | OK: $okCnt" else ""
             val byModelId = linkedMapOf<String, MutableList<Pair<DiscoveredModel, QuotaModelRow>>>()
             keys.forEachIndexed { idx, k ->
                 val discList = c.discovery.discoverAllModels(k, forceRefresh = false).filter { it.nature in setOf(ModelNature.DECISION, ModelNature.TEXT_CHAT) }
@@ -682,11 +680,8 @@ $transcript"""
     fun sendChatMessage(query: String, autoSpeakReply: Boolean = false, bypassClarification: Boolean = false) {
         val atts = _pendingAttachments.value; val curSkill = _activeSkill.value
         if ((query.isBlank() && atts.isEmpty()) || _busy.value) return
-        // ZÉRO mot-clé (2026-12-09) : les raccourcis par regex
-        // (créer/modifier un outil, compter les images demandées) sont
-        // supprimés. Tout passe par la décision sémantique (Passe 1) dans
-        // le flux principal ci-dessous : CREATE_TOOL / MODIFY_TOOL /
-        // IMAGE_GEN (+ imageCount) sont décidés par le sens de la phrase.
+        // ZÉRO mot-clé : les décisions de routage passent par la Passe 1
+        // sémantique ; aucune génération de média n'est exécutée ici.
 
         activeTaskJob?.cancel()
         activeTaskJob = viewModelScope.launch {
@@ -791,7 +786,7 @@ $transcript"""
                             _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été adapté en staging. Il sera actif seulement après ton approbation dans l'écran Assistant.", pipelineSteps = turnSteps())).takeLast(40) }
                         }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec", pipelineSteps = turnSteps())).takeLast(40) } }
                         _progressText.value = null
-                    } else if (decision?.skillId != null && decision.skillId != "__VIDEO_GEN__") {
+                    } else if (decision?.skillId != null) {
                         _progressText.value = "Skill routé → ${decision.skillId}..."
                         // Boucle d'auto-correction : en cas d'échec, le
                         // cerveau réajuste l'argument ou change d'outil
@@ -808,33 +803,6 @@ $transcript"""
                         val sRes = outcome.result
                         val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Natif", pipelineSteps = turnSteps()); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", filePathToOpen = sRes.paths.firstOrNull(), pipelineSteps = turnSteps()); is SkillResult.Error -> ChatEntry(false, "Erreur (${decision.skillId})", sRes.message, pipelineSteps = turnSteps()) }
                         _chat.update { (it + reply).takeLast(40) }
-                    } else if (decision?.nature == ModelNature.IMAGE_GEN && decision.imageCount > 1) {
-                        // Génération de N images : la quantité vient de la
-                        // décision sémantique (imageCount), le sujet de
-                        // cleanArg — aucune regex. (Corrige aussi l'ancien
-                        // flux qui appelait generate() sans décision et ne
-                        // produisait que du texte.)
-                        val imgCount = decision.imageCount.coerceIn(2, 20)
-                        val imgSubject = decision.cleanArg?.ifBlank { null } ?: query
-                        val imageStep = c.eventStream.beginStep(CognitivePhase.ACTION, "Passe 2 : Génération d'images", imgSubject.take(100))
-                        refreshCognitiveFlows()
-                        for (i in 1..imgCount) {
-                            if (!isActive) break
-                            _progressText.value = "Génération image $i/$imgCount..."
-                            // Le sujet et le style viennent de la décision
-                            // (cleanArg + visualStyle) : aucun préfixe
-                            // « Génère une image : » ajouté ici.
-                            val r = c.aiRouter.generate(imgSubject, mode = AiMode.FAST_ECONOMY, enableOrchestrator = false, decision = decision)
-                            r.onSuccess { res ->
-                                turnActions += "Image $i/$imgCount"
-                                _chat.update { (it + ChatEntry(false, "Image $i/$imgCount", res.text, res.modelUsed, imagePath = res.generatedImagePath, pipelineSteps = turnSteps())).takeLast(40) }
-                            }.onFailure { e ->
-                                _chat.update { (it + ChatEntry(false, "Erreur image $i/$imgCount", e.message ?: "Échec", pipelineSteps = turnSteps())).takeLast(40) }
-                            }
-                        }
-                        c.eventStream.finishStep(imageStep, StepState.DONE, "$imgCount image(s)")
-                        refreshCognitiveFlows()
-                        _progressText.value = null
                     } else {
                         // Mémoire : toujours si activée, sinon seulement si
                         // la Passe 1 a décidé NEEDS_MEMORY.
@@ -890,7 +858,7 @@ $transcript"""
                                 _chat.update { (it + reply).takeLast(40) }
                             } else {
                                 _progressText.value = null
-                                val finalMsg = ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath, pipelineSteps = turnSteps())
+                                val finalMsg = ChatEntry(false, "Laya", r.text, r.modelUsed, audioPath = r.generatedAudioPath, webContext = r.webContextUsed, pipelineSteps = turnSteps())
                                 _chat.update { cur -> if (streamAdded) (cur.dropLast(1) + finalMsg).takeLast(40) else (cur + finalMsg).takeLast(40) }
                                 if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900))
                             }
