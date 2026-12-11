@@ -20,7 +20,6 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.intOrNull
 
 /** Canonical string representation of a CognitiveId (bare UUID, never a nested object). */
 public object CognitiveIdSerializer : KSerializer<CognitiveId> {
@@ -85,7 +84,7 @@ public class CanonicalCognitiveCodec<T>(
         val schemaVersion = schemaVersionOf(value)
         validateSchemaVersion(schemaVersion)
         val payload = canonicalize(CanonicalJson.instance.encodeToJsonElement(serializer, value))
-        val payloadVersion = payload.jsonObject["schemaVersion"]?.jsonPrimitive?.intOrNull
+        val payloadVersion = payload.jsonObject["schemaVersion"]?.jsonPrimitive?.content?.toIntOrNull()
         if (payloadVersion != null && payloadVersion != schemaVersion) {
             throw IllegalArgumentException("Envelope and payload schema versions differ")
         }
@@ -113,7 +112,7 @@ public class CanonicalCognitiveCodec<T>(
         if (envelope.keys != expectedKeys) {
             throw SerializationException("Canonical envelope fields do not match the required schema")
         }
-        val formatVersion = envelope.getValue("formatVersion").jsonPrimitive.intOrNull
+        val formatVersion = envelope.getValue("formatVersion").jsonPrimitive.content.toIntOrNull()
             ?: throw SerializationException("formatVersion must be an integer")
         if (formatVersion != FORMAT_VERSION) {
             throw UnsupportedSchemaVersionException("canonical-envelope", formatVersion)
@@ -170,7 +169,7 @@ public class CanonicalCognitiveCodec<T>(
         )
         is JsonArray -> {
             val values = element.map { canonicalize(it) }
-            if (propertyName in UNORDERED_SET_PROPERTIES) {
+            if (propertyName != null && propertyName in UNORDERED_SET_PROPERTIES) {
                 JsonArray(values.sortedBy { it.toString() })
             } else {
                 JsonArray(values)
