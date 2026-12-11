@@ -291,11 +291,15 @@ public data class LexicalEtymologyRecord(
     public val rootKind: LexicalRootKind,
     public val rootForm: String? = null,
     public val projection: LexicalPrimitiveProjection? = null,
-    public val sourceUri: String? = null
+    public val sourceUri: String? = null,
+    public val surfaceForm: String? = null,
+    public val partOfSpeech: String? = null
 ) {
     init {
         require(lemma.isNotBlank() && language.isNotBlank())
         require(rootForm == null || rootForm.isNotBlank())
+        require(surfaceForm == null || surfaceForm.isNotBlank())
+        require(partOfSpeech == null || partOfSpeech.isNotBlank())
         require(sourceUri == null || runCatching {
             val uri = java.net.URI.create(sourceUri)
             uri.isAbsolute && uri.scheme != null
