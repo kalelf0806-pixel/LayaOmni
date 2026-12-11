@@ -121,6 +121,14 @@ public class CognitiveCanonicalStoreTest {
     }
 
     @Test
+    public fun revisionCannotBeAppendedWithoutItsCanonicalSubject(): Unit {
+        val store = newStore()
+        val orphan = revision(CognitiveId.generate(), 1)
+        assertFailsWith<IllegalArgumentException> { store.transaction { appendRevision(orphan) } }
+        assertTrue(store.exportBackup(now).records.isEmpty())
+    }
+
+    @Test
     public fun erasureRemovesCanonicalPayloadsAndLeavesContentFreeAudit(): Unit {
         val store = newStore()
         val value = claim("SENSITIVE SYNTHETIC CONTENT MUST NOT SURVIVE")
