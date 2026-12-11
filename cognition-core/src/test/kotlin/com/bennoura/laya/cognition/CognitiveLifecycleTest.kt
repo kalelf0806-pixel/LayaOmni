@@ -113,7 +113,12 @@ class CognitiveLifecycleTest {
                 reviewedAt = Instant.EPOCH
             )
         }
+        val passedTest = test.copy(
+            outcome = CompetencyTestOutcome.PASSED,
+            lastRunAt = Instant.EPOCH
+        )
         val approved = draft.copy(
+            validationTests = listOf(passedTest),
             approvalStatus = CompetencyApprovalStatus.APPROVED,
             reviewedAt = Instant.EPOCH
         )
