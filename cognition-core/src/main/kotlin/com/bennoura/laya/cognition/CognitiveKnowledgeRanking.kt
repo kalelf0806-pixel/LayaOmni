@@ -401,20 +401,6 @@ public object CognitiveKnowledgeRanker {
         )
     }
 
-    private fun compareLower(
-        dimension: KnowledgeRankingDimension,
-        first: Int,
-        second: Int,
-        description: String
-    ): RankingDimensionAssessment {
-        val relation = when {
-            first < second -> RankingDimensionRelation.FIRST_PREFERRED
-            first > second -> RankingDimensionRelation.SECOND_PREFERRED
-            else -> RankingDimensionRelation.EQUIVALENT
-        }
-        return RankingDimensionAssessment(dimension, relation, "$description: $first vs $second.")
-    }
-
     private fun compareGroupCount(
         dimension: KnowledgeRankingDimension,
         first: Int,
