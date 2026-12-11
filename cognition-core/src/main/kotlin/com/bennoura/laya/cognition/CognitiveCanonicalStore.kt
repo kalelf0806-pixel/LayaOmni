@@ -4,7 +4,6 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.Collections
-import java.util.HexFormat
 
 /** Stable key for one canonical object payload. */
 public data class CanonicalRecordKey(
@@ -505,8 +504,8 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
         const val REVISION_OBJECT_TYPE: String = "cognitive-revision"
 
         fun sha256(value: String): String =
-            HexFormat.of().formatHex(
-                MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8))
+            
+                MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8)).toLowercaseHex()
             )
 
         fun manifestFingerprint(
