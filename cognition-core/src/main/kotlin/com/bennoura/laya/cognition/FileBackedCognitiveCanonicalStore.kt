@@ -52,10 +52,16 @@ public class FileBackedCognitiveCanonicalStore(
     }
 
     override fun <T : Any> read(id: CognitiveId, codec: CanonicalCognitiveCodec<T>): T? =
-        synchronized(lock) { delegate.read(id, codec) }
+        synchronized(lock) {
+            accessController.requireAuthorized(CanonicalStoreAction.READ)
+            delegate.read(id, codec)
+        }
 
     override fun exportBackup(createdAt: java.time.Instant): CanonicalBackup =
-        synchronized(lock) { delegate.exportBackup(createdAt) }
+        synchronized(lock) {
+            accessController.requireAuthorized(CanonicalStoreAction.EXPORT_BACKUP)
+            delegate.exportBackup(createdAt)
+        }
 
     override fun restoreBackup(backup: CanonicalBackup): Unit = synchronized(lock) {
         accessController.requireAuthorized(CanonicalStoreAction.RESTORE_BACKUP)
