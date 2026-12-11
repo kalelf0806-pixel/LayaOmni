@@ -472,7 +472,10 @@ public class SqliteRomeRepository(
         val mobilities = linkedSetOf<String>()
         val risks = linkedSetOf<String>()
         val labelKeys = setOf("libelle", "label", "intitule", "nom", "description", "texte", "detail")
-        val idKeys = setOf("code_ogr", "codeogr", "competence_id", "id_competence", "savoir_id", "id_savoir")
+        val idKeys = setOf(
+            "code_ogr", "codeogr", "competence_id", "id_competence", "savoir_id", "id_savoir",
+            "context_id", "id_context", "contexte_id", "id_contexte"
+        )
 
         fun category(path: String): String = when (column) {
             RomeJsonColumn.COMPETENCIES -> when {
@@ -511,13 +514,17 @@ public class SqliteRomeRepository(
                     val normalizedKeys = element.keys.associateBy {
                         LexicalTokenPolicy.normalize(it).replace(' ', '_')
                     }
-                    val id = normalizedKeys.entries.firstOrNull { it.key in idKeys }
-                        ?.value?.let { element[it]?.jsonLongOrNull() }
-                    val label = normalizedKeys.entries.firstOrNull { it.key in labelKeys }
-                        ?.value?.let { element[it]?.jsonText() }
-                    val description = normalizedKeys.entries.firstOrNull {
-                        it.key in setOf("definition", "description", "detail")
-                    }?.value?.let { element[it]?.jsonText() }
+                    val id = idKeys.firstNotNullOfOrNull { key ->
+                        normalizedKeys[key]?.let { element[it]?.jsonLongOrNull() }
+                    }
+                    val label = listOf("libelle", "label", "intitule", "nom", "texte", "description", "detail")
+                        .firstNotNullOfOrNull { key ->
+                            normalizedKeys[key]?.let { element[it]?.jsonText() }
+                        }
+                    val description = listOf("definition", "description", "detail")
+                        .firstNotNullOfOrNull { key ->
+                            normalizedKeys[key]?.let { element[it]?.jsonText() }
+                        }
                     if (target == "competency" && (id != null || label != null)) {
                         linked += RomeLinkedItem(id, label, description)
                     } else if (target == "knowledge") {
