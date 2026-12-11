@@ -24,6 +24,8 @@ class SqliteKnowledgeRepositoriesTest {
         assertEquals("abɛj", morphology.single().ipa)
         assertEquals("NOM", morphology.single().grammaticalCategory)
         assertEquals("abeille", repository.searchLexicalRecords("abeille").single().surfaceForm)
+        assertEquals("ABOVE", repository.searchLexicalRecords("sur").single().projection?.primitiveId)
+        assertEquals("MAX", repository.searchLexicalRecords("maximum").single().projection?.primitiveId)
 
         val profile = repository.psycholinguisticProfile("forêt")
         assertNotNull(profile)
@@ -109,6 +111,9 @@ class SqliteKnowledgeRepositoriesTest {
             )""")
             statement.execute("""INSERT INTO lexique(mot,phono,phono_ipa,lemme,cgram,genre,nombre,freq_mot,freq_lemme,is_lem)
                 VALUES ('abeille','abey','abɛj','abeille','NOM','f','s',12.5,12.5,1)""")
+            statement.execute("""INSERT INTO lexique(mot,phono,phono_ipa,lemme,cgram,genre,nombre,freq_mot,freq_lemme,is_lem)
+                VALUES ('sur','sur','syʁ','sur','PREP',NULL,NULL,50.0,50.0,1),
+                       ('maximum','maksimom','maksimɔm','maximum','ADJ',NULL,NULL,10.0,10.0,1)""")
             statement.execute("""INSERT INTO concepts VALUES
                 ('forêt',4.2,3.8,0.7,3.1,4.0,82.0,45.0,91.0,'bois|écosystème')""")
             statement.execute("""INSERT INTO fts_concepts VALUES ('forêt','bois écosystème')""")
