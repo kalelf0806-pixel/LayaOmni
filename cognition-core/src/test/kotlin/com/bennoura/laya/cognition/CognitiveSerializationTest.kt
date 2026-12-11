@@ -109,7 +109,7 @@ public class CognitiveSerializationTest {
             publishedAt = now,
             acquiredAt = now.plusNanos(7)
         )
-        val sourceCodec = CanonicalCognitiveCodec("cognitive-source", CognitiveSource.serializer())
+        val sourceCodec = CanonicalCognitiveCodecs.forSource()
         assertEquals(source, sourceCodec.decode(sourceCodec.encode(source).json))
 
         val evidence = CognitiveEvidence(
@@ -122,7 +122,7 @@ public class CognitiveSerializationTest {
             uncertainty = 0.015625,
             observedAt = now.plusNanos(123)
         )
-        val evidenceCodec = CanonicalCognitiveCodec("cognitive-evidence", CognitiveEvidence.serializer())
+        val evidenceCodec = CanonicalCognitiveCodecs.forEvidence()
         val encoded = evidenceCodec.encode(evidence)
         assertEquals(evidence, evidenceCodec.decode(encoded.json))
         assertTrue(encoded.json.contains("\"id\":\"33333333-3333-4333-8333-333333333333\""))
