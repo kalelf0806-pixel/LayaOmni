@@ -326,6 +326,7 @@ public class SqliteRomeRepository(
         val ids = linked.mapNotNull { it.referenceId }.distinct()
         val dbSkills = loadCompetencies(ids)
         val dbKnowledge = loadKnowledge(competencyJson.knowledgeIds)
+        val dbContexts = loadContexts(contextJson.contextIds)
         val inlineSkills = linked.filter { it.label != null }.map {
             RomeCompetencyRow(it.referenceId ?: stableLong(it.label!!), it.label!!, null, null, it.description)
         }
@@ -459,6 +460,7 @@ public class SqliteRomeRepository(
             ?: return RomeJsonProjection()
         val linked = linkedSetOf<RomeLinkedItem>()
         val knowledgeIds = linkedSetOf<Long>()
+        val contextIds = linkedSetOf<Long>()
         val knowledge = linkedSetOf<String>()
         val resources = linkedSetOf<String>()
         val contexts = linkedSetOf<String>()
@@ -517,6 +519,9 @@ public class SqliteRomeRepository(
                     } else if (target == "knowledge") {
                         id?.let(knowledgeIds::add)
                         if (label != null) addValue(target, label)
+                    } else if (target == "context") {
+                        id?.let(contextIds::add)
+                        if (label != null) addValue(target, label)
                     } else if (label != null) {
                         addValue(target, label)
                     }
@@ -544,6 +549,7 @@ public class SqliteRomeRepository(
         return RomeJsonProjection(
             linkedItems = linked.toList(),
             knowledgeIds = knowledgeIds.toList(),
+            contextIds = contextIds.toList(),
             knowledge = knowledge.toList(),
             resources = resources.toList(),
             contexts = contexts.toList(),
