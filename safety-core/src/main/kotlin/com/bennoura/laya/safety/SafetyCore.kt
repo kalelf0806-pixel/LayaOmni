@@ -138,6 +138,26 @@ public fun interface ProposalFactsVerifier {
     public fun verify(proposal: ActionProposal, evidence: SafetyEvidenceSnapshot, at: Instant): Boolean
 }
 
+/** Must atomically persist the highest accepted sequence per session in production. */
+public fun interface SequenceReplayGuard {
+    public fun accept(sessionId: String, sequenceNumber: Long): Boolean
+}
+
+/** Deterministic in-memory reference only; not suitable for restart-safe deployment. */
+public class InMemorySequenceReplayGuard : SequenceReplayGuard {
+    private val highestBySession: MutableMap<String, Long> = mutableMapOf()
+
+    @Synchronized
+    override fun accept(sessionId: String, sequenceNumber: Long): Boolean {
+        require(sessionId.isNotBlank())
+        require(sequenceNumber >= 0L)
+        val previous = highestBySession[sessionId]
+        if (previous != null && sequenceNumber <= previous) return false
+        highestBySession[sessionId] = sequenceNumber
+        return true
+    }
+}
+
 public data class SafetyPolicy(
     val maximumBounds: Map<ActionScope, PhysicalBounds>,
     val criticalSensorIds: Set<String>,
@@ -198,10 +218,10 @@ public class SafetyCoreEvaluator(
     private val heartbeatVerifier: HeartbeatVerifier,
     private val evidenceVerifier: SafetyEvidenceVerifier,
     private val factsVerifier: ProposalFactsVerifier,
+    private val replayGuard: SequenceReplayGuard,
     private val humanAccessController: HumanAccessController,
     private val safeStateSink: SafeStateSink
 ) {
-    private var highestAcceptedSequence: Long? = null
     private var emergencyStopped: Boolean = false
 
     @Synchronized
@@ -227,11 +247,9 @@ public class SafetyCoreEvaluator(
         if (envelope.sessionId != session.sessionId) {
             return SafetyDecision.Denied(DenialReason.SESSION_MISMATCH)
         }
-        val previous = highestAcceptedSequence
-        if (previous != null && envelope.sequenceNumber <= previous) {
+        if (!replayGuard.accept(envelope.sessionId, envelope.sequenceNumber)) {
             return SafetyDecision.Denied(DenialReason.REPLAYED_SEQUENCE)
         }
-        highestAcceptedSequence = envelope.sequenceNumber
 
         val heartbeat = envelope.heartbeat
             ?: return SafetyDecision.Denied(DenialReason.INVALID_HEARTBEAT)
