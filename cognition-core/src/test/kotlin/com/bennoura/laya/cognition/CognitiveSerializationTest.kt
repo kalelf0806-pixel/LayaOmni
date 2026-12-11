@@ -101,6 +101,58 @@ public class CognitiveSerializationTest {
     }
 
     @Test
+    public fun rejectsWrongJsonPrimitiveTypesInCanonicalEnvelope(): Unit {
+        val claim = CognitiveClaim(
+            statement = "Envelope primitive validation",
+            domain = "test",
+            status = EpistemicStatus.HYPOTHESIS,
+            evidence = emptyList(),
+            recordedAt = now
+        )
+        val encoded = CanonicalCognitiveCodecs.forClaim().encode(claim).json
+
+        val malformedEnvelopes = listOf(
+            encoded.replaceFirst("\"formatVersion\":1", "\"formatVersion\":\"1\""),
+            encoded.replaceFirst("\"objectType\":\"cognitive-claim\"", "\"objectType\":42"),
+            encoded.replaceFirst("\"schemaVersion\":1", "\"schemaVersion\":\"1\""),
+            encoded.replaceFirst("\"sha256\":\"", "\"sha256\":true,\"unused\":\""),
+            encoded.replaceFirst("\"schemaVersion\":1", "\"schemaVersion\":\"1\"")
+        )
+        malformedEnvelopes.forEach { malformed ->
+            assertFailsWith<SerializationException> {
+                CanonicalCognitiveCodecs.forClaim().decode(malformed)
+            }
+        }
+
+        val invalidPayloadVersion = encoded.replaceFirst(
+            "\"schemaVersion\":1",
+            "\"schemaVersion\":\"1\""
+        )
+        assertFailsWith<SerializationException> {
+            CanonicalCognitiveCodecs.forClaim().decode(invalidPayloadVersion)
+        }
+    }
+
+    @Test
+    public fun defaultCodecDerivesSchemaVersionFromVersionedPayload(): Unit {
+        val claim = CognitiveClaim(
+            statement = "Schema version inference",
+            domain = "test",
+            status = EpistemicStatus.HYPOTHESIS,
+            evidence = emptyList(),
+            recordedAt = now
+        )
+        val codec = CanonicalCognitiveCodec("cognitive-claim", CognitiveClaim.serializer())
+        val encoded = codec.encode(claim)
+        assertEquals(claim, codec.decode(encoded.json))
+
+        val unsupportedClaim = claim.copy(schemaVersion = 2)
+        assertFailsWith<UnsupportedSchemaVersionException> {
+            codec.encode(unsupportedClaim)
+        }
+    }
+
+    @Test
     public fun rejectsUnknownPayloadFieldsAndViolatedDomainInvariants(): Unit {
         val unknownPayload = """
             {
