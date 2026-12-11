@@ -6,7 +6,7 @@ Cette tranche ajoute deux composants purs à `:cognition-core`. Elle ne dépend 
 
 ## Import Loterre / SKOS
 
-Entrée : une chaîne JSON représentant un tableau de nœuds, un objet contenant `@graph`, `graph` ou `concepts`, ou un nœud unique. Les formes JSON-LD courantes des littéraux (`@language` / `@value`), des cartes de langues et des tableaux sont acceptées.
+Entrée : une chaîne JSON représentant un tableau de nœuds, un objet contenant `@graph`, `graph`, `concepts` ou la structure Loterre réelle `noeuds` (table URI → nœud), ou un nœud unique. Les graphes Loterre mixtes sont parcourus intégralement, mais seuls les nœuds typés `Concept` deviennent des `CognitiveConcept` ; les ressources bibliographiques, groupes, licences et types d'étude sont comptés comme nœuds non conceptuels ignorés, et leurs URI restent des cibles externes lorsqu'une relation les référence. Les formes JSON-LD courantes des littéraux (`@language` / `@value`), des cartes de langues et des tableaux sont acceptées.
 
 `LoterreThesaurusImporter.importGraph(json, recordedAt)` produit :
 
@@ -16,12 +16,12 @@ Entrée : une chaîne JSON représentant un tableau de nœuds, un objet contenan
   - `skos:narrower` → `NARROWER_THAN` ;
   - `skos:related` → `RELATED_TO` ;
   - `skos:exactMatch` → `EQUIVALENT_TO` ;
-- une provenance terminologique dédiée, indexée par identifiant de concept, qui conserve les libellés préférés, alternatifs et masqués, ainsi que l'ensemble des littéraux même si plusieurs valeurs partagent la même langue ;
+- une provenance terminologique dédiée, indexée par identifiant de concept, qui conserve les libellés préférés, alternatifs et masqués, les définitions, `domain`, `semCategory`, `inScheme` et le drapeau `deprecated` (y compris les littéraux typés `xsd:boolean`), ainsi que l'ensemble des littéraux même si plusieurs valeurs partagent la même langue ;
 - une table explicite des URI de cibles externes qui ne sont pas des nœuds du graphe importé.
 
 Les identifiants de concepts et de relations sont déterministes, dérivés des URI et du type d'arête. `recordedAt` est fourni par l'appelant : aucun horodatage courant n'est généré. Les relations ont une provenance source stable. L'importeur ne crée ni `MemoryEpisode` ni `CognitiveClaim`.
 
-Les URI absentes/relatives/invalides, les nœuds sans libellé, les URI de concept dupliquées et les auto-relations font échouer l'import complet. Les relations vers des URI externes sont conservées sous forme d'arêtes et de références explicites, sans inventer de nœud sans libellé.
+Les URI absentes/relatives/invalides, les nœuds Concept sans libellé, les URI de concept dupliquées et les auto-relations font échouer l'import complet. Les objets de relation sans clé URI explicite sont traités comme métadonnées descriptives et ne sont jamais interprétés comme des URI textuelles ; une clé URI présente mais malformée provoque un rejet. Les relations vers des URI externes sont conservées sous forme d'arêtes et de références explicites, sans inventer de nœud sans libellé.
 
 ## Rappel hybride
 
@@ -55,7 +55,7 @@ L'absence d'embedder, l'incompatibilité de sa politique, une exception d'encoda
 
 ## Tests attendus
 
-Les tests synthétiques couvrent stabilité des identifiants/imports, langues et définitions multiples, cardinalités des quatre relations, cibles externes, rejet des données malformées et auto-relations ; empreinte, obsolescence, encodeur/dimension, vecteurs non finis, recherche vectorielle globale, scores séparés, doublons/orphelins, norme nulle, pannes d'embedder et repli lexical observable.
+Les tests couvrent la structure réelle `context`/`total_noeuds`/`noeuds` et un extrait réel du corpus Loterre (concepts obsolètes, relations simples et tableaux, exactMatch externes), l'encodage canonique de chaque concept/relation importé, stabilité des identifiants/imports, langues et définitions multiples, cardinalités des quatre relations, cibles externes, rejet des données malformées et auto-relations ; empreinte, obsolescence, encodeur/dimension, vecteurs non finis, recherche vectorielle globale, scores séparés, doublons/orphelins, norme nulle, pannes d'embedder et repli lexical observable.
 
 ## Limites explicites
 
