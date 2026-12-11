@@ -1,8 +1,11 @@
 package com.bennoura.laya.cognition
 
+import kotlinx.serialization.Serializable
+
 import java.time.Instant
 
 /** Describes where information originated; a source alone is not evidence. */
+@Serializable
 public enum class CognitiveSourceKind {
     DOCUMENT,
     PUBLICATION,
@@ -15,6 +18,7 @@ public enum class CognitiveSourceKind {
 }
 
 /** Stable, attributable origin for one or more evidence items. */
+@Serializable
 public data class CognitiveSource(
     val id: CognitiveId = CognitiveId.generate(),
     val kind: CognitiveSourceKind,
@@ -36,6 +40,7 @@ public data class CognitiveSource(
     }
 }
 
+@Serializable
 public enum class EvidenceKind {
     EXCERPT,
     MEASUREMENT,
@@ -49,6 +54,7 @@ public enum class EvidenceKind {
  * A precise, locatable item from a source. Measurement values are expressed
  * in an explicit unit; uncertainty is optional but, when supplied, non-negative.
  */
+@Serializable
 public data class CognitiveEvidence(
     val id: CognitiveId = CognitiveId.generate(),
     val sourceId: CognitiveId,
@@ -81,6 +87,7 @@ public data class CognitiveEvidence(
     }
 }
 
+@Serializable
 public enum class EpistemicStatus {
     OBSERVATION,
     TESTIMONY,
@@ -92,12 +99,14 @@ public enum class EpistemicStatus {
     OBSOLETE
 }
 
+@Serializable
 public enum class EvidenceRelation {
     SUPPORTS,
     CONTRADICTS
 }
 
 /** Typed and traceable link between a claim and one evidence item. */
+@Serializable
 public data class ClaimEvidenceLink(
     val evidenceId: CognitiveId,
     val relation: EvidenceRelation,
@@ -114,6 +123,7 @@ public data class ClaimEvidenceLink(
  * A proposition kept separate from generated answer text and from the
  * observations or documents used to evaluate it.
  */
+@Serializable
 public data class CognitiveClaim(
     val id: CognitiveId = CognitiveId.generate(),
     val statement: String,
