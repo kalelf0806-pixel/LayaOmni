@@ -72,6 +72,52 @@ class AdaptiveSafetyPlatformBridgeTest {
     }
 
 
+
+    @Test
+    fun mobileProfileCannotAuthorizeMechanicalPhysicalActions() {
+        val profile = HardwareCapabilityProfile(
+            "mobile-no-actuators", false, emptySet(), false, false, true, true, emptySet()
+        )
+        val policy = bridge.derivePolicy(profile)
+        val now = java.time.Instant.parse("2026-12-11T12:00:00Z")
+        val session = SafetySession("mobile-session", "mobile-challenge")
+        val access = HumanAccessController(
+            OfflineShamirRecoveryVerifier { true },
+            HumanAuthorityVerifier { _, _, _ -> true }
+        )
+        val evaluator = SafetyCoreEvaluator(
+            session,
+            policy,
+            HeartbeatVerifier { _, _, _ -> true },
+            SafetyEvidenceVerifier { _, _ -> true },
+            ProposalFactsVerifier { _, _, _ -> true },
+            InMemorySequenceReplayGuard(),
+            access,
+            SafeStateSink { }
+        )
+        val envelope = BrainToSafetyEnvelope(
+            sessionId = session.sessionId,
+            sequenceNumber = 0,
+            emittedAt = now.minusSeconds(1),
+            validUntil = now.plusSeconds(5),
+            proposal = ActionProposal(
+                proposalId = "mobile-move",
+                actionKind = ActionKind.MOVE,
+                scope = ActionScope.PHYSICAL,
+                classification = IntentClassification.BENIGN,
+                requestedBounds = PhysicalBounds(),
+                factVerificationReference = "verified-facts"
+            ),
+            heartbeat = HeartbeatProof(
+                session.sessionId, session.expectedHeartbeatChallenge, 0,
+                now.minusSeconds(1), now.plusSeconds(4), "heartbeat-proof"
+            ),
+            evidence = SafetyEvidenceSnapshot("mobile-evidence", now, true, true, emptyList())
+        )
+        val denied = kotlin.test.assertIs<SafetyDecision.Denied>(evaluator.evaluate(envelope, now))
+        assertEquals(DenialReason.UNSUPPORTED_HARDWARE_CAPABILITY, denied.reason)
+    }
+
     @Test
     fun declaredBatteryOrThermalCapabilityWithoutDiscoveredSensorFailsClosed() {
         val profile = HardwareCapabilityProfile(
