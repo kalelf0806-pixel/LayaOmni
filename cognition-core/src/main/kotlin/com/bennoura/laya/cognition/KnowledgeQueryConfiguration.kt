@@ -126,6 +126,16 @@ public data class ResolverConfig(
     }
 }
 
+public data class CognitiveHybridRetrieverConfig(
+    public val defaultLimit: Int = 20,
+    public val maximumLimit: Int = 1_000
+) {
+    init {
+        require(defaultLimit > 0)
+        require(maximumLimit >= defaultLimit)
+    }
+}
+
 public data class LexiconRepositoryConfig(
     public val defaultMorphologyLimit: Int = 50,
     public val maximumQueryLimit: Int = 1_000,
