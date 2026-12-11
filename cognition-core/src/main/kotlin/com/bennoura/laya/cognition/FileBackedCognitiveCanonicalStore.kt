@@ -70,11 +70,36 @@ public class FileBackedCognitiveCanonicalStore(
         delegate = candidate
     }
 
+    /** Writes a separately restorable, integrity-manifested backup file. */
+    public fun exportBackupTo(backupFile: Path, createdAt: java.time.Instant): Unit = synchronized(lock) {
+        accessController.requireAuthorized(CanonicalStoreAction.EXPORT_BACKUP)
+        require(backupFile.toAbsolutePath().normalize() != storeFile.toAbsolutePath().normalize()) {
+            "Backup destination must not replace the live canonical store"
+        }
+        persist(delegate.exportBackup(createdAt), backupFile)
+    }
+
+    /** Validates a complete backup file before atomically replacing the live store. */
+    public fun restoreBackupFrom(backupFile: Path): Unit = synchronized(lock) {
+        accessController.requireAuthorized(CanonicalStoreAction.RESTORE_BACKUP)
+        require(backupFile.toAbsolutePath().normalize() != storeFile.toAbsolutePath().normalize()) {
+            "Backup source must be separate from the live canonical store"
+        }
+        val backup = readSnapshot(backupFile)
+        val candidate = newEmptyStore()
+        candidate.restoreBackup(backup)
+        persist(backup)
+        delegate = candidate
+    }
+
     private fun newEmptyStore(): InMemoryTransactionalCognitiveCanonicalStore =
         InMemoryTransactionalCognitiveCanonicalStore(codecs, CanonicalStoreAccessController { })
 
-    private fun persist(backup: CanonicalBackup): Unit {
-        val absolute = storeFile.toAbsolutePath()
+    private fun persist(
+        backup: CanonicalBackup,
+        destination: Path = storeFile
+    ): Unit {
+        val absolute = destination.toAbsolutePath()
         val parent = absolute.parent
         Files.createDirectories(parent)
         val temp = Files.createTempFile(parent, absolute.fileName.toString(), ".pending")
