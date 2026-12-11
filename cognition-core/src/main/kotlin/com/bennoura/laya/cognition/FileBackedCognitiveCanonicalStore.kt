@@ -222,6 +222,5 @@ public class FileBackedCognitiveCanonicalStore(
         const val MAX_ENTRIES: Int = 10_000_000
         fun sha256(value: String): String = 
             MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8)).toLowercaseHex()
-        )
     }
 }
