@@ -13,7 +13,7 @@ class ConversationalPrefilterAndResolverTest {
 
     @Test
     fun prefilterRemovesIntentWordsButRetainsSpatialPrimitives() {
-        val engine = ConversationalPrefilterEngine(lexiconRepository())
+        val engine = ConversationalPrefilterEngine(SqliteLexiconRepository(SqliteReadOnlyDatabase(FixturePort())))
         val result = engine.analyze(
             "Comment puis-je faire pour placer la pompe au-dessus du réservoir ?",
             emptySet(),
