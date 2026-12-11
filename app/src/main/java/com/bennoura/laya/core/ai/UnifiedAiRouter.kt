@@ -1234,7 +1234,7 @@ class UnifiedAiRouter(
 
     private fun isExplicitMathRequest(query: String): Boolean {
         if (query.any { it in '0'..'9' }) return true
-        return Regex("""(?i)\\b(calcul\\w*|combien|racine|sqrt|sin|cos|tan|log|pi)\\b|%""")
+        return Regex("""(?i)\b(calcul\w*|combien|racine|sqrt|sin|cos|tan|log|pi)\b|%""")
             .containsMatchIn(query)
     }
 
