@@ -197,6 +197,99 @@ class CognitiveKnowledgeRankerTest {
     }
 
     @Test
+    fun absentFreshnessForBothClaimsIsNeutralRatherThanMissingData() {
+        val first = claim("First")
+        val second = claim("Second")
+        val pair = rank(
+            listOf(first, second), emptyList(), emptyList(), emptyList()
+        ).pairwiseComparisons.single()
+
+        assertEquals(
+            RankingDimensionRelation.EQUIVALENT,
+            dimension(pair, KnowledgeRankingDimension.FRESHNESS).relation
+        )
+        assertEquals(PairwiseKnowledgeRankingOutcome.EQUIVALENT, pair.outcome)
+    }
+
+    @Test
+    fun oneMissingFreshnessAssessmentRemainsNotAssessed() {
+        val first = claim("First")
+        val second = claim("Second")
+        val pair = rank(
+            listOf(first, second), emptyList(), emptyList(), emptyList(),
+            mapOf(first.id to InformationFreshness.VERIFIED_CURRENT_AS_OF)
+        ).pairwiseComparisons.single()
+
+        assertEquals(
+            RankingDimensionRelation.NOT_ASSESSED,
+            dimension(pair, KnowledgeRankingDimension.FRESHNESS).relation
+        )
+        assertEquals(PairwiseKnowledgeRankingOutcome.INSUFFICIENT_DATA, pair.outcome)
+    }
+
+    @Test
+    fun notAssessedDimensionTakesPrecedenceOverOpposingPreferences() {
+        val source = source("second-claim-source")
+        val evidence = evidence(source)
+        val missingId = CognitiveId.generate()
+        val first = claim(
+            "First",
+            links = listOf(ClaimEvidenceLink(missingId, EvidenceRelation.SUPPORTS))
+        )
+        val second = claim(
+            "Second",
+            links = listOf(ClaimEvidenceLink(evidence.id, EvidenceRelation.SUPPORTS))
+        )
+        val pair = rank(
+            listOf(first, second),
+            listOf(evidence),
+            listOf(source),
+            listOf(authority(source)),
+            mapOf(
+                first.id to InformationFreshness.VERIFIED_CURRENT_AS_OF,
+                second.id to InformationFreshness.SUPERSEDED
+            )
+        ).pairwiseComparisons.single()
+
+        assertEquals(
+            RankingDimensionRelation.SECOND_PREFERRED,
+            dimension(pair, KnowledgeRankingDimension.REFERENCE_INTEGRITY).relation
+        )
+        assertEquals(
+            RankingDimensionRelation.FIRST_PREFERRED,
+            dimension(pair, KnowledgeRankingDimension.FRESHNESS).relation
+        )
+        assertEquals(
+            RankingDimensionRelation.NOT_ASSESSED,
+            dimension(pair, KnowledgeRankingDimension.INDEPENDENT_SUPPORTING_GROUPS).relation
+        )
+        assertEquals(PairwiseKnowledgeRankingOutcome.INSUFFICIENT_DATA, pair.outcome)
+    }
+
+    @Test
+    fun authorityCoverageDoesNotFavorAnEmptyClaimOverUnassessedEvidence() {
+        val source = source("unassessed-source")
+        val item = evidence(source)
+        val emptyClaim = claim("No evidence")
+        val evidencedClaim = claim(
+            "Evidence not yet assessed",
+            links = listOf(ClaimEvidenceLink(item.id, EvidenceRelation.SUPPORTS))
+        )
+        val pair = rank(
+            listOf(emptyClaim, evidencedClaim),
+            listOf(item),
+            listOf(source),
+            emptyList()
+        ).pairwiseComparisons.single()
+
+        assertEquals(
+            RankingDimensionRelation.NOT_ASSESSED,
+            dimension(pair, KnowledgeRankingDimension.AUTHORITY_ASSESSMENT_COVERAGE).relation
+        )
+        assertEquals(PairwiseKnowledgeRankingOutcome.INSUFFICIENT_DATA, pair.outcome)
+    }
+
+    @Test
     fun epistemicStatusesAreNotALinearScale() {
         val first = claim("Observation", EpistemicStatus.OBSERVATION)
         val second = claim("Hypothesis", EpistemicStatus.HYPOTHESIS)
