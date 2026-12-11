@@ -7,6 +7,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -91,6 +92,19 @@ class SqliteKnowledgeRepositoriesTest {
         assertNull(repository.occupationByCode("NOT_A_CODE", importedAt))
 
         database.close()
+        connection.close()
+    }
+
+    @Test
+    fun malformedRomeJsonFailsClosedInsteadOfSilentlyDroppingSafetyMetadata() {
+        val connection = romeDatabase()
+        val repository = SqliteRomeRepository(SqliteReadOnlyDatabase(connection))
+        connection.createStatement().use { statement ->
+            statement.executeUpdate("UPDATE metiers SET contextes_json = '{' WHERE code_rome = 'M1805'")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            repository.occupationByCode("M1805", Instant.parse("2026-12-11T12:00:00Z"))
+        }
         connection.close()
     }
 
