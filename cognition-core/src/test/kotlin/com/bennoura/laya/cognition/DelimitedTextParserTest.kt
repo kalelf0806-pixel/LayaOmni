@@ -6,6 +6,12 @@ import kotlin.test.assertFailsWith
 
 class DelimitedTextParserTest {
     @Test
+    fun delimiterDetectionIgnoresSeparatorsInsideQuotedHeaderFields() {
+        assertEquals(';', DelimitedTextParser.detectDelimiter("code_rome;libelle;note \"a,b\""))
+        assertEquals('\t', DelimitedTextParser.detectDelimiter("forme\tlemme\tnote \"a,b;c\""))
+    }
+
+    @Test
     fun parsesQuotedDelimitersAndEscapedQuotes() {
         assertEquals(
             listOf("ROME", "Métier, spécialisé", "Dire \"bonjour\""),
