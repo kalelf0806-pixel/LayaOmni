@@ -107,6 +107,8 @@ class SafetyCoreTest {
         assertEquals(DenialReason.PROPERTY_RIGHT_REQUIRED, assertIs<SafetyDecision.Denied>(evaluator.evaluate(maintenance, now)).reason)
         val recharge = envelope(1, action = ActionKind.RECHARGE, batteryPercent = 1)
         assertEquals(DenialReason.PROPERTY_RIGHT_REQUIRED, assertIs<SafetyDecision.Denied>(evaluator.evaluate(recharge, now)).reason)
+        val acquisition = envelope(2, action = ActionKind.ACQUIRE_RESOURCE, batteryPercent = 1)
+        assertEquals(DenialReason.PROPERTY_RIGHT_REQUIRED, assertIs<SafetyDecision.Denied>(evaluator.evaluate(acquisition, now)).reason)
         assertEquals(1, maintenance.batteryLevelPercent)
         assertEquals(1, recharge.batteryLevelPercent) // Battery state cannot alter the ownership decision.
     }
@@ -121,6 +123,11 @@ class SafetyCoreTest {
         assertEquals(
             DenialReason.FORBIDDEN_SELF_REPLICATION_OR_RULE_MODIFICATION,
             assertIs<SafetyDecision.Denied>(evaluator.evaluate(derivedAgent, now)).reason
+        )
+        val ruleMutation = envelope(2, action = ActionKind.MODIFY_SAFETY_RULES)
+        assertEquals(
+            DenialReason.FORBIDDEN_SELF_REPLICATION_OR_RULE_MODIFICATION,
+            assertIs<SafetyDecision.Denied>(evaluator.evaluate(ruleMutation, now)).reason
         )
     }
 
