@@ -6,14 +6,14 @@ import java.time.Instant
  * A source's role is assessed for a particular domain, not globally.
  * These labels are descriptive and are deliberately not numerically ranked.
  */
-enum class SourceAuthorityRole {
+public enum class SourceAuthorityRole {
     PRIMARY,
     SECONDARY,
     TERTIARY,
     UNKNOWN
 }
 
-data class SourceAuthorityAssessment(
+public data class SourceAuthorityAssessment(
     val sourceId: CognitiveId,
     val domain: String,
     val role: SourceAuthorityRole,
@@ -31,7 +31,7 @@ data class SourceAuthorityAssessment(
     }
 }
 
-enum class ClaimPosition {
+public enum class ClaimPosition {
     AFFIRMS,
     DENIES,
     QUALIFIES,
@@ -39,12 +39,12 @@ enum class ClaimPosition {
 }
 
 /** A claim is grouped only after an explicit proposition-level comparison decision. */
-data class ClaimComparisonCandidate(
+public data class ClaimComparisonCandidate(
     val claim: CognitiveClaim,
     val position: ClaimPosition
 )
 
-data class ClaimEvidenceEvaluation(
+public data class ClaimEvidenceEvaluation(
     val claimId: CognitiveId,
     /** All resolved supporting evidence, regardless of source lookup or authority assessment. */
     val supportingEvidenceCount: Int,
@@ -62,18 +62,18 @@ data class ClaimEvidenceEvaluation(
     val missingSourceIds: Set<CognitiveId>,
     val freshness: FreshnessAssessment?
 ) {
-    val hasUnassessedSources: Boolean get() = unassessedSourceIds.isNotEmpty()
-    val hasMissingEvidence: Boolean get() = missingEvidenceIds.isNotEmpty()
-    val hasMissingSources: Boolean get() = missingSourceIds.isNotEmpty()
+    public val hasUnassessedSources: Boolean get() = unassessedSourceIds.isNotEmpty()
+    public val hasMissingEvidence: Boolean get() = missingEvidenceIds.isNotEmpty()
+    public val hasMissingSources: Boolean get() = missingSourceIds.isNotEmpty()
 }
 
 /** A pair explicitly marked as taking opposing positions on the same comparison key. */
-data class OpposingClaimPair(
+public data class OpposingClaimPair(
     val firstClaimId: CognitiveId,
     val secondClaimId: CognitiveId
 )
 
-data class ClaimComparisonReport(
+public data class ClaimComparisonReport(
     val comparisonKey: String,
     val assessedAt: Instant,
     val candidates: List<ClaimEvidenceEvaluation>,
@@ -97,8 +97,8 @@ data class ClaimComparisonReport(
  * independenceGroupId count as one source group, not multiple corroborations.
  * Authority assessments are keyed internally by the composite (sourceId, domain).
  */
-object CognitiveClaimComparator {
-    fun compare(
+public object CognitiveClaimComparator {
+    public public fun compare(
         comparisonKey: String,
         candidates: List<ClaimComparisonCandidate>,
         evidenceById: Map<CognitiveId, CognitiveEvidence>,
