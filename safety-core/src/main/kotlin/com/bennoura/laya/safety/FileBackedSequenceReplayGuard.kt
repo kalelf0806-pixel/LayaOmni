@@ -8,6 +8,9 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
@@ -15,20 +18,47 @@ import java.io.ByteArrayOutputStream
  * Restart-safe anti-replay guard. Each accepted sequence is committed by atomic
  * replacement before accept() returns true. Corrupt state fails closed.
  */
-public class FileBackedSequenceReplayGuard(private val stateFile: Path) : SequenceReplayGuard {
-    private val lock: Any = Any()
-    private var highest: MutableMap<String, Long> = load()
+public data class SequenceReplayGuardConfig(
+    public val maximumPayloadBytes: Int = 128 * 1024 * 1024,
+    public val maximumSessions: Int = 1_000_000
+) {
+    init {
+        require(maximumPayloadBytes > 0)
+        require(maximumSessions > 0)
+    }
+}
 
-    override fun accept(sessionId: String, sequenceNumber: Long): Boolean = synchronized(lock) {
+private object ReplayFileLocks {
+    private val locks = ConcurrentHashMap<Path, ReentrantLock>()
+    fun lockFor(path: Path): ReentrantLock = locks.computeIfAbsent(path) { ReentrantLock() }
+}
+
+public class FileBackedSequenceReplayGuard(
+    private val stateFile: Path,
+    private val config: SequenceReplayGuardConfig = SequenceReplayGuardConfig()
+) : SequenceReplayGuard {
+    private val normalizedStateFile = stateFile.toAbsolutePath().normalize()
+    private val lock = ReplayFileLocks.lockFor(normalizedStateFile)
+
+    init { load() }
+
+    override fun accept(sessionId: String, sequenceNumber: Long): Boolean = lock.withLock {
         require(sessionId.isNotBlank())
         require(sequenceNumber >= 0L)
-        val previous = highest[sessionId]
-        if (previous != null && sequenceNumber <= previous) return false
-        val candidate = LinkedHashMap(highest)
-        candidate[sessionId] = sequenceNumber
-        persist(candidate)
-        highest = candidate
-        true
+        val parent = requireNotNull(normalizedStateFile.parent)
+        Files.createDirectories(parent)
+        val lockPath = normalizedStateFile.resolveSibling(normalizedStateFile.fileName.toString() + ".lock")
+        FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use {
+                val current = load()
+                val previous = current[sessionId]
+                if (previous != null && sequenceNumber <= previous) return@withLock false
+                val candidate = LinkedHashMap(current)
+                candidate[sessionId] = sequenceNumber
+                persist(candidate)
+                true
+            }
+        }
     }
 
     private fun load(): MutableMap<String, Long> {
@@ -39,7 +69,7 @@ public class FileBackedSequenceReplayGuard(private val stateFile: Path) : Sequen
                     throw IllegalStateException("Unsupported anti-replay state format")
                 }
                 val payloadSize = input.readInt()
-                require(payloadSize in 0..MAX_PAYLOAD_BYTES) { "Invalid anti-replay payload length" }
+                require(payloadSize in 0..config.maximumPayloadBytes) { "Invalid anti-replay payload length" }
                 val payload = ByteArray(payloadSize)
                 input.readFully(payload)
                 val storedDigest = ByteArray(DIGEST_BYTES)
@@ -49,7 +79,7 @@ public class FileBackedSequenceReplayGuard(private val stateFile: Path) : Sequen
                 require(MessageDigest.isEqual(storedDigest, actualDigest)) { "Anti-replay state checksum mismatch" }
                 DataInputStream(ByteArrayInputStream(payload)).use { body ->
                     val count = body.readInt()
-                    require(count in 0..MAX_SESSIONS) { "Invalid anti-replay session count" }
+                    require(count in 0..config.maximumSessions) { "Invalid anti-replay session count" }
                     val result = linkedMapOf<String, Long>()
                     repeat(count) {
                         val session = body.readUTF()
@@ -77,10 +107,12 @@ public class FileBackedSequenceReplayGuard(private val stateFile: Path) : Sequen
             buffer.toByteArray()
         }
         val digest = MessageDigest.getInstance("SHA-256").digest(payloadBytes)
-        val absolute = stateFile.toAbsolutePath()
-        val parent = absolute.parent
+        require(values.size <= config.maximumSessions) { "Anti-replay session count exceeds configured maximum" }
+        val absolute = normalizedStateFile
+        val parent = requireNotNull(absolute.parent)
         Files.createDirectories(parent)
-        val temp = Files.createTempFile(parent, absolute.fileName.toString(), ".pending")
+        val prefix = absolute.fileName.toString().padEnd(3, '_')
+        val temp = Files.createTempFile(parent, prefix, ".pending")
         try {
             DataOutputStream(Files.newOutputStream(temp, StandardOpenOption.WRITE)).use { out ->
                 out.writeInt(MAGIC)
@@ -107,7 +139,5 @@ public class FileBackedSequenceReplayGuard(private val stateFile: Path) : Sequen
         const val MAGIC: Int = 0x4C415952
         const val VERSION: Int = 2
         const val DIGEST_BYTES: Int = 32
-        const val MAX_PAYLOAD_BYTES: Int = 128 * 1024 * 1024
-        const val MAX_SESSIONS: Int = 1_000_000
     }
 }
