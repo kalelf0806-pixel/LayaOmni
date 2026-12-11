@@ -122,8 +122,8 @@ class UnifiedAiRouter(
     /** Nombre de clés Gemini configurées dans le coffre, sans exposer leurs secrets. */
     fun availableGeminiApiKeyCount(): Int = vault.getGeminiApiKeys().size
 
-    /** Modèle Gemini commun aux clés configurées, pour garantir la symétrie du débat. */
-    suspend fun commonGeminiModelId(): String? = withContext(Dispatchers.IO) {
+    /** Couple modèle/version commun à toutes les clés, pour une symétrie stricte. */
+    suspend fun commonGeminiModelPin(): Pair<String, String>? = withContext(Dispatchers.IO) {
         val keys = vault.getGeminiApiKeys()
         if (keys.isEmpty()) return@withContext null
         val modelsByKey = keys.map { key ->
@@ -138,20 +138,21 @@ class UnifiedAiRouter(
         val first = modelsByKey.firstOrNull().orEmpty()
         first.filter { candidate ->
             modelsByKey.drop(1).all { models -> models.any { it.id == candidate.id && it.apiVersion == candidate.apiVersion } }
-        }.maxByOrNull { it.dynamicScore }?.id
+        }.maxByOrNull { it.dynamicScore }?.let { it.id to it.apiVersion }
     }
 
     suspend fun generatePinned(
         prompt: String,
         modelId: String,
         keyIndex: Int,
+        pinnedModelApiVersion: String,
         systemInstruction: String = "",
         temperature: Double = 0.2
     ): Result<RouterResponse> {
         if (vault.getExecutionMode() == ExecutionMode.LOCAL_ONLY) {
             return Result.failure(IllegalStateException("Le débat multi-clés Gemini est indisponible en mode Local uniquement."))
         }
-        if (modelId.isBlank() || keyIndex !in vault.getGeminiApiKeys().indices) {
+        if (modelId.isBlank() || pinnedModelApiVersion.isBlank() || keyIndex !in vault.getGeminiApiKeys().indices) {
             return Result.failure(IllegalArgumentException("Modèle commun ou index de clé Gemini invalide."))
         }
         return generate(
@@ -161,7 +162,8 @@ class UnifiedAiRouter(
             temperature = temperature,
             allowLocalFallback = false,
             pinnedKeyIndex = keyIndex,
-            pinnedModelId = modelId
+            pinnedModelId = modelId,
+            pinnedModelApiVersion = pinnedModelApiVersion
         )
     }
 
@@ -188,7 +190,9 @@ class UnifiedAiRouter(
         /** Force une clé précise pour les traitements scientifiques multi-clés. */
         pinnedKeyIndex: Int? = null,
         /** Force le même modèle Gemini sur toutes les clés d'un débat. */
-        pinnedModelId: String? = null
+        pinnedModelId: String? = null,
+        /** Force aussi la même version API Gemini sur chaque clé. */
+        pinnedModelApiVersion: String? = null
     ): Result<RouterResponse> = withContext(Dispatchers.IO) {
         val globalMode = vault.getExecutionMode()
         val hintQ = routingHintQuery.ifBlank { prompt }
@@ -318,6 +322,7 @@ class UnifiedAiRouter(
                 discovery.discoverGeminiModels(apiKey, preferQuality = effectivePreferQuality, forceRefresh = false, keyHash = kh, preferHighRpd = preferHighRpd)
                     .mapNotNull { spec ->
                         if (!pinnedModelId.isNullOrBlank() && spec.id != pinnedModelId) return@mapNotNull null
+                        if (!pinnedModelApiVersion.isNullOrBlank() && spec.apiVersion != pinnedModelApiVersion) return@mapNotNull null
                         if ((encodedMedia.isNotEmpty() || estInputTokens > 8_000) && "gemma" in spec.id.lowercase()) return@mapNotNull null
                         val stateKey = "$kh|${spec.id}"
                         val st = statesMap[stateKey]?.takeIf { it.pacificDay == ptDay } ?: AiModelStateEntity(stateKey, ptDay)
