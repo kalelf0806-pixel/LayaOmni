@@ -381,12 +381,12 @@ public object CognitiveKnowledgeRanker {
         val secondResolvedEvidenceCount = second.supportingEvidenceKinds.values.sum() +
             second.contradictingEvidenceKinds.values.sum()
         val relation = when {
-            firstResolvedEvidenceCount == 0 && secondResolvedEvidenceCount == 0 ->
-                RankingDimensionRelation.EQUIVALENT
-            firstResolvedEvidenceCount == 0 || secondResolvedEvidenceCount == 0 ->
-                RankingDimensionRelation.NOT_ASSESSED
             first.unresolvedEvidenceIds.isNotEmpty() || second.unresolvedEvidenceIds.isNotEmpty() ||
                 first.unresolvedSourceIds.isNotEmpty() || second.unresolvedSourceIds.isNotEmpty() ->
+                RankingDimensionRelation.NOT_ASSESSED
+            first.unassessedSourceIds.isEmpty() && second.unassessedSourceIds.isEmpty() ->
+                RankingDimensionRelation.EQUIVALENT
+            firstResolvedEvidenceCount == 0 || secondResolvedEvidenceCount == 0 ->
                 RankingDimensionRelation.NOT_ASSESSED
             first.unassessedSourceIds.size < second.unassessedSourceIds.size ->
                 RankingDimensionRelation.FIRST_PREFERRED
