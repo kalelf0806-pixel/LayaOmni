@@ -311,20 +311,25 @@ public class SqliteRomeRepository(
             "SELECT libelle FROM appellations WHERE code_rome = ? ORDER BY code_ogr", listOf(code)
         ).mapNotNull { it.string("libelle") }
 
-        val linked = parseLinkedItems(row.competenciesJson)
+        // Parse each exported JSON column once and project all fields during one tree walk.
+        val competencyJson = parseRomeJson(row.competenciesJson, RomeJsonColumn.COMPETENCIES)
+        val contextJson = parseRomeJson(row.contextsJson, RomeJsonColumn.CONTEXTS)
+        val sectorJson = parseRomeJson(row.sectorsJson, RomeJsonColumn.SECTORS)
+        val mobilityJson = parseRomeJson(row.mobilityJson, RomeJsonColumn.MOBILITIES)
+        val linked = competencyJson.linkedItems
         val ids = linked.mapNotNull { it.referenceId }.distinct()
         val dbSkills = loadCompetencies(ids)
         val dbKnowledge = loadKnowledge(ids)
-        val inlineSkills = linked.filter { it.label != null && isCompetencyPath(it.path) }.map {
+        val inlineSkills = linked.filter { it.label != null }.map {
             RomeCompetencyRow(
                 it.referenceId ?: stableLong(it.label!!), it.label!!, null, null, null, it.description, null, null
             )
         }
         val skills = (dbSkills + inlineSkills).distinctBy { it.id }.sortedBy { it.id }
 
-        val contexts = extractNamedValues(row.contextsJson, setOf("libelle", "label", "nom", "description", "contexte"))
-        val sectors = extractNamedValues(row.sectorsJson, setOf("libelle", "label", "nom", "secteur"))
-        val mobility = extractNamedValues(row.mobilityJson, setOf("libelle", "label", "nom", "mobilite"))
+        val contexts = contextJson.contexts
+        val sectors = sectorJson.sectors
+        val mobility = mobilityJson.mobilities
         val metadata = listOfNotNull(
             row.access?.takeIf(String::isNotBlank)?.let { "Accès au métier : " + it },
             row.eco?.takeIf(String::isNotBlank)?.let { "Transition écologique : " + it },
@@ -332,7 +337,7 @@ public class SqliteRomeRepository(
             row.demographic?.takeIf(String::isNotBlank)?.let { "Transition démographique : " + it },
             row.regulated?.takeIf(String::isNotBlank)?.let { "Emploi réglementé : " + it },
             row.executive?.takeIf(String::isNotBlank)?.let { "Emploi cadre : " + it },
-            (dbKnowledge.map { it.label } + extractKnowledgeLabels(row.competenciesJson))
+            (dbKnowledge.map { it.label } + competencyJson.knowledge)
                 .distinct().takeIf { it.isNotEmpty() }
                 ?.let { "Savoirs associés : " + it.joinToString("; ") }
         )
@@ -351,10 +356,8 @@ public class SqliteRomeRepository(
             externalUris = mapOf("rome" to "urn:rome:v463:occupation:" + code)
         )
 
-        val risks = extractNamedValues(row.contextsJson,
-            setOf("risque", "risques", "danger", "dangers", "exposition", "contrainte", "securite"))
-        val resources = extractNamedValues(row.competenciesJson,
-            setOf("outil", "outils", "ressource", "ressources", "materiel", "equipement"))
+        val risks = contextJson.risks
+        val resources = competencyJson.resources
         val competencies = skills.map { skill ->
             CognitiveCompetency(
                 id = stableId("rome:v463:competency:" + code + ":" + skill.id),
@@ -425,86 +428,99 @@ public class SqliteRomeRepository(
         }
     }
 
-    private fun parseLinkedItems(raw: String?): List<RomeLinkedItem> {
-        if (raw.isNullOrBlank()) return emptyList()
-        val root = runCatching { Json.parseToJsonElement(raw) }.getOrNull() ?: return emptyList()
-        val result = mutableListOf<RomeLinkedItem>()
-        fun walk(element: JsonElement, path: String) {
-            when (element) {
-                is JsonObject -> {
-                    val keys = element.keys.associateBy { it.lowercase().replace('-', '_') }
-                    val idKey = keys.entries.firstOrNull { it.key in setOf(
-                        "code_ogr", "codeogr", "competence_id", "id_competence", "savoir_id", "id_savoir"
-                    ) }?.value
-                    val id = idKey?.let { element[it]?.jsonLongOrNull() }
-                    val labelKey = keys.entries.firstNotNullOfOrNull { (key, original) ->
-                        if (key in setOf("libelle", "label", "intitule", "nom")) original else null
-                    }
-                    val descriptionKey = keys.entries.firstNotNullOfOrNull { (key, original) ->
-                        if (key in setOf("definition", "description", "detail")) original else null
-                    }
-                    val label = labelKey?.let { element[it]?.jsonText() }
-                    val description = descriptionKey?.let { element[it]?.jsonText() }
-                    if (id != null || label != null) result += RomeLinkedItem(id, label, description, path)
-                    element.forEach { (key, value) -> walk(value, path + "/" + key.lowercase()) }
-                }
-                is JsonArray -> element.forEach { walk(it, path) }
-                is JsonPrimitive -> if (path.contains("compet", ignoreCase = true) ||
-                    path.contains("savoir", ignoreCase = true)) {
-                    element.contentOrNull?.toLongOrNull()?.let {
-                        result += RomeLinkedItem(it, null, null, path)
-                    }
-                }
+    private enum class RomeJsonColumn { COMPETENCIES, CONTEXTS, SECTORS, MOBILITIES }
+
+    private data class RomeJsonProjection(
+        val linkedItems: List<RomeLinkedItem> = emptyList(),
+        val knowledge: List<String> = emptyList(),
+        val resources: List<String> = emptyList(),
+        val contexts: List<String> = emptyList(),
+        val sectors: List<String> = emptyList(),
+        val mobilities: List<String> = emptyList(),
+        val risks: List<String> = emptyList()
+    )
+
+    private fun parseRomeJson(raw: String?, column: RomeJsonColumn): RomeJsonProjection {
+        if (raw.isNullOrBlank()) return RomeJsonProjection()
+        val root = runCatching { Json.parseToJsonElement(raw) }.getOrNull()
+            ?: return RomeJsonProjection()
+        val linked = linkedSetOf<RomeLinkedItem>()
+        val knowledge = linkedSetOf<String>()
+        val resources = linkedSetOf<String>()
+        val contexts = linkedSetOf<String>()
+        val sectors = linkedSetOf<String>()
+        val mobilities = linkedSetOf<String>()
+        val risks = linkedSetOf<String>()
+        val labelKeys = setOf("libelle", "label", "intitule", "nom", "description", "texte", "detail")
+        val idKeys = setOf("code_ogr", "codeogr", "competence_id", "id_competence", "savoir_id", "id_savoir")
+
+        fun category(path: String): String = when (column) {
+            RomeJsonColumn.COMPETENCIES -> when {
+                path.contains("ressource") || path.contains("outil") ||
+                    path.contains("materiel") || path.contains("equipement") -> "resource"
+                path.contains("savoir") && !path.contains("savoir_faire") &&
+                    !path.contains("savoir-faire") -> "knowledge"
+                path.contains("compet") || path.contains("savoir_faire") ||
+                    path.contains("savoir-faire") -> "competency"
+                else -> "other"
+            }
+            RomeJsonColumn.CONTEXTS -> if (listOf(
+                "risque", "danger", "exposition", "contrainte", "securite"
+            ).any(path::contains)) "risk" else "context"
+            RomeJsonColumn.SECTORS -> "sector"
+            RomeJsonColumn.MOBILITIES -> "mobility"
+        }
+
+        fun addValue(target: String, value: String) {
+            val clean = value.trim().takeIf(String::isNotBlank) ?: return
+            when (target) {
+                "resource" -> resources += clean
+                "knowledge" -> knowledge += clean
+                "context" -> contexts += clean
+                "sector" -> sectors += clean
+                "mobility" -> mobilities += clean
+                "risk" -> risks += clean
             }
         }
-        walk(root, "")
-        return result.distinct()
-    }
 
-    private fun extractKnowledgeLabels(raw: String?): List<String> {
-        if (raw.isNullOrBlank()) return emptyList()
-        val root = runCatching { Json.parseToJsonElement(raw) }.getOrNull() ?: return emptyList()
-        val labels = linkedSetOf<String>()
         fun walk(element: JsonElement, path: String) {
+            val target = category(path.lowercase().replace('-', '_'))
             when (element) {
                 is JsonObject -> {
-                    val knowledgePath = path.split('/').any {
-                        it.contains("savoir", ignoreCase = true) || it.contains("knowledge", ignoreCase = true)
+                    val normalizedKeys = element.keys.associateBy { it.lowercase().replace('-', '_') }
+                    val id = normalizedKeys.entries.firstOrNull { it.key in idKeys }
+                        ?.value?.let { element[it]?.jsonLongOrNull() }
+                    val label = normalizedKeys.entries.firstOrNull { it.key in labelKeys }
+                        ?.value?.let { element[it]?.jsonText() }
+                    val description = normalizedKeys.entries.firstOrNull {
+                        it.key in setOf("definition", "description", "detail")
+                    }?.value?.let { element[it]?.jsonText() }
+                    if (target == "competency" && (id != null || label != null)) {
+                        linked += RomeLinkedItem(id, label, description, path)
+                    } else if (label != null) {
+                        addValue(target, label)
                     }
-                    if (knowledgePath) {
-                        val label = element.entries.firstNotNullOfOrNull { (key, value) ->
-                            if (key.lowercase() in setOf("libelle", "label", "intitule", "nom")) value.jsonText()
-                            else null
+                    element.forEach { (key, value) ->
+                        if (key.lowercase() !in labelKeys && key.lowercase() !in idKeys) {
+                            walk(value, path + "/" + key.lowercase())
                         }
-                        label?.trim()?.takeIf(String::isNotBlank)?.let(labels::add)
                     }
-                    element.forEach { (key, value) -> walk(value, path + "/" + key.lowercase()) }
                 }
                 is JsonArray -> element.forEach { walk(it, path) }
-                else -> Unit
-            }
-        }
-        walk(root, "")
-        return labels.toList()
-    }
-
-    private fun extractNamedValues(raw: String?, acceptedKeys: Set<String>): List<String> {
-        if (raw.isNullOrBlank()) return emptyList()
-        val root = runCatching { Json.parseToJsonElement(raw) }.getOrNull() ?: return emptyList()
-        val values = linkedSetOf<String>()
-        fun walk(element: JsonElement, key: String = "", selected: Boolean = false) {
-            val selectedHere = selected || key in acceptedKeys
-            when (element) {
-                is JsonObject -> element.forEach { (childKey, child) ->
-                    walk(child, childKey.lowercase(), selectedHere)
+                is JsonPrimitive -> {
+                    if (element.isString) addValue(target, element.content)
+                    else if (target == "competency") {
+                        element.contentOrNull?.toLongOrNull()?.let { linked += RomeLinkedItem(it, null, null, path) }
+                    }
                 }
-                is JsonArray -> element.forEach { walk(it, key, selectedHere) }
-                is JsonPrimitive -> if (selectedHere) element.contentOrNull?.trim()
-                    ?.takeIf(String::isNotBlank)?.let(values::add)
             }
         }
-        walk(root)
-        return values.toList()
+
+        walk(root, "")
+        return RomeJsonProjection(
+            linked.toList(), knowledge.toList(), resources.toList(), contexts.toList(),
+            sectors.toList(), mobilities.toList(), risks.toList()
+        )
     }
 
     private fun isCompetencyPath(path: String): Boolean =
