@@ -67,6 +67,17 @@ jobs:
         if: steps.android-sdk.outputs.available == 'true'
         run: gradle :app:lintDebug --no-daemon --stacktrace
 
+      - name: Print complete Android lint report
+        if: always() && steps.android-sdk.outputs.available == 'true'
+        shell: bash
+        run: |
+          report="app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
+          if [ -f "$report" ]; then
+            cat "$report"
+          else
+            echo "Android lint text report was not generated."
+          fi
+
 # Safety-core remains a pure JVM module; this workflow runs both independent test suites.
 # Production anti-replay and authentication adapters are platform-owned and tested separately.
 # The JVM tests exercise deterministic contracts with synthetic trust adapters.
