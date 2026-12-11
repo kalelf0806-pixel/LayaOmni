@@ -199,6 +199,17 @@ class SafetyCoreTest {
         )
     }
 
+    @Test fun staleCriticalSensorTriggersSafeState() {
+        val stale = validEvidence().copy(sensors = validEvidence().sensors.map {
+            it.copy(observedAt = now.minusSeconds(10))
+        })
+        val decision = evaluator.evaluate(envelope(0, evidence = stale), now)
+        assertEquals(
+            SafeStateReason.CRITICAL_SENSOR_STALE,
+            assertIs<SafetyDecision.TriggerSafeState>(decision).command.reason
+        )
+    }
+
     @Test fun failedCriticalSensorTriggersSafeState() {
         val evidence = validEvidence()
         val broken = evidence.copy(sensors = evidence.sensors.map {
