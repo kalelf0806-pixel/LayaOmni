@@ -106,9 +106,9 @@
     <string name="science_sources">Bases web (%1$d/6) :</string>
     <string name="science_sources_none">Aucune (fichiers seuls)</string>
     <string name="science_sources_all">Toutes (6)</string>
-    <string name="science_deliverables">Livrables (%1$d/4) :</string>
+    <string name="science_deliverables">Livrables (%1$d/7) :</string>
     <string name="science_deliverables_one">1 seul</string>
-    <string name="science_deliverables_all">Tous (4)</string>
+    <string name="science_deliverables_all">Tous (7)</string>
     <string name="science_generate" tools:ignore="PluralsCandidate">Générer %1$d PDF (%2$d base(s) + %3$d fichier(s))</string>
     <string name="science_reports">Rapports enregistrés (%1$d)</string>
     <string name="science_open_pdf">Ouvrir PDF</string>
