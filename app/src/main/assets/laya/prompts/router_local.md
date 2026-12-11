@@ -7,7 +7,7 @@ sans markdown, sans préambule.
 
 ## Format de sortie (strict, une seule ligne)
 
-{"intent":"SKILL","skillId":"math_calc","cleanArg":"42 * 18","needsMemory":false}
+{"intent":"TEXT_CHAT","skillId":"","cleanArg":"","needsMemory":false}
 
 - `intent` : une seule valeur parmi
   `TEXT_CHAT`, `TTS_AUDIO`, `CREATE_TOOL`,
@@ -37,6 +37,9 @@ sans markdown, sans préambule.
   image/vidéo/audio) et il faut demander une précision AVANT d'agir.
 - `TEXT_CHAT` : tout le reste (question, explication, conversation,
   code, traduction, analyse de pièces jointes...).
+
+- Ne recopie JAMAIS un exemple du prompt dans ta réponse JSON. Les exemples servent uniquement à illustrer le format et ne sont jamais des demandes de l'utilisateur.
+- Réponds par défaut avec `intent` = `TEXT_CHAT` pour toute question, explication ou conversation ordinaire. Ne choisis `SKILL` que si le message réel de l'utilisateur demande clairement cette compétence.
 
 ## Règles d'extraction de `cleanArg` (pour `SKILL` uniquement)
 
