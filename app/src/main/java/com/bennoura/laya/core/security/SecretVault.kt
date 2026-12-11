@@ -52,16 +52,16 @@ data class SecretImportReport(
  *    dans l'ancien `config_laya.txt` est chiffrée dans le coffre, puis le
  *    fichier en clair est effacé de façon sécurisée
  *    ([StorageGuard.secureWipe]). Après migration, le fichier n'existe plus.
- * 4. PARAMÈTRES NON SECRETS EXTERNALISÉS (Étape 2). URL, chemins, modèles,
- *    ordre des moteurs d'image, hyperparamètres LLM : ils vivent dans
- *    `LayaSettings` / `assets/laya/config/defaults.json`, jamais en dur ici.
+ * 4. PARAMÈTRES NON SECRETS EXTERNALISÉS (Étape 2). URL, chemins, modèles
+ *    et paramètres LLM vivent dans `LayaSettings` /
+ *    `assets/laya/config/defaults.json`, jamais en dur ici.
  *    Les anciennes constantes `DEFAULT_*` ont été supprimées.
  *
- * Compatibilité : toutes les méthodes publiques existantes sont conservées
- * (mêmes noms, mêmes signatures). `loadFromConfigTxtIfPresent()` et
- * `syncToConfigTxt()` restent appelables mais ne font plus ce que leur nom
- * suggérait : elles déclenchent l'import sécurisé + la persistance des
- * paramètres non secrets.
+ * Compatibilité : les méthodes publiques encore utilisées par Laya sont
+ * conservées. Les getters et imports propres à la génération visuelle,
+ * désormais retirée de cette application, ne sont plus exposés.
+ * `loadFromConfigTxtIfPresent()` et `syncToConfigTxt()` restent appelables
+ * et déclenchent l'import sécurisé + la persistance des paramètres non secrets.
  */
 class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     private val appContext = context.applicationContext
