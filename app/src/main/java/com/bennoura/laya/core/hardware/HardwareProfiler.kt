@@ -201,7 +201,7 @@ class HardwareProfiler(
         }
 
         val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else ""
-        val platform = getSysProp("ro.board.platform")
+        val platform = Build.HARDWARE.orEmpty()
         val socUpper = "$soc $platform".uppercase()
 
         val hasOpenCl = File("/vendor/lib64/libOpenCL.so").exists() || File("/system/vendor/lib64/libOpenCL.so").exists()
@@ -317,15 +317,12 @@ class HardwareProfiler(
         }
     }
 
-    private fun getSysProp(key: String): String = runCatching {
-        val c = Class.forName("android.os.SystemProperties")
-        c.getMethod("get", String::class.java, String::class.java).invoke(null, key, "") as String
-    }.getOrDefault("")
+
 
     fun discoverCameras(): List<CameraLensSpec> = runCatching {
         val cm = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return@runCatching emptyList()
         val allIds = linkedSetOf<String>()
-        cm.cameraIdList.forEach { lid -> allIds += lid; if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) runCatching { allIds.addAll(cm.getCameraCharacteristics(lid).physicalCameraIds) } }
+        cm.cameraIdList.forEach { lid -> allIds += lid; runCatching { allIds.addAll(cm.getCameraCharacteristics(lid).physicalCameraIds) } }
         allIds.mapNotNull { cid ->
             runCatching {
                 val ch = cm.getCameraCharacteristics(cid)
