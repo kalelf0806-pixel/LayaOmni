@@ -162,19 +162,34 @@ public class CanonicalCognitiveCodec<T>(
             second.toByteArray(StandardCharsets.US_ASCII)
         )
 
-    private fun canonicalize(element: JsonElement): JsonElement = when (element) {
+    private fun canonicalize(element: JsonElement, propertyName: String? = null): JsonElement = when (element) {
         is JsonObject -> JsonObject(
             element.entries.sortedBy { it.key }.associate { (key, value) ->
-                key to canonicalize(value)
+                key to canonicalize(value, key)
             }
         )
-        is JsonArray -> JsonArray(element.map(::canonicalize))
+        is JsonArray -> {
+            val values = element.map { canonicalize(it) }
+            if (propertyName in UNORDERED_SET_PROPERTIES) {
+                JsonArray(values.sortedBy { it.toString() })
+            } else {
+                JsonArray(values)
+            }
+        }
         else -> element
     }
 
     private companion object {
         const val FORMAT_VERSION: Int = 1
         const val SUPPORTED_SCHEMA_VERSION: Int = 1
+        val UNORDERED_SET_PROPERTIES: Set<String> = setOf(
+            "sourceAuthorityRoles",
+            "unresolvedEvidenceIds",
+            "unresolvedSourceIds",
+            "unassessedSourceIds",
+            "independentSupportingSourceGroups",
+            "independentContradictingSourceGroups"
+        )
     }
 }
 
