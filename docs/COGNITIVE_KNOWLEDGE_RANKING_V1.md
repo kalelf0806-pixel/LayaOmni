@@ -18,7 +18,7 @@ Comparer des affirmations déjà regroupées explicitement comme portant sur une
 - Statut épistémique.
 - Profil des rôles d'autorité des sources.
 - Types de preuves, répartis entre soutien et contradiction.
-- Incertitudes de mesures, avec identifiants de preuve, valeurs et unités conservés.
+- Mesures et incertitudes, y compris l'absence d'incertitude déclarée, avec identifiants de preuve, valeurs et unités conservés.
 - Révision et temporalité.
 
 ## Règles de prudence
