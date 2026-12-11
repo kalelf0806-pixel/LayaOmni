@@ -138,7 +138,7 @@ class SciencePipelineEngine(
             val debateText = if (debateEnabled) {
                 onProgress("Débat multi-clés : détection des disciplines...")
                 ScienceExpertDebateOrchestrator(aiRouter).run(corpusText, onProgress).getOrElse {
-                    "## Débat Collège d'Experts indisponible\n\nLe débat n'a pas pu être exécuté : ${it.message ?: "quota ou modèle commun indisponible"}. Aucun résultat interdisciplinaire n'est présenté comme validé."
+                    ScienceExpertDebatePlan.gracefulUnavailable(it.message ?: "quota ou modèle commun indisponible")
                 }
             } else ""
             val created = mutableListOf<ScienceReportEntity>()
