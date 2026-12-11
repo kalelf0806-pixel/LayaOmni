@@ -18,11 +18,13 @@ Cette implémentation est un banc de validation et un contrat exécutable, pas e
 
 ## 3. Révisions append-only
 
-- Les révisions sont écrites exclusivement par `appendRevision`.
-- La première révision est unique, numérotée 1 et sans prédécesseur.
+- La première insertion d'un objet qui porte un numéro de révision doit commencer à la révision 1.
+- La première révision est unique, numérotée 1 et sans prédécesseur ; elle peut être ajoutée par `appendRevision`.
 - Toute révision suivante doit référencer la dernière révision stockée du même sujet et porter exactement le numéro précédent + 1.
+- Pour un objet qui porte lui-même un numéro de révision (`CognitiveClaim`, `CognitiveConcept`, `CognitiveCompetency`, `CognitiveObjective`, `CognitiveIntention`), toute révision suivante passe obligatoirement par `replaceWithRevision`. Un appel isolé à `appendRevision` ne peut pas faire diverger l'objet courant et son historique.
+- `replaceWithRevision` vérifie que la révision actuelle de l'objet correspond à la dernière révision stockée, que la nouvelle valeur porte exactement le numéro de la révision ajoutée, puis remplace le payload et ajoute la révision dans la même transaction.
+- Pour les objets sans propriété de révision, `appendRevision` peut ajouter une entrée d'historique sans remplacement du payload.
 - Un identifiant de révision déjà utilisé ne peut pas être réécrit.
-- Une mise à jour du payload courant passe par replaceWithRevision, qui remplace le payload et ajoute la révision dans la même transaction ; l'échec de l'une annule les deux opérations.
 - Une révision ne peut pas être créée sans que son objet canonique sujet existe.
 - La lecture de l'historique vérifie l'intégrité de chaque révision.
 
