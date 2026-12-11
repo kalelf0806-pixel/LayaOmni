@@ -11,7 +11,7 @@ import java.time.Instant
  * for one another. supersededAt records when replacement became effective;
  * a future value is treated as a temporal anomaly, not as a scheduled change.
  */
-data class CognitiveTemporalRecord(
+public data class CognitiveTemporalRecord(
     val subjectId: CognitiveId,
     val occurredAt: Instant? = null,
     val sourcePublishedAt: Instant? = null,
@@ -36,11 +36,11 @@ data class CognitiveTemporalRecord(
      * acquisition. This is an ordering hint, not proof of truth or authority.
      * Raw future timestamps are retained and must be screened by the evaluator.
      */
-    val latestKnownUpdateAt: Instant?
+    public val latestKnownUpdateAt: Instant?
         get() = listOfNotNull(sourceModifiedAt, lastVerifiedAt, acquiredAt).maxOrNull()
 }
 
-enum class InformationFreshness {
+public enum class InformationFreshness {
     VERIFIED_CURRENT_AS_OF,
     SOURCE_CHANGED_AFTER_VERIFICATION,
     VERIFICATION_OVERDUE,
@@ -51,7 +51,7 @@ enum class InformationFreshness {
     FRESHNESS_UNKNOWN
 }
 
-data class FreshnessAssessment(
+public data class FreshnessAssessment(
     val subjectId: CognitiveId,
     val status: InformationFreshness,
     val assessedAt: Instant,
@@ -77,8 +77,8 @@ data class FreshnessAssessment(
  * comparison. Event timestamps ahead of asOf by no more than this tolerance
  * are not classified as anomalies; their stored values are never changed.
  */
-object CognitiveFreshnessEvaluator {
-    fun assess(
+public object CognitiveFreshnessEvaluator {
+    public public fun assess(
         record: CognitiveTemporalRecord,
         asOf: Instant,
         maxVerificationAge: Duration? = null,
