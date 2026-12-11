@@ -1,6 +1,5 @@
 package com.bennoura.laya.cognition
 
-import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
@@ -56,14 +55,9 @@ public data class RomeImportResult(
  * Importing knowledge never grants execution authority.
  */
 public class RomeCompetencyImporter(
-    private val occupationBaseUri: String = "https://candidat.francetravail.fr/metierscope/fiche-metier/"
+    private val config: RomeImportConfig = RomeImportConfig()
 ) {
-    init {
-        require(runCatching {
-            val uri = URI.create(occupationBaseUri)
-            uri.isAbsolute && uri.scheme != null
-        }.getOrDefault(false)) { "ROME occupation base URI must be absolute" }
-    }
+    public constructor(occupationBaseUri: String) : this(RomeImportConfig(occupationBaseUri))
 
     public fun importJson(json: String, importedAt: Instant): RomeImportResult {
         val root = try {
@@ -202,9 +196,9 @@ public class RomeCompetencyImporter(
         importedAt: Instant
     ): RomeImportedOccupation {
         val code = rawCode.trim().uppercase(Locale.ROOT)
-        require(code.matches(Regex("[A-Z][0-9]{4,5}"))) { "Invalid ROME code: $rawCode" }
+        require(config.occupationCodePattern.matches(code)) { "Invalid ROME code: $rawCode" }
         require(title.isNotBlank() && definition.isNotBlank()) { "ROME title and definition are required" }
-        val uri = occupationBaseUri.trimEnd('/') + "/" +
+        val uri = config.occupationBaseUri.trimEnd('/') + "/" +
             URLEncoder.encode(code, StandardCharsets.UTF_8).replace("+", "%20")
         val conceptId = stableId("rome:occupation:$code")
         val concept = CognitiveConcept(
