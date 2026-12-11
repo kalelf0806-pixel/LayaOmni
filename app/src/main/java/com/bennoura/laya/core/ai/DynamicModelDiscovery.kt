@@ -1,5 +1,7 @@
 package com.bennoura.laya.core.ai
 
+import android.os.Environment
+
 import com.bennoura.laya.core.db.AiModelStateEntity
 import com.bennoura.laya.core.db.AiQuotaDao
 import com.bennoura.laya.core.storage.LayaLogger
@@ -151,7 +153,7 @@ class DynamicModelDiscovery(
 
     private val markovStats = ConcurrentHashMap<String, MarkovPairStats>()
     private val markovFile: File by lazy {
-        val dir = storageGuard?.memoireDir ?: File("/storage/emulated/0/Download/LayaOmni/Memoire").apply { mkdirs() }
+        val dir = storageGuard?.memoireDir ?: File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "LayaOmni/Memoire").apply { mkdirs() }
         File(dir, "markov_health.json")
     }
     @Volatile private var lastMarkovRefreshMs: Long = 0L
@@ -445,7 +447,7 @@ class DynamicModelDiscovery(
     }
 
     private fun persistedCacheFile(): File {
-        val dir = storageGuard?.memoireDir ?: File("/storage/emulated/0/Download/LayaOmni/Memoire").apply { mkdirs() }
+        val dir = storageGuard?.memoireDir ?: File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "LayaOmni/Memoire").apply { mkdirs() }
         return File(dir, "discovered_models.json")
     }
 
