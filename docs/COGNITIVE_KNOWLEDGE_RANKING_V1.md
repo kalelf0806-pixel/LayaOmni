@@ -31,7 +31,8 @@ Comparer des affirmations déjà regroupées explicitement comme portant sur une
 6. Une révision plus récente ou un horodatage plus récent ne rend pas une affirmation plus vraie.
 7. Une donnée absente produit NOT_ASSESSED et peut empêcher une conclusion de dominance.
 8. Des avantages opposés produisent TRADE_OFF ; aucun gagnant unique n'est fabriqué.
-9. Les affirmations non dominées forment un ensemble, pas un podium de vérité.
+9. Une avance sur certaines dimensions ne devient une dominance que si toutes les autres dimensions sont comparables et équivalentes ; une dimension incomparable empêche de désigner un dominant.
+10. Les affirmations non dominées forment un ensemble, pas un podium de vérité.
 
 ## Résultat
 
