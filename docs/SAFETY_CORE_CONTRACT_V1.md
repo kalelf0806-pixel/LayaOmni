@@ -8,7 +8,7 @@ Cette tranche fournit des modèles immuables, un évaluateur déterministe, une 
 ## Enveloppe
 `BrainToSafetyEnvelope` porte une session, un compteur `sequenceNumber >= 0`, les instants d'émission/expiration, une proposition, une référence de heartbeat cryptographique et un instantané de preuves. Les vérificateurs de heartbeat, d'intégrité/provenance des preuves et des faits sont des interfaces injectées. Les booléens déclaratifs du calculateur cognitif ne suffisent jamais à établir une preuve : les adaptateurs de confiance doivent vérifier les références et signatures réelles. Aucune clé privée, signature brute ou secret n'est transporté dans les objets de domaine.
 
-Les bornes physiques sont finies, positives ou nulles et comparées à une politique explicite par périmètre. Les compteurs et index de protocole acceptent zéro.
+Les bornes physiques sont finies, positives ou nulles et comparées à une politique explicite par périmètre. Les compteurs et index de protocole acceptent zéro. Le garde anti-rejeu est une interface atomique par session ; l'implémentation mémoire fournie sert uniquement aux tests. En production, son état doit survivre aux redémarrages dans un composant protégé, ou être remplacé par une nouvelle session cryptographique non réutilisable.
 
 ## Refus et état sûr
 - Une enveloppe expirée, hors session, rejouée ou dépourvue de heartbeat valide est refusée.
