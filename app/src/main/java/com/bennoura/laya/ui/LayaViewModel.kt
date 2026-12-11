@@ -40,6 +40,8 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
+private val LAYA_JSON: Json = Json { ignoreUnknownKeys = true }
+
 data class ChatEntry(
     val isUser: Boolean,
     val title: String,
@@ -94,6 +96,7 @@ data class RobotStatus(
 
 private enum class FunnelMode { FORGE_TOOL, CLARIFY_REQUEST }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class LayaViewModel(private val c: AppContainer, private val appContext: Context) : ViewModel() {
     // Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09) :
     // les flux jobs, historyJobs, mailDrafts et careerProfile sont supprimés.
@@ -297,7 +300,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         val roomSwitched = granted && c.switchDatabaseToDiskIfReady()
         if (roomSwitched) _dbVersion.value += 1
         if (granted) {
-            c.vault.loadFromConfigTxtIfPresent()
+            c.vault.importLegacySecretsIfPresent()
             _execMode.value = c.vault.getExecutionMode()
             _themeMode.value = c.vault.getThemeMode()
             _llmConfig.value = c.vault.getLocalLlmConfig()
@@ -308,7 +311,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             refreshMemoryTraces()
             refreshStagedSkills()
             viewModelScope.launch { c.backupRestore.restoreIfNeeded(); c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills() }
-            if (changed) { c.vault.syncToConfigTxt(); _statusMessage.value = "Accès fichiers activé : Download/LayaOmni/ & Gemma 4 prêts !" + if (roomSwitched) " Base Room basculée sur disque." else "" }
+            if (changed) { c.vault.persistNonSecretSettings(); _statusMessage.value = "Accès fichiers activé : Download/LayaOmni/ & Gemma 4 prêts !" + if (roomSwitched) " Base Room basculée sur disque." else "" }
             else if (roomSwitched) { _statusMessage.value = "Base Room basculée sur disque : Download/LayaOmni/Memoire/laya_unified.db" }
         }
         _hwReport.value = c.hardwareProfiler.inspect()
@@ -444,7 +447,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 DISCUSSION :
 $transcript"""
             val aiRes = c.aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, allowLocalFallback = true)
-            val parsed = aiRes.getOrNull()?.let { r -> runCatching { val s = r.text.indexOf('{'); val e = r.text.lastIndexOf('}'); Json { ignoreUnknownKeys = true }.parseToJsonElement(if (s >= 0 && e > s) r.text.substring(s, e + 1) else r.text).jsonObject }.getOrNull() }
+            val parsed = aiRes.getOrNull()?.let { r -> runCatching { val s = r.text.indexOf('{'); val e = r.text.lastIndexOf('}'); LAYA_JSON.parseToJsonElement(if (s >= 0 && e > s) r.text.substring(s, e + 1) else r.text).jsonObject }.getOrNull() }
             val body = parsed?.get("contenu")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: msgs.last().body.take(500)
             c.cognitiveMemory.addTrace(parsed?.get("domaine")?.jsonPrimitive?.contentOrNull ?: "Discussion", parsed?.get("entites")?.jsonPrimitive?.contentOrNull.orEmpty(), parsed?.get("mots_cles")?.jsonPrimitive?.contentOrNull.orEmpty(), parsed?.get("liens_assoc")?.jsonPrimitive?.contentOrNull.orEmpty(), parsed?.get("statut")?.jsonPrimitive?.contentOrNull ?: "ACTIF", 4, "Chat Laya", body)
                 .onSuccess { refreshMemoryTraces(); _statusMessage.value = "Mémoire consolidée !" }
@@ -951,7 +954,7 @@ $transcript"""
             val e = raw.lastIndexOf('}')
             if (s < 0 || e <= s) return@launch
             val parsed = runCatching {
-                Json { ignoreUnknownKeys = true }.decodeFromString<SkillFunnelStepResult>(raw.substring(s, e + 1))
+                LAYA_JSON.decodeFromString<SkillFunnelStepResult>(raw.substring(s, e + 1))
             }.getOrNull() ?: return@launch
             val valid = parsed.questions.filter { it.question.isNotBlank() }
             if (valid.isEmpty()) return@launch
