@@ -1,7 +1,5 @@
 package com.bennoura.laya.cognition
 
-import java.text.Normalizer
-import java.util.Locale
 
 /** Immutable snapshot of rows consumed by one lazy Lexique stream. */
 public data class LexiqueV4ImportReport(
@@ -127,8 +125,7 @@ public class LexiqueV4StreamingImporter {
 
     private fun normalizeHeader(raw: String): String = normalize(raw).replace(' ', '_')
 
-    private fun normalize(raw: String): String = Normalizer.normalize(raw.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
-        .filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
+    private fun normalize(raw: String): String = LexicalTokenPolicy.normalize(raw)
 
     private fun rootKind(type: String, etymology: String?): LexicalRootKind {
         val explicitType = normalize(type)
