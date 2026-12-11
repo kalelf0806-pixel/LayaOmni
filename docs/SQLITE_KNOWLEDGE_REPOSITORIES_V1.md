@@ -15,7 +15,7 @@ SqliteReadOnlyDatabase.openReadOnly(Path) opens SQLite JDBC with URI mode=ro and
 
 A caller that injects an existing Connection must provide an isolated connection and must not share it with code allowed to change connection pragmas. Production filesystem callers should prefer openReadOnly.
 
-The repository layer is pure JVM and has no Android, Room, network, model, scheduler or background-task dependency. The Android shell can own the asset-copy/open lifecycle and supply a platform SQLite connection in a later integration step; this module does not copy, mutate, or bundle either database.
+The repository layer is pure JVM and has no Android, Room, network, model, scheduler or background-task dependency. Android integration is provided by app-side AndroidSqliteReadOnlyQueryPort, which opens an existing filesystem path with SQLiteDatabase.OPEN_READONLY and enables PRAGMA query_only. The application owns any explicit asset-to-private-file copy before opening; this adapter never copies, mutates, or bundles either database.
 
 ## Lexicon adapter
 
