@@ -1118,7 +1118,7 @@ class UnifiedAiRouter(
         routableTools: List<RoutableToolSpec>,
         recentContext: String = "",
         skipModelsThisCall: MutableSet<String> = mutableSetOf()
-    ): Triple<String, String?, Int>? {
+    ): Pair<String, String?>? {
         if (routableTools.isEmpty()) return null
         val kh = sha8(apiKey)
         val candidates = bestTextChatCandidates(all, kh).filter { it.id !in skipModelsThisCall }
