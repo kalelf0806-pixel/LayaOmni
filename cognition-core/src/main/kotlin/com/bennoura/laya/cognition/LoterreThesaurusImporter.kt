@@ -228,6 +228,10 @@ public class LoterreThesaurusImporter(
             is JsonPrimitive -> deprecatedElement.booleanOrNull
                 ?: throw LoterreImportException("Concept $uri has a non-boolean deprecated flag")
             is JsonObject -> {
+                val declaredType = firstString(deprecatedElement, listOf("type"))
+                if (declaredType != null && declaredType != XSD_BOOLEAN_URI) {
+                    throw LoterreImportException("Concept $uri declares a non-boolean deprecated datatype")
+                }
                 val value = deprecatedElement["value"]
                 val raw = value as? JsonPrimitive
                     ?: throw LoterreImportException("Concept $uri has a malformed typed deprecated value")
@@ -403,6 +407,7 @@ public class LoterreThesaurusImporter(
 
     private companion object {
         const val DEFAULT_SOURCE_URI: String = "https://loterre.fr/"
+        const val XSD_BOOLEAN_URI: String = "http://www.w3.org/2001/XMLSchema#boolean"
         val URI_KEYS: List<String> = listOf("@id", "uri", "id", "uriCanonicale")
         val LANGUAGE_KEYS: List<String> = listOf("@language", "language", "lang")
         val PREFERRED_LABEL_KEYS: List<String> = listOf(
