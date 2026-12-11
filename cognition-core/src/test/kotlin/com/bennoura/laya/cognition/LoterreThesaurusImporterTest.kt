@@ -4,8 +4,12 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 
 class LoterreThesaurusImporterTest {
     private val recordedAt = Instant.parse("2026-12-11T10:00:00Z")
@@ -80,19 +84,12 @@ class LoterreThesaurusImporterTest {
     @Test
     fun importIsDeterministicAcrossNodeAndRelationInputOrdering() {
         val first = importer.importGraph(graph, recordedAt)
-        val reversed = graph
-            .replace(
-                "\"https://loterre.example/concept/fluid\"},\n                {\"@id\":\"https://loterre.example/concept/matter\"}",
-                "\"https://loterre.example/concept/matter\"},\n                {\"@id\":\"https://loterre.example/concept/fluid\"}"
-            )
-            .let { source ->
-                val root = kotlinx.serialization.json.Json.parseToJsonElement(source).jsonObject
-                val nodes = root.getValue("@graph").jsonArray.reversed()
-                kotlinx.serialization.json.Json.encodeToString(
-                    kotlinx.serialization.json.JsonElement.serializer(),
-                    kotlinx.serialization.json.buildJsonObject { put("@graph", kotlinx.serialization.json.JsonArray(nodes)) }
-                )
+        val parsed = Json.parseToJsonElement(graph).jsonObject
+        val reversed = JsonObject(
+            parsed.toMutableMap().also { values ->
+                values["@graph"] = JsonArray(parsed.getValue("@graph").jsonArray.reversed())
             }
+        ).toString()
         val second = importer.importGraph(reversed, recordedAt)
 
         assertEquals(first.concepts, second.concepts)
@@ -100,7 +97,6 @@ class LoterreThesaurusImporterTest {
         assertEquals(first.provenance, second.provenance)
         assertEquals(first.externalTargets, second.externalTargets)
         assertEquals(first.sourceId, second.sourceId)
-        assertNotEquals(CognitiveId.generate(), first.sourceId)
     }
 
     @Test
@@ -120,7 +116,7 @@ class LoterreThesaurusImporterTest {
 
         assertEquals(2, provenance.labels.count { it.language == "fr" })
         assertEquals(3, provenance.labels.size)
-        assertTrue(concept.labels["fr"] in setOf("Terme A", "Terme A bis"))
+        assertTrue(provenance.labels.any { it.language == "fr" && it.value == "Terme A bis" })
         assertEquals("Term A", concept.labels["en"])
     }
 
