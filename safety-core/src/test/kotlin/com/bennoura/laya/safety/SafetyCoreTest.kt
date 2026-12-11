@@ -19,7 +19,10 @@ class SafetyCoreTest {
         Duration.ofSeconds(5)
     )
     private val safeCommands = mutableListOf<SafeStateCommand>()
-    private val accessController = HumanAccessController(OfflineShamirRecoveryVerifier { true })
+    private val accessController = HumanAccessController(
+        OfflineShamirRecoveryVerifier { true },
+        HumanAuthorityVerifier { proof, _ -> proof.authorityReference == "root-authority" && proof.credentialProofReference == "verified-local-proof" }
+    )
     private val evaluator = SafetyCoreEvaluator(
         session, policy,
         HeartbeatVerifier { proof, expected, at ->
@@ -72,11 +75,13 @@ class SafetyCoreTest {
     @Test fun rearmRejectsTwoOfFourAndAcceptsThreeOfFour() {
         evaluator.signalHardwareEmergencyStop(now)
         val two = LocalAuthenticationProof(
+            "root-authority", "verified-local-proof",
             setOf(HumanFactorFamily.MEMORIAL, HumanFactorFamily.HARDWARE_TOKEN), now, true
         )
         assertFalse(evaluator.rearmAfterEmergencyStop(two))
         assertEquals(HumanAccessState.EMERGENCY_STOPPED, accessController.currentState())
         val three = LocalAuthenticationProof(
+            "root-authority", "verified-local-proof",
             setOf(HumanFactorFamily.MEMORIAL, HumanFactorFamily.HARDWARE_TOKEN, HumanFactorFamily.BEHAVIORAL_GESTURE),
             now, true
         )
@@ -148,7 +153,10 @@ class SafetyCoreTest {
     }
 
     @Test fun offlineShamirRecoveryOnlyReturnsLimitedReenrollmentAuthority() {
-        val access = HumanAccessController(OfflineShamirRecoveryVerifier { it.shareIndexes.size == 2 })
+        val access = HumanAccessController(
+            OfflineShamirRecoveryVerifier { it.shareIndexes.size == 2 },
+            HumanAuthorityVerifier { _, _ -> true }
+        )
         assertNotNull(access.recoverLimitedReenrollment(ShamirRecoveryRequest(setOf(0, 2), "offline-proof"), now))
         assertEquals(
             null,
