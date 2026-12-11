@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import androidx.core.net.toUri
 import com.bennoura.laya.skills.core.NativeSkill
 import com.bennoura.laya.skills.core.SkillContext
 import com.bennoura.laya.skills.core.SkillResult
@@ -108,9 +109,9 @@ class HereNavigationSkill(private val context: Context) : NativeSkill {
         }
 
         val targetUri = if (lat != null && lon != null) {
-            Uri.parse("here.directions://v1.0/mylocation/$lat,$lon?m=$mode")
+            "here.directions://v1.0/mylocation/$lat,$lon?m=$mode".toUri()
         } else {
-            Uri.parse("here.directions://v1.0/mylocation/${URLEncoder.encode(cleanedDest, "UTF-8")}?m=$mode")
+            "here.directions://v1.0/mylocation/${URLEncoder.encode(cleanedDest, "UTF-8")}?m=$mode".toUri()
         }
 
         val launched = withContext(Dispatchers.Main) {
@@ -120,9 +121,9 @@ class HereNavigationSkill(private val context: Context) : NativeSkill {
                 "HERE WeGo lancé"
             } else {
                 val geoUri = if (lat != null && lon != null) {
-                    Uri.parse("geo:$lat,$lon?q=$lat,$lon(${Uri.encode(cleanedDest)})")
+                    "geo:$lat,$lon?q=$lat,$lon(${Uri.encode(cleanedDest)})".toUri()
                 } else {
-                    Uri.parse("geo:0,0?q=${Uri.encode(cleanedDest)}")
+                    "geo:0,0?q=${Uri.encode(cleanedDest)}".toUri()
                 }
                 val okGeo = runCatching {
                     context.startActivity(Intent(Intent.ACTION_VIEW, geoUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
