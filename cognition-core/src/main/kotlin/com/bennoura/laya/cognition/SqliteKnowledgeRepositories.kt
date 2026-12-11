@@ -159,6 +159,13 @@ public data class LexiconMorphologyEntry(
     public val lemmaFrequency: Double?,
     public val isLemma: Boolean
 ) {
+    init {
+        require(id > 0L)
+        require(surfaceForm.isNotBlank() && lemma.isNotBlank() && grammaticalCategory.isNotBlank())
+        require(wordFrequency == null || wordFrequency.isFinite() && wordFrequency >= 0.0)
+        require(lemmaFrequency == null || lemmaFrequency.isFinite() && lemmaFrequency >= 0.0)
+    }
+
     public fun toEtymologyRecord(languageTag: String = "fr"): LexicalEtymologyRecord =
         LexicalEtymologyRecord(
             lemma = lemma, language = languageTag, rootKind = LexicalRootKind.OTHER,
@@ -178,7 +185,18 @@ public data class LexiconPsycholinguisticProfile(
     public val auditoryStrength: Double?,
     public val visualStrength: Double?,
     public val associations: List<String>
-)
+) {
+    init {
+        require(word.isNotBlank())
+        require(listOf(
+            concreteness, contextAvailability, valence, arousal, sensoryExperience,
+            familiarity, auditoryStrength, visualStrength
+        ).filterNotNull().all(Double::isFinite)) {
+            "Psycholinguistic profile values must be finite when present"
+        }
+        require(associations.none(String::isBlank))
+    }
+}
 
 public data class LexiconSemanticSearchHit(
     public val profile: LexiconPsycholinguisticProfile,
