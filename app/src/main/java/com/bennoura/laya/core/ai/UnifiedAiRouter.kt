@@ -119,6 +119,44 @@ class UnifiedAiRouter(
 
     fun pacificDay(): String = ZonedDateTime.now(pacificZone).format(DateTimeFormatter.ISO_LOCAL_DATE)
 
+    /** Nombre de clés Gemini configurées dans le coffre, sans exposer leurs secrets. */
+    fun availableGeminiApiKeyCount(): Int = vault.getGeminiApiKeys().size
+
+    /** Modèle Gemini commun aux clés configurées, pour garantir la symétrie du débat. */
+    suspend fun commonGeminiModelId(): String? = withContext(Dispatchers.IO) {
+        val keys = vault.getGeminiApiKeys()
+        if (keys.isEmpty()) return@withContext null
+        val modelsByKey = keys.map { key ->
+            discovery.discoverGeminiModels(
+                key,
+                preferQuality = true,
+                forceRefresh = false,
+                keyHash = sha8(key),
+                preferHighRpd = false
+            )
+        }
+        val first = modelsByKey.firstOrNull().orEmpty()
+        first.filter { candidate ->
+            modelsByKey.drop(1).all { models -> models.any { it.id == candidate.id && it.apiVersion == candidate.apiVersion } }
+        }.maxByOrNull { it.dynamicScore }?.id
+    }
+
+    suspend fun generatePinned(
+        prompt: String,
+        modelId: String,
+        keyIndex: Int,
+        systemInstruction: String = "",
+        temperature: Double = 0.2
+    ): Result<RouterResponse> = generate(
+        prompt = prompt,
+        systemInstruction = systemInstruction,
+        mode = AiMode.HIGH_QUALITY,
+        temperature = temperature,
+        allowLocalFallback = false,
+        pinnedKeyIndex = keyIndex,
+        pinnedModelId = modelId
+    )
+
     suspend fun generate(
         prompt: String,
         systemInstruction: String = "",
@@ -138,7 +176,11 @@ class UnifiedAiRouter(
         routingHintQuery: String = prompt,
         hasAttachments: Boolean = media.isNotEmpty(),
         /** Passe 1 déjà calculée par l'appelant (évite une double décision). */
-        decision: SemanticDecision? = null
+        decision: SemanticDecision? = null,
+        /** Force une clé précise pour les traitements scientifiques multi-clés. */
+        pinnedKeyIndex: Int? = null,
+        /** Force le même modèle Gemini sur toutes les clés d'un débat. */
+        pinnedModelId: String? = null
     ): Result<RouterResponse> = withContext(Dispatchers.IO) {
         val globalMode = vault.getExecutionMode()
         val hintQ = routingHintQuery.ifBlank { prompt }
@@ -263,9 +305,11 @@ class UnifiedAiRouter(
             )
 
             val candidates = apiKeys.flatMapIndexed { kIdx, apiKey ->
+                if (pinnedKeyIndex != null && kIdx != pinnedKeyIndex) return@flatMapIndexed emptyList()
                 val kh = sha8(apiKey)
                 discovery.discoverGeminiModels(apiKey, preferQuality = effectivePreferQuality, forceRefresh = false, keyHash = kh, preferHighRpd = preferHighRpd)
                     .mapNotNull { spec ->
+                        if (!pinnedModelId.isNullOrBlank() && spec.id != pinnedModelId) return@mapNotNull null
                         if ((encodedMedia.isNotEmpty() || estInputTokens > 8_000) && "gemma" in spec.id.lowercase()) return@mapNotNull null
                         val stateKey = "$kh|${spec.id}"
                         val st = statesMap[stateKey]?.takeIf { it.pacificDay == ptDay } ?: AiModelStateEntity(stateKey, ptDay)
