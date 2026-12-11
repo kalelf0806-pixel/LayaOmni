@@ -52,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import com.bennoura.laya.R
 import com.bennoura.laya.core.agent.CapitalizationCandidate
 import com.bennoura.laya.core.agent.CognitivePhase
-import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.skills.core.StagedSkill
 import com.bennoura.laya.ui.LayaViewModel
 
@@ -180,7 +179,6 @@ private fun SensorChip(icon: ImageVector, label: String, available: Boolean) {
 @Composable
 fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier) {
     val hw by vm.hwReport.collectAsState()
-    val execMode by vm.execMode.collectAsState()
     val robot by vm.robotStatus.collectAsState()
     CockpitCard(
         modifier = modifier.fillMaxWidth(),
@@ -196,11 +194,6 @@ fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier) {
                 CockpitTone.INFO
             )
             StatusBadge(hw.thermalStatusLabel, CockpitTone.IDLE)
-            StatusBadge(
-                "${stringResource(R.string.cockpit_telemetry_mode)} : " +
-                    stringResource(if (execMode == ExecutionMode.LOCAL_ONLY) R.string.cockpit_mode_local else R.string.cockpit_mode_cloud),
-                if (execMode == ExecutionMode.LOCAL_ONLY) CockpitTone.OK else CockpitTone.INFO
-            )
             SensorChip(
                 Icons.Default.Visibility,
                 if (robot.visionAvailable) stringResource(R.string.cockpit_sensor_vision_count, robot.visionCameraCount) else stringResource(R.string.cockpit_sensor_vision),
