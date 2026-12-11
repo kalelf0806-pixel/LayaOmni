@@ -102,14 +102,14 @@ public data class CognitiveCompetency(
     val requiredResources: List<String>,
     val risks: List<String>,
     val validationTests: List<CompetencyValidationTest>,
-    val conceptIds: List<CognitiveId> = emptyList(),
     val approvalStatus: CompetencyApprovalStatus = CompetencyApprovalStatus.DRAFT,
     val schemaVersion: Int = 1,
     override val revision: Int = 1,
     @Serializable(with = InstantIso8601Serializer::class)
     val createdAt: Instant,
     @Serializable(with = InstantIso8601Serializer::class)
-    val reviewedAt: Instant? = null
+    val reviewedAt: Instant? = null,
+    val conceptIds: List<CognitiveId> = emptyList()
 ) : CognitiveRevisioned {
     init {
         require(name.isNotBlank() && domain.isNotBlank() && description.isNotBlank() && method.isNotBlank()) {
