@@ -326,7 +326,6 @@ public class LoterreThesaurusImporter(
                 }
             }
         }
-        else -> emptyList()
     }
 
     private fun flattenLanguageValue(
@@ -344,7 +343,6 @@ public class LoterreThesaurusImporter(
                 listOf(LoterreLiteral(firstString(element, LANGUAGE_KEYS) ?: language, value.content, kind))
             } else emptyList()
         }
-        else -> emptyList()
     }
 
     /**
@@ -379,7 +377,6 @@ public class LoterreThesaurusImporter(
                 }
                 listOf(LoterreMetadataEntry(uri = uri, labels = labels))
             }
-            else -> throw LoterreImportException("Unsupported Loterre metadata value")
         }
         return entries.distinct().sortedWith(
             compareBy<LoterreMetadataEntry> { it.uri.orEmpty() }
@@ -406,7 +403,6 @@ public class LoterreThesaurusImporter(
                 listOf(uriValue.content)
             }
         }
-        else -> emptyList()
     }
 
     private fun firstString(node: JsonObject, keys: List<String>): String? =
