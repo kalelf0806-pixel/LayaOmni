@@ -522,7 +522,9 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
                             .append(key.recordId.value).append('|')
                             .append(fingerprints[key]).append('\n')
                     }
-                invalidations.sortedBy { it.subjectId.value }.forEach {
+                invalidations.sortedWith(
+                    compareBy<ProjectionInvalidation>({ it.subjectId.value }, { it.markedAt })
+                ).forEach {
                     append("projection=").append(it.subjectId.value).append('|')
                         .append(it.markedAt).append('\n')
                 }
