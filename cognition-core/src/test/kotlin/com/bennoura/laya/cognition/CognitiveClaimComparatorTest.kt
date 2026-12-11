@@ -41,7 +41,8 @@ class CognitiveClaimComparatorTest {
         statement = "The measured condition is present.",
         domain = "environment",
         status = status,
-        evidence = evidence
+        evidence = evidence,
+        recordedAt = Instant.parse("2026-12-11T00:00:00Z")
     )
 
     private fun compare(
@@ -106,7 +107,8 @@ class CognitiveClaimComparatorTest {
             statement = "Condition X is absent.",
             domain = "environment",
             status = EpistemicStatus.HYPOTHESIS,
-            evidence = emptyList()
+            evidence = emptyList(),
+            recordedAt = Instant.parse("2026-12-11T00:00:00Z")
         )
         val report = CognitiveClaimComparator.compare(
             comparisonKey = "condition-X",
@@ -133,14 +135,16 @@ class CognitiveClaimComparatorTest {
         ))
         val report = compare(
             claim,
-            listOf(sourceA, sourceB).associateBy { it.id },
-            listOf(evidenceA, evidenceB).associateBy { it.id },
+            listOf(sourceA, sourceMirror, sourceB).associateBy { it.id },
+            listOf(evidenceA, evidenceMirror, evidenceB).associateBy { it.id },
             emptyList()
         )
         val result = report.candidates.single()
         assertEquals(2, result.supportingEvidenceCount)
         assertEquals(1, result.contradictingEvidenceCount)
-        assertEquals(setOf(sourceA.id, sourceB.id), result.unassessedSourceIds)
+        assertEquals(setOf(sourceA.id, sourceMirror.id, sourceB.id), result.unassessedSourceIds)
+        assertTrue(sourceMirror.id in result.unassessedSourceIds)
+        assertTrue(result.missingEvidenceIds.isEmpty())
         assertTrue(result.independentSupportingSourceGroups.isEmpty())
         assertTrue(result.independentContradictingSourceGroups.isEmpty())
     }
@@ -228,7 +232,8 @@ class CognitiveClaimComparatorTest {
             statement = "A second proposition.",
             domain = "environment",
             status = EpistemicStatus.HYPOTHESIS,
-            evidence = emptyList()
+            evidence = emptyList(),
+            recordedAt = Instant.parse("2026-12-11T00:00:00Z")
         )
         val expired = FreshnessAssessment(
             subjectId = expiredClaim.id,
@@ -269,7 +274,8 @@ class CognitiveClaimComparatorTest {
             statement = "Second.",
             domain = "medicine",
             status = EpistemicStatus.HYPOTHESIS,
-            evidence = emptyList()
+            evidence = emptyList(),
+            recordedAt = Instant.parse("2026-12-11T00:00:00Z")
         )
         fun compareCandidates(candidates: List<ClaimComparisonCandidate>) =
             CognitiveClaimComparator.compare(
