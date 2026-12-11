@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 /** Semantic role of a preserved SKOS literal. */
 public enum class LoterreLiteralKind {
@@ -37,7 +38,11 @@ public data class TerminologicalConceptProvenance(
     public val sourceUri: String,
     public val canonicalUri: String,
     public val labels: List<LoterreLiteral>,
-    public val definitions: List<LoterreLiteral>
+    public val definitions: List<LoterreLiteral>,
+    public val isDeprecated: Boolean = false,
+    public val domain: List<String> = emptyList(),
+    public val semCategory: List<String> = emptyList(),
+    public val inScheme: List<String> = emptyList()
 ) {
     init {
         require(sourceUri.isNotBlank() && canonicalUri.isNotBlank())
@@ -116,7 +121,11 @@ public class LoterreThesaurusImporter(
                 ),
                 definitions = node.definitions.distinct().sortedWith(
                     compareBy<LoterreLiteral> { it.language }.thenBy { it.value }
-                )
+                ),
+                isDeprecated = node.isDeprecated,
+                domain = node.domain,
+                semCategory = node.semCategory,
+                inScheme = node.inScheme
             )
         }.sortedBy { it.conceptId.value }
 
@@ -196,6 +205,16 @@ public class LoterreThesaurusImporter(
         if (labels.isEmpty()) throw LoterreImportException("Concept node $uri has no label")
 
         val definitions = literals(node, DEFINITION_KEYS, LoterreLiteralKind.DEFINITION)
+        val deprecatedElement = node["deprecated"]
+        val isDeprecated = when (deprecatedElement) {
+            null -> false
+            is JsonPrimitive -> deprecatedElement.booleanOrNull
+                ?: throw LoterreImportException("Concept $uri has a non-boolean deprecated flag")
+            else -> throw LoterreImportException("Concept $uri has a non-boolean deprecated flag")
+        }
+        val domain = metadataValues(node["domain"])
+        val semCategory = metadataValues(node["semCategory"])
+        val inScheme = metadataValues(node["inScheme"])
         val edges = mutableListOf<ParsedEdge>()
         RELATION_KEYS.forEach { (key, predicate) ->
             node[key]?.let { value ->
@@ -219,6 +238,10 @@ public class LoterreThesaurusImporter(
             definitions = definitions.distinct().sortedWith(
                 compareBy<LoterreLiteral> { it.language }.thenBy { it.value }
             ),
+            isDeprecated = isDeprecated,
+            domain = domain,
+            semCategory = semCategory,
+            inScheme = inScheme,
             edges = edges.distinct().sortedWith(
                 compareBy<ParsedEdge> { it.predicate.name }.thenBy { it.targetUri }
             )
@@ -275,14 +298,41 @@ public class LoterreThesaurusImporter(
         else -> emptyList()
     }
 
+    private fun metadataValues(element: JsonElement?): List<String> = when (element) {
+        null -> emptyList()
+        is JsonArray -> element.flatMap(::metadataValues).distinct().sorted()
+        is JsonPrimitive -> if (element.isString && element.content.isNotBlank()) {
+            listOf(element.content)
+        } else listOf(element.toString())
+        is JsonObject -> listOf(canonicalJson(element))
+        else -> listOf(element.toString())
+    }
+
+    private fun canonicalJson(element: JsonElement): String = when (element) {
+        is JsonObject -> JsonObject(element.entries.sortedBy { it.key }
+            .associate { (key, value) -> key to Json.parseToJsonElement(canonicalJson(value)) }).toString()
+        is JsonArray -> JsonArray(element.map { Json.parseToJsonElement(canonicalJson(it)) }).toString()
+        else -> element.toString()
+    }
+
     private fun relationTargets(element: JsonElement): List<String> = when (element) {
         is JsonArray -> element.flatMap(::relationTargets)
         is JsonPrimitive -> if (element.isString && element.content.isNotBlank()) {
             listOf(element.content)
         } else emptyList()
         is JsonObject -> {
-            val uri = firstString(element, URI_KEYS)
-            if (uri != null) listOf(uri) else element.values.flatMap(::relationTargets)
+            val uriKey = URI_KEYS.firstOrNull { it in element }
+            if (uriKey == null) {
+                // Relation objects can carry labels, provenance and other descriptive metadata.
+                // Never reinterpret those free-text values as relation targets.
+                emptyList()
+            } else {
+                val uriValue = element[uriKey]
+                if (uriValue !is JsonPrimitive || !uriValue.isString || uriValue.content.isBlank()) {
+                    throw LoterreImportException("Relation object contains a malformed URI field '$uriKey'")
+                }
+                listOf(uriValue.content)
+            }
         }
         else -> emptyList()
     }
@@ -318,6 +368,10 @@ public class LoterreThesaurusImporter(
         val preferredLabels: List<LoterreLiteral>,
         val genericLabels: List<LoterreLiteral>,
         val definitions: List<LoterreLiteral>,
+        val isDeprecated: Boolean,
+        val domain: List<String>,
+        val semCategory: List<String>,
+        val inScheme: List<String>,
         val edges: List<ParsedEdge>
     )
 
