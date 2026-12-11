@@ -23,7 +23,7 @@ public data class CognitiveRevision(
     val changeKind: RevisionChangeKind,
     val reason: String,
     val contentFingerprint: String? = null,
-    val createdAt: Instant = Instant.now(),
+    val createdAt: Instant,
     val schemaVersion: Int = 1
 ) {
     init {
@@ -95,7 +95,7 @@ public data class CognitiveCompetency(
     val approvalStatus: CompetencyApprovalStatus = CompetencyApprovalStatus.DRAFT,
     val schemaVersion: Int = 1,
     val revision: Int = 1,
-    val createdAt: Instant = Instant.now(),
+    val createdAt: Instant,
     val reviewedAt: Instant? = null
 ) {
     init {
@@ -111,6 +111,13 @@ public data class CognitiveCompetency(
         require(schemaVersion > 0 && revision > 0) { "Competency versions must be positive" }
         require(approvalStatus == CompetencyApprovalStatus.DRAFT || reviewedAt != null) {
             "A competency outside DRAFT status must record its review time"
+        }
+        require(
+            approvalStatus != CompetencyApprovalStatus.APPROVED ||
+                (validationTests.none { it.outcome == CompetencyTestOutcome.FAILED } &&
+                    validationTests.any { it.outcome == CompetencyTestOutcome.PASSED })
+        ) {
+            "An approved competency requires at least one passed test and no failed tests"
         }
     }
 }
@@ -143,7 +150,7 @@ public data class CognitiveObjective(
     val domain: String,
     val successCriteria: List<ObjectiveCriterion>,
     val status: ObjectiveStatus = ObjectiveStatus.PROPOSED,
-    val createdAt: Instant = Instant.now(),
+    val createdAt: Instant,
     val reviewedAt: Instant? = null,
     val schemaVersion: Int = 1,
     val revision: Int = 1
@@ -178,7 +185,7 @@ public data class CognitiveIntention(
     val intendedAction: String,
     val context: String? = null,
     val status: IntentionStatus = IntentionStatus.PENDING,
-    val createdAt: Instant = Instant.now(),
+    val createdAt: Instant,
     val reviewedAt: Instant? = null,
     val schemaVersion: Int = 1,
     val revision: Int = 1
