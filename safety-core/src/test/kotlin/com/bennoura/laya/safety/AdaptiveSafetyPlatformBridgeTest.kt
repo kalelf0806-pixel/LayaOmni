@@ -63,6 +63,18 @@ class AdaptiveSafetyPlatformBridgeTest {
         )
     }
 
+
+    @Test
+    fun declaredBatteryOrThermalCapabilityWithoutDiscoveredSensorFailsClosed() {
+        val profile = HardwareCapabilityProfile(
+            "inconsistent-mobile", false, emptySet(), true, true, false, false, emptySet()
+        )
+        assertEquals(
+            setOf("required.battery", "required.thermal"),
+            bridge.derivePolicy(profile).criticalSensorIds
+        )
+    }
+
     @Test
     fun fileReplayGuardSurvivesReconstructionAndFailsClosedOnCorruption() {
         val directory = Files.createTempDirectory("laya-replay-test")
