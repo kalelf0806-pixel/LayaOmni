@@ -220,7 +220,7 @@ public class IterativeKnowledgeResolver(
         })
 
     private fun tokenize(value: String): List<String> = TOKEN.findAll(normalize(value))
-        .map { it.value }.filter { it !in STOP_WORDS }.distinct().sorted()
+        .map { it.value }.filter { it !in STOP_WORDS }.distinct().sorted().toList()
     private fun normalize(value: String): String = Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD)
         .filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
     private companion object {
