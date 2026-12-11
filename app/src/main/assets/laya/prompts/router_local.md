@@ -47,7 +47,7 @@ sans markdown, sans préambule.
 verbe d'action ni les formules de politesse :
 
 - Pour un calcul ou une conversion : l'expression ou la conversion seule
-  (exemple : « 42 * 18 », « sqrt(144) + 2^10 », « 20 dBm en mW »).
+  sans recopier d'exemple du prompt.
 - Pour la météo : le lieu seul (exemple : « Paris »).
 - Pour la navigation : la destination seule. Si la personne demande
   explicitement la voiture, préfixe par `voiture:` (exemple :
