@@ -5,6 +5,7 @@ import androidx.sqlite.driver.bundled.SQLITE_OPEN_READONLY
 import com.bennoura.laya.cognition.LegacyComparativeAuditReport
 import com.bennoura.laya.cognition.LegacyMemoryTraceInput
 import com.bennoura.laya.cognition.LegacyMemoryTraceMapper
+import com.bennoura.laya.cognition.LegacyVaultReadOnlyBridgeConfig
 import com.bennoura.laya.cognition.LegacyVaultComparativeEvaluator
 import java.io.File
 import java.nio.file.Files
@@ -61,6 +62,7 @@ private class BundledLegacyMemoryFtsReadOnlyRowReader : LegacyMemoryFtsReadOnlyR
 
 public class LegacyVaultReadOnlyBridge(
     private val zoneId: ZoneId,
+    private val config: LegacyVaultReadOnlyBridgeConfig = LegacyVaultReadOnlyBridgeConfig(),
     private val evaluator: LegacyVaultComparativeEvaluator = LegacyVaultComparativeEvaluator(
         LegacyMemoryTraceMapper(zoneId)
     ),
@@ -71,9 +73,11 @@ public class LegacyVaultReadOnlyBridge(
         databaseFile: File,
         journalFile: File,
         embeddingsFile: File,
-        limit: Int = Int.MAX_VALUE
+        limit: Int = config.maximumRows
     ): LegacyComparativeAuditReport {
-        require(limit > 0)
+        require(limit in 1..config.maximumRows) {
+            "Legacy comparison row limit exceeds the configured maximum of " + config.maximumRows
+        }
         require(databaseFile.isFile && databaseFile.canRead()) {
             "The existing legacy database must already exist and be readable"
         }
