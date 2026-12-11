@@ -38,7 +38,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.14.3"
+          gradle-version: "8.14.4"
 
       # GitHub-hosted Android runners expose ANDROID_HOME when the SDK is installed.
       # Do not invoke sdkmanager's removed legacy "tools" package.
