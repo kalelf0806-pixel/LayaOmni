@@ -1,5 +1,3 @@
-@file:kotlinx.serialization.UseSerializers(com.bennoura.laya.cognition.InstantIso8601Serializer::class)
-
 package com.bennoura.laya.cognition
 
 import kotlinx.serialization.Serializable
@@ -26,6 +24,7 @@ public data class SourceAuthorityAssessment(
     /** Sources sharing this identifier are not counted as independent corroboration. */
     val independenceGroupId: String,
     val rationale: String,
+    @Serializable(with = InstantIso8601Serializer::class)
     val assessedAt: Instant,
     val assessmentMethod: String
 ) {
@@ -86,6 +85,7 @@ public data class OpposingClaimPair(
 @Serializable
 public data class ClaimComparisonReport(
     val comparisonKey: String,
+    @Serializable(with = InstantIso8601Serializer::class)
     val assessedAt: Instant,
     val candidates: List<ClaimEvidenceEvaluation>,
     val opposingPairs: List<OpposingClaimPair>,
