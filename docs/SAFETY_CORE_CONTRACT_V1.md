@@ -20,7 +20,7 @@ Les bornes physiques sont finies, positives ou nulles et comparées à une polit
 - Un jeton autorisé lie proposition, session, séquence, périmètre, bornes et fenêtre temporelle. Il s'agit d'une classe scellée sans méthode de copie publique.
 
 ## Gouvernance humaine
-Les quatre familles de facteurs sont modélisées. Le réarmement et les opérations protégées exigent présence locale et au moins trois familles distinctes sur quatre. L'arrêt physique d'urgence est accepté sans authentification et fait passer l'état en `EMERGENCY_STOPPED`. Le réveil distant retourne toujours faux.
+Les quatre familles de facteurs sont modélisées. Le réarmement et les opérations protégées exigent présence locale, au moins trois familles distinctes sur quatre et une vérification locale de l'autorité racine ou d'un délégué disposant du droit précis demandé. L'adaptateur d'autorité doit également valider l'indépendance réelle des facteurs. L'arrêt physique d'urgence est accepté sans authentification et fait passer l'état en `EMERGENCY_STOPPED`. Le réveil distant retourne toujours faux.
 
 La récupération Shamir est représentée par un contrat d'adaptateur hors ligne 2-parmi-3. Le noyau vérifie le nombre de parts distinctes et délègue la vérification cryptographique réelle à un adaptateur. Le résultat est uniquement une autorité limitée de réenrôlement ; il ne réarme pas le système et ne restaure pas l'autorité racine complète.
 
