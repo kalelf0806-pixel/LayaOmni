@@ -5,21 +5,20 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class CognitiveTemporalTest {
     private val subjectId = CognitiveId.generate()
     private val t0 = Instant.parse("2026-01-01T10:00:00Z")
     private val t1 = Instant.parse("2026-01-02T10:00:00Z")
     private val t2 = Instant.parse("2026-01-03T10:00:00Z")
+    private val t3 = Instant.parse("2026-01-04T10:00:00Z")
 
     @Test
     fun keepsEventAcquisitionRecordingAndVerificationTimesDistinct() {
         val record = CognitiveTemporalRecord(
-            subjectId = subjectId,
-            occurredAt = t0,
-            acquiredAt = t1,
-            recordedAt = t2,
-            lastVerifiedAt = t2
+            subjectId = subjectId, occurredAt = t0, acquiredAt = t1,
+            recordedAt = t2, lastVerifiedAt = t2
         )
         assertEquals(t0, record.occurredAt)
         assertEquals(t1, record.acquiredAt)
@@ -30,11 +29,8 @@ class CognitiveTemporalTest {
     @Test
     fun newerSourceModificationMeansPreviouslyVerifiedInformationMayBeStale() {
         val record = CognitiveTemporalRecord(
-            subjectId = subjectId,
-            sourceModifiedAt = t2,
-            acquiredAt = t1,
-            recordedAt = t2,
-            lastVerifiedAt = t1
+            subjectId = subjectId, sourceModifiedAt = t2, acquiredAt = t1,
+            recordedAt = t2, lastVerifiedAt = t1
         )
         val assessment = CognitiveFreshnessEvaluator.assess(record, t2)
         assertEquals(InformationFreshness.SOURCE_CHANGED_AFTER_VERIFICATION, assessment.status)
@@ -44,11 +40,8 @@ class CognitiveTemporalTest {
     @Test
     fun verifiedInformationCanBeCurrentAtAnExplicitAssessmentTime() {
         val record = CognitiveTemporalRecord(
-            subjectId = subjectId,
-            sourceModifiedAt = t1,
-            acquiredAt = t1,
-            recordedAt = t2,
-            lastVerifiedAt = t2
+            subjectId = subjectId, sourceModifiedAt = t1, acquiredAt = t1,
+            recordedAt = t2, lastVerifiedAt = t2
         )
         val assessment = CognitiveFreshnessEvaluator.assess(record, t2)
         assertEquals(InformationFreshness.VERIFIED_CURRENT_AS_OF, assessment.status)
@@ -57,38 +50,71 @@ class CognitiveTemporalTest {
     @Test
     fun callerPolicyCanMarkVerificationOverdueWithoutGlobalFixedTtl() {
         val record = CognitiveTemporalRecord(
-            subjectId = subjectId,
-            recordedAt = t1,
-            lastVerifiedAt = t1
+            subjectId = subjectId, recordedAt = t1, lastVerifiedAt = t1
         )
         val assessment = CognitiveFreshnessEvaluator.assess(
-            record,
-            t2,
-            maxVerificationAge = Duration.ofHours(12)
+            record, t2, maxVerificationAge = Duration.ofHours(12)
         )
         assertEquals(InformationFreshness.VERIFICATION_OVERDUE, assessment.status)
     }
 
     @Test
-    fun noVerificationIsNotAssumedToBeCurrent() {
-        val record = CognitiveTemporalRecord(subjectId = subjectId, recordedAt = t1)
+    fun noVerificationIsNotAssumedToBeCurrentEvenWhenAcquisitionIsRecent() {
+        val record = CognitiveTemporalRecord(
+            subjectId = subjectId, acquiredAt = t2, recordedAt = t2
+        )
         val assessment = CognitiveFreshnessEvaluator.assess(record, t2)
         assertEquals(InformationFreshness.NOT_YET_VERIFIED, assessment.status)
     }
 
     @Test
-    fun validityAndSupersessionTakePrecedence() {
-        val expired = CognitiveTemporalRecord(
+    fun futureEventTimestampsAreReportedAsUnknownInsteadOfBeingTrusted() {
+        val record = CognitiveTemporalRecord(
             subjectId = subjectId,
-            recordedAt = t0,
-            lastVerifiedAt = t0,
-            validUntil = t1
+            sourceModifiedAt = t3,
+            acquiredAt = t2,
+            recordedAt = t2,
+            lastVerifiedAt = t2
+        )
+        val assessment = CognitiveFreshnessEvaluator.assess(record, t2)
+        assertEquals(InformationFreshness.FRESHNESS_UNKNOWN, assessment.status)
+        assertEquals(listOf("sourceModifiedAt"), assessment.futureTimestampFields)
+        assertTrue(assessment.explanation.contains("clock skew"))
+    }
+
+    @Test
+    fun futureRecordedAndVerificationTimesAreBothExposed() {
+        val record = CognitiveTemporalRecord(
+            subjectId = subjectId,
+            acquiredAt = t2,
+            recordedAt = t3,
+            lastVerifiedAt = t3
+        )
+        val assessment = CognitiveFreshnessEvaluator.assess(record, t2)
+        assertEquals(InformationFreshness.FRESHNESS_UNKNOWN, assessment.status)
+        assertEquals(listOf("recordedAt", "lastVerifiedAt"), assessment.futureTimestampFields)
+    }
+
+    @Test
+    fun futureValidityStartRemainsNotYetValidRatherThanClockSkew() {
+        val record = CognitiveTemporalRecord(
+            subjectId = subjectId, recordedAt = t1,
+            lastVerifiedAt = t1, validFrom = t3
+        )
+        val assessment = CognitiveFreshnessEvaluator.assess(record, t2)
+        assertEquals(InformationFreshness.NOT_YET_VALID, assessment.status)
+    }
+
+    @Test
+    fun validityAndSupersessionTakePrecedenceWhenEventTimesAreConsistent() {
+        val expired = CognitiveTemporalRecord(
+            subjectId = subjectId, recordedAt = t0,
+            lastVerifiedAt = t0, validUntil = t1
         )
         assertEquals(
             InformationFreshness.VALIDITY_EXPIRED,
             CognitiveFreshnessEvaluator.assess(expired, t2).status
         )
-
         val replaced = expired.copy(supersededAt = t1)
         assertEquals(
             InformationFreshness.SUPERSEDED,
@@ -100,17 +126,13 @@ class CognitiveTemporalTest {
     fun rejectsInvalidValidityRangeAndNegativeVerificationInterval() {
         assertFailsWith<IllegalArgumentException> {
             CognitiveTemporalRecord(
-                subjectId = subjectId,
-                recordedAt = t0,
-                validFrom = t2,
-                validUntil = t1
+                subjectId = subjectId, recordedAt = t0, validFrom = t2, validUntil = t1
             )
         }
         assertFailsWith<IllegalArgumentException> {
             CognitiveFreshnessEvaluator.assess(
                 CognitiveTemporalRecord(subjectId = subjectId, recordedAt = t0),
-                t1,
-                Duration.ofSeconds(-1)
+                t1, Duration.ofSeconds(-1)
             )
         }
     }
@@ -118,10 +140,8 @@ class CognitiveTemporalTest {
     @Test
     fun exposesLatestKnownUpdateAsAnOrderingHint() {
         val record = CognitiveTemporalRecord(
-            subjectId = subjectId,
-            sourceModifiedAt = t1,
-            acquiredAt = t2,
-            recordedAt = t0
+            subjectId = subjectId, sourceModifiedAt = t1,
+            acquiredAt = t2, recordedAt = t0
         )
         assertEquals(t2, record.latestKnownUpdateAt)
     }
