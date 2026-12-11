@@ -547,9 +547,6 @@ class UnifiedAiRouter(
         return null
     }
 
-    /**
-     * Agnès AI : unique moteur de génération vidéo (jamais utilisé pour les images).
-     */
     suspend fun decide(
         query: String,
         routableTools: List<RoutableToolSpec> = emptyList(),
