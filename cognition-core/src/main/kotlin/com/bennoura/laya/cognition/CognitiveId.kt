@@ -10,7 +10,7 @@ import java.util.UUID
  * Existing MemoryTrace identifiers are not converted implicitly.
  */
 @JvmInline
-public value class CognitiveId private constructor(val value: String) {
+public value class CognitiveId private constructor(public val value: String) {
     public companion object {
         public fun generate(): CognitiveId = CognitiveId(UUID.randomUUID().toString())
 
