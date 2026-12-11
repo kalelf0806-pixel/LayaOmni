@@ -60,7 +60,7 @@ class SelfCorrectionLoop(
         var currentInput = input
         var attempts = 0
         var corrected = false
-        var lastError: SkillResult.Error = SkillResult.Error("Échec sans détail")
+        var lastError: SkillResult.Error
 
         while (true) {
             attempts++
