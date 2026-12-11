@@ -95,6 +95,21 @@ class RomeCompetencyImporterTest {
     }
 
     @Test
+    fun importsSemicolonSeparatedFrenchCsv() {
+        val result = importer.importDelimited(
+            sequenceOf(
+                "code_rome;intitulé;définition;savoir_faire;outils;risques",
+                "A1414;Maraîchage;Culture de légumes.;Semer||Planter;Outils manuels;Outils coupants"
+            ),
+            importedAt
+        )
+        val occupation = result.occupations.single()
+        assertEquals("Maraîchage", occupation.concept.labels.getValue("fr"))
+        assertEquals(2, occupation.competencies.size)
+        assertTrue(occupation.competencies.all { "Outils coupants" in it.risks })
+    }
+
+    @Test
     fun delimitedRomeStreamIsLazySinglePassAndReportsProgress() {
         val stream = importer.streamDelimited(
             sequenceOf(
