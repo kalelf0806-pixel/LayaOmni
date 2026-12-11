@@ -124,8 +124,9 @@ public object SafeFts5Query {
     public fun fromUserText(input: String): String = candidates(input).firstOrNull().orEmpty()
 
     /** Exact conjunction first, then a bounded OR fallback; all terms remain quoted literals. */
-    public fun candidates(input: String): List<String> {
-        val terms = tokenPattern.findAll(input).map { it.value }.distinct().toList()
+    public fun candidates(input: String, maximumTerms: Int = 32): List<String> {
+        require(maximumTerms > 0)
+        val terms = tokenPattern.findAll(input).map { it.value }.distinct().take(maximumTerms).toList()
         if (terms.isEmpty()) return emptyList()
         val quoted = terms.map { "\"" + it.replace("\"", "\"\"") + "\"" }
         val conjunction = quoted.joinToString(" AND ")
@@ -231,7 +232,7 @@ public class SqliteLexiconRepository(
         limit: Int = config.defaultMorphologyLimit
     ): List<LexiconSemanticSearchHit> {
         require(limit in 1..config.maximumQueryLimit)
-        val matches = SafeFts5Query.candidates(query)
+        val matches = SafeFts5Query.candidates(query, config.maximumFtsTerms)
         if (matches.isEmpty()) return emptyList()
         for (match in matches) {
             val rows = database.query(
