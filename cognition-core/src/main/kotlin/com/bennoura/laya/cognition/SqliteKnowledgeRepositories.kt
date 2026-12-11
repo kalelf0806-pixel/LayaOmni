@@ -179,13 +179,13 @@ public class SqliteLexiconRepository(private val database: SqliteReadOnlyDatabas
     /** Uses ordinary mot/lemme indexes for exact morphology lookups. */
     public fun searchMorphology(term: String, limit: Int = 50): List<LexiconMorphologyEntry> {
         require(limit in 1..1000)
-        val normalized = term.trim()
+        val normalized = term.trim().lowercase()
         if (normalized.isEmpty()) return emptyList()
         return database.query(
             """SELECT id, mot, phono, phono_ipa, lemme, cgram, genre, nombre,
                freq_mot, freq_lemme, is_lem FROM lexique
-               WHERE mot = ? COLLATE NOCASE OR lemme = ? COLLATE NOCASE
-               ORDER BY CASE WHEN mot = ? COLLATE NOCASE THEN 0 ELSE 1 END, id LIMIT ?""",
+               WHERE mot = ? OR lemme = ?
+               ORDER BY CASE WHEN mot = ? THEN 0 ELSE 1 END, id LIMIT ?""",
             listOf(normalized, normalized, normalized, limit)
         ).map { row ->
             LexiconMorphologyEntry(
