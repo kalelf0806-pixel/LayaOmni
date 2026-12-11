@@ -96,21 +96,35 @@ public class FileBackedSequenceReplayGuard(
         }
     }
     private fun persist(values: Map<String, Long>) {
-        val payloadBytes = ByteArrayOutputStream().use { buffer ->
-            DataOutputStream(buffer).use { body ->
-                body.writeInt(values.size)
-                values.toSortedMap().forEach { (session, sequence) ->
-                    body.writeUTF(session); body.writeLong(sequence)
+        require(values.size <= config.maximumSessions) {
+            "Anti-replay session count exceeds configured maximum"
+        }
+        val buffer = ByteArrayOutputStream(minOf(config.maximumPayloadBytes, 8_192))
+        val boundedOutput = object : java.io.OutputStream() {
+            override fun write(value: Int) {
+                require(buffer.size() < config.maximumPayloadBytes) {
+                    "Anti-replay payload exceeds configured maximum size"
                 }
-                body.flush()
+                buffer.write(value)
             }
-            buffer.toByteArray()
+
+            override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                require(length <= config.maximumPayloadBytes - buffer.size()) {
+                    "Anti-replay payload exceeds configured maximum size"
+                }
+                buffer.write(bytes, offset, length)
+            }
         }
-        require(payloadBytes.size <= config.maximumPayloadBytes) {
-            "Anti-replay payload exceeds configured maximum size"
+        DataOutputStream(boundedOutput).use { body ->
+            body.writeInt(values.size)
+            values.toSortedMap().forEach { (session, sequence) ->
+                body.writeUTF(session)
+                body.writeLong(sequence)
+            }
+            body.flush()
         }
+        val payloadBytes = buffer.toByteArray()
         val digest = MessageDigest.getInstance("SHA-256").digest(payloadBytes)
-        require(values.size <= config.maximumSessions) { "Anti-replay session count exceeds configured maximum" }
         val absolute = normalizedStateFile
         val parent = requireNotNull(absolute.parent)
         Files.createDirectories(parent)
