@@ -50,6 +50,7 @@ data class ClaimEvidenceEvaluation(
     val contradictingEvidenceCount: Int,
     val independentSupportingSourceGroups: Set<String>,
     val independentContradictingSourceGroups: Set<String>,
+    val applicableSourceAuthority: List<SourceAuthorityAssessment>,
     val unassessedSourceIds: Set<CognitiveId>,
     val missingEvidenceIds: Set<CognitiveId>,
     val freshness: FreshnessAssessment?
@@ -58,6 +59,7 @@ data class ClaimEvidenceEvaluation(
     val hasMissingEvidence: Boolean get() = missingEvidenceIds.isNotEmpty()
 }
 
+/** A pair explicitly marked as taking opposing positions on the same comparison key. */
 data class OpposingClaimPair(
     val firstClaimId: CognitiveId,
     val secondClaimId: CognitiveId
@@ -111,6 +113,7 @@ object CognitiveClaimComparator {
         val evaluations = candidates.map { candidate ->
             val supportingGroups = linkedSetOf<String>()
             val contradictingGroups = linkedSetOf<String>()
+            val applicableAuthorities = linkedMapOf<CognitiveId, SourceAuthorityAssessment>()
             val unassessedSources = linkedSetOf<CognitiveId>()
             val missingEvidence = linkedSetOf<CognitiveId>()
             var supportingCount = 0
@@ -128,6 +131,7 @@ object CognitiveClaimComparator {
                     ) {
                         unassessedSources += evidence.sourceId
                     } else {
+                        applicableAuthorities[evidence.sourceId] = assessment
                         when (link.relation) {
                             EvidenceRelation.SUPPORTS -> {
                                 supportingCount += 1
@@ -148,6 +152,7 @@ object CognitiveClaimComparator {
                 contradictingEvidenceCount = contradictingCount,
                 independentSupportingSourceGroups = supportingGroups,
                 independentContradictingSourceGroups = contradictingGroups,
+                applicableSourceAuthority = applicableAuthorities.values.toList(),
                 unassessedSourceIds = unassessedSources,
                 missingEvidenceIds = missingEvidence,
                 freshness = freshnessByClaimId[candidate.claim.id]
