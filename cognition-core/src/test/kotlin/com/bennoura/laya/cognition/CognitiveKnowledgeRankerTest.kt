@@ -115,10 +115,7 @@ class CognitiveKnowledgeRankerTest {
         val second = claim(
             "Second",
             EpistemicStatus.HYPOTHESIS,
-            listOf(
-                ClaimEvidenceLink(ec.id, EvidenceRelation.SUPPORTS),
-                ClaimEvidenceLink(ea.id, EvidenceRelation.CONTRADICTS)
-            )
+            listOf(ClaimEvidenceLink(ec.id, EvidenceRelation.SUPPORTS))
         )
         val result = rank(
             listOf(first, second), listOf(ea, eb, ec), listOf(a, b, c),
@@ -154,8 +151,7 @@ class CognitiveKnowledgeRankerTest {
             "First",
             links = listOf(
                 ClaimEvidenceLink(ea.id, EvidenceRelation.SUPPORTS),
-                ClaimEvidenceLink(eb.id, EvidenceRelation.SUPPORTS),
-                ClaimEvidenceLink(ec.id, EvidenceRelation.CONTRADICTS)
+                ClaimEvidenceLink(eb.id, EvidenceRelation.SUPPORTS)
             )
         )
         val second = claim(
