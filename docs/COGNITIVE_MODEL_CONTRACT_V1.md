@@ -34,7 +34,7 @@ Description de la manière dont une conclusion a été obtenue : prémisses, mé
 Événement contextualisé : interaction, perception, action, expérience, mesure ou résultat. Relier acteur, contexte spatio-temporel, objectif, observations, actions tentées, conséquences, instruments/capteurs et conditions de calibration. Un épisode n'est pas automatiquement promu en connaissance durable.
 
 ### Concept et relation
-Un concept possède un identifiant stable, des libellés multilingues, des définitions, des URI externes et des relations typées. Conserver les URI d'origine. Une relation relie deux objets par un prédicat explicite (plus générique, partie de, soutient, contredit, dérive de, observé dans, valable sous condition, remplace, équivalent à, utilisé par…). Elle possède sa propre provenance et peut être datée ou contestée.
+Un concept possède un identifiant stable, des libellés multilingues, des définitions, des URI externes et des relations typées. Chaque URI externe doit être syntaxiquement valide et absolue (schéma non nul) ; conserver la valeur d'origine sans la réécrire. Une relation relie deux objets par un prédicat explicite (plus générique, partie de, soutient, contredit, dérive de, observé dans, valable sous condition, remplace, équivalent à, utilisé par…). Elle possède sa propre provenance et peut être datée ou contestée.
 
 Des chaînes libres séparées par des virgules ne constituent pas un graphe vérifiable.
 
