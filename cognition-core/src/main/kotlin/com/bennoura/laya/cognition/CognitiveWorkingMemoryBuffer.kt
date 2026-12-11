@@ -51,6 +51,9 @@ public class CognitiveWorkingMemoryBuffer(
     }
 
     public fun upsert(item: CognitiveWorkingMemoryItem, asOf: Instant): WorkingMemoryUpdate {
+        require(!item.createdAt.isAfter(asOf)) {
+            "A working-memory item cannot become active before its creation instant"
+        }
         val expired = expireAt(asOf).toMutableList()
         activeItems[item.id] = item
         if (!item.expiresAt.isAfter(asOf)) {
