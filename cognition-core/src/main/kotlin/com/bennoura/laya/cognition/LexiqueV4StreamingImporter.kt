@@ -131,11 +131,14 @@ public class LexiqueV4StreamingImporter {
         .filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
 
     private fun rootKind(type: String, etymology: String?): LexicalRootKind {
-        val normalized = normalize(type + " " + etymology.orEmpty())
+        val explicitType = normalize(type)
+        val origin = normalize(etymology.orEmpty())
         return when {
-            "grec" in normalized || "greek" in normalized || "hellen" in normalized ->
+            "grec" in explicitType || "greek" in explicitType || "hellen" in explicitType ||
+                (explicitType.isBlank() && ("grec" in origin || "greek" in origin || "hellen" in origin)) ->
                 LexicalRootKind.ANCIENT_GREEK
-            "latin" in normalized || "latine" in normalized || "latin" in normalized ->
+            "latin" in explicitType || "latine" in explicitType ||
+                (explicitType.isBlank() && ("latin" in origin || "latine" in origin)) ->
                 LexicalRootKind.LATIN
             else -> LexicalRootKind.OTHER
         }
@@ -147,7 +150,8 @@ public class LexiqueV4StreamingImporter {
         ?.takeIf(String::isNotBlank)
 
     private fun project(term: String): LexicalPrimitiveProjection? {
-        val key = normalize(term).replace('-', ' ').replace('_', ' ').replace(Regex("\\s+"), " ")
+        val key = normalize(term).replace('-', ' ').replace('_', ' ')
+            .replace("'", " ").replace("’", " ").replace(Regex("\\s+"), " ")
         val mapping = PROJECTIONS[key] ?: return null
         return LexicalPrimitiveProjection(mapping.first, mapping.second)
     }
@@ -167,10 +171,10 @@ public class LexiqueV4StreamingImporter {
             fun math(vararg words: String, id: String) {
                 words.forEach { put(it, LexicalPrimitiveKind.MATHEMATICAL to id) }
             }
-            spatial("sur", "au dessus", "au dessus de", id = "ABOVE")
-            spatial("sous", "en dessous", "en dessous de", id = "BELOW")
-            spatial("a gauche", "a gauche de", id = "LEFT_OF")
-            spatial("a droite", "a droite de", id = "RIGHT_OF")
+            spatial("sur", "au dessus", "au dessus de", "superieur", "superieure", id = "ABOVE")
+            spatial("sous", "en dessous", "en dessous de", "inferieur", "inferieure", id = "BELOW")
+            spatial("a gauche", "a gauche de", "gauche", id = "LEFT_OF")
+            spatial("a droite", "a droite de", "droite", id = "RIGHT_OF")
             spatial("devant", "en avant", id = "IN_FRONT_OF")
             spatial("derriere", "a l arriere", id = "BEHIND")
             spatial("dans", "a l interieur", "interieur", id = "INSIDE")
