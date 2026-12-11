@@ -2,7 +2,7 @@ package com.bennoura.laya.cognition
 
 import java.time.Instant
 
-enum class InferenceMethod {
+public enum class InferenceMethod {
     DEDUCTION,
     INDUCTION,
     ABDUCTION,
@@ -14,7 +14,7 @@ enum class InferenceMethod {
     OTHER
 }
 
-enum class InferenceValidationStatus {
+public enum class InferenceValidationStatus {
     UNVALIDATED,
     REVIEWED,
     REPRODUCED,
@@ -22,7 +22,7 @@ enum class InferenceValidationStatus {
     SUPERSEDED
 }
 
-data class InferenceCost(
+public data class InferenceCost(
     val elapsedMillis: Long? = null,
     val energyJoules: Double? = null
 ) {
@@ -37,7 +37,7 @@ data class InferenceCost(
 }
 
 /** Reproducible account of how a conclusion was derived from explicit premises. */
-data class CognitiveInference(
+public data class CognitiveInference(
     val id: CognitiveId = CognitiveId.generate(),
     val conclusionClaimId: CognitiveId,
     val premiseClaimIds: List<CognitiveId>,
@@ -92,7 +92,7 @@ data class CognitiveInference(
     }
 }
 
-data class EpisodeAction(
+public data class EpisodeAction(
     val description: String,
     val outcome: String? = null
 ) {
@@ -102,7 +102,7 @@ data class EpisodeAction(
     }
 }
 
-data class EpisodeConsequence(
+public data class EpisodeConsequence(
     val description: String,
     val evidenceId: CognitiveId? = null
 ) {
@@ -111,7 +111,7 @@ data class EpisodeConsequence(
     }
 }
 
-data class CalibrationReference(
+public data class CalibrationReference(
     val instrumentId: String,
     val calibrationId: String,
     val calibratedAt: Instant,
@@ -128,7 +128,7 @@ data class CalibrationReference(
 }
 
 /** Contextual event record; recording an episode does not promote it to knowledge. */
-data class MemoryEpisode(
+public data class MemoryEpisode(
     val id: CognitiveId = CognitiveId.generate(),
     val kind: String,
     val actorId: String? = null,
@@ -153,7 +153,7 @@ data class MemoryEpisode(
     }
 }
 
-data class CognitiveConcept(
+public data class CognitiveConcept(
     val id: CognitiveId = CognitiveId.generate(),
     val labels: Map<String, String>,
     val definitions: Map<String, String> = emptyMap(),
@@ -175,7 +175,7 @@ data class CognitiveConcept(
     }
 }
 
-enum class CognitiveRelationPredicate {
+public enum class CognitiveRelationPredicate {
     BROADER_THAN,
     NARROWER_THAN,
     PART_OF,
@@ -192,7 +192,7 @@ enum class CognitiveRelationPredicate {
     RELATED_TO
 }
 
-data class RelationProvenance(
+public data class RelationProvenance(
     val sourceId: CognitiveId,
     val evidenceId: CognitiveId? = null,
     val rationale: String? = null,
@@ -206,7 +206,7 @@ data class RelationProvenance(
 }
 
 /** A typed edge in the cognitive graph, with its own provenance. */
-data class CognitiveRelation(
+public data class CognitiveRelation(
     val id: CognitiveId = CognitiveId.generate(),
     val fromId: CognitiveId,
     val toId: CognitiveId,
