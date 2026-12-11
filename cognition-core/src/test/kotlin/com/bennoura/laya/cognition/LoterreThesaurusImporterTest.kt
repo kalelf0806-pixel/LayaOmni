@@ -125,6 +125,40 @@ class LoterreThesaurusImporterTest {
     }
 
     @Test
+    fun importsRepresentativeRealLoterreExportAndCanonicalRoundTripsEveryProjection() {
+        val json = requireNotNull(javaClass.getResourceAsStream("/loterre-real-excerpt.json"))
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val realImporter = LoterreThesaurusImporter("http://data.loterre.fr/ark:/67375/P66")
+        val first = realImporter.importGraph(json, recordedAt)
+        val second = realImporter.importGraph(json, recordedAt)
+
+        assertEquals(4, first.sourceNodeCount)
+        assertEquals(0, first.ignoredNonConceptNodeCount)
+        assertEquals(4, first.concepts.size)
+        assertEquals(first.concepts, second.concepts)
+        assertEquals(first.relations, second.relations)
+        assertEquals(first.provenance, second.provenance)
+        assertEquals(2, first.provenance.count { it.isDeprecated })
+        assertEquals(4, first.relations.count { it.predicate == CognitiveRelationPredicate.BROADER_THAN })
+        assertEquals(3, first.relations.count { it.predicate == CognitiveRelationPredicate.NARROWER_THAN })
+        assertEquals(4, first.relations.count { it.predicate == CognitiveRelationPredicate.RELATED_TO })
+        assertEquals(7, first.relations.count { it.predicate == CognitiveRelationPredicate.EQUIVALENT_TO })
+        assertTrue(first.provenance.any { it.domain.isNotEmpty() && it.semCategory.isNotEmpty() })
+        assertTrue(first.provenance.all { it.inScheme.isNotEmpty() })
+
+        val conceptCodec = CanonicalCognitiveCodecs.forConcept()
+        first.concepts.forEach { concept ->
+            val encoded = conceptCodec.encode(concept)
+            assertEquals(concept, conceptCodec.decode(encoded.json))
+        }
+        val relationCodec = CanonicalCognitiveCodecs.forRelation()
+        first.relations.forEach { relation ->
+            val encoded = relationCodec.encode(relation)
+            assertEquals(relation, relationCodec.decode(encoded.json))
+        }
+    }
+
+    @Test
     fun ignoresDescriptiveRelationMetadataAndRetainsOnlyExplicitUriTargets() {
         val json = """
             {
