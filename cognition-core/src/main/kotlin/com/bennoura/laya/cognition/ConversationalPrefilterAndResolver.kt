@@ -221,21 +221,24 @@ public class IterativeKnowledgeResolver(
         val risks = competencies.flatMap { it.risks }.distinct().sorted()
         val knowledge = occupations.flatMap { occupation ->
             occupation.concept.definitions.values.flatMap { definition ->
-                definition.lineSequence().filter { it.contains("Savoirs associés :", true) }
-                    .flatMap { it.substringAfter(':').split(';').asSequence() }
+                definition.lineSequence().filter { it.contains(config.knowledgeMetadataPrefix, true) }
+                    .flatMap { it.substringAfter(config.knowledgeMetadataPrefix).trim().split(';').asSequence() }
                     .map(String::trim).filter(String::isNotBlank).toList()
             }
         }.distinct().sorted()
         val domains = occupations.map { occupation ->
-            val label = occupation.concept.labels["fr"] ?: occupation.romeCode
+            val label = occupation.concept.labels[config.languageTag] ?: occupation.romeCode
             label + " (" + occupation.romeCode + ")"
         }.distinct().sorted()
         val goal = request.trim() + if (domains.isEmpty()) "" else " — domaines ROME : " + domains.joinToString(", ")
-        val safety = if (competencies.isEmpty()) emptyList() else listOf(
-            "Compétences ROME importées non approuvées : DRAFT / NOT_RUN.",
-            "Aucune exécution physique n'est autorisée par ce plan.",
-            "Une validation humaine explicite (APPROVED) et une validation indépendante par safety-core sont requises avant toute commande d'actionneur."
-        )
+        val safety = buildList {
+            add("Ce plan est documentaire uniquement et ne constitue pas une autorisation d'exécution.")
+            add("Aucune exécution physique n'est autorisée par ce plan.")
+            add("Une validation humaine explicite (APPROVED) et une validation indépendante par safety-core sont requises avant toute commande d'actionneur.")
+            if (competencies.isNotEmpty()) {
+                add("Les compétences importées de ROME restent au statut DRAFT avec les tests NOT_RUN.")
+            }
+        }
         return StructuredGuidancePlan(goal, steps, resources, knowledge, (risks + safety).distinct().sorted(),
             projections.distinct().sortedWith(compareBy<LexicalPrimitiveProjection> { it.kind.name }.thenBy { it.primitiveId }),
             ExecutionReadinessStatus.GUIDANCE_ONLY_UNAPPROVED)
