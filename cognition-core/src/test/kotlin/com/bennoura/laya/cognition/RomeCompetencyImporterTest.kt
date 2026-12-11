@@ -1,0 +1,99 @@
+package com.bennoura.laya.cognition
+
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class RomeCompetencyImporterTest {
+    private val importedAt = Instant.parse("2026-12-11T12:00:00Z")
+    private val importer = RomeCompetencyImporter()
+
+    @Test
+    fun importsMultipleOccupationsAsStableConceptsAndUnapprovedCompetencyDrafts() {
+        val json = """
+            {
+              "metiers": [
+                {
+                  "code_rome":"I1604",
+                  "intitule":"Mécanique automobile",
+                  "definition":"Réalise l'entretien et la réparation de véhicules.",
+                  "savoir_faire":[
+                    {"intitule":"Diagnostiquer une panne","description":"Identifier les causes possibles d'une défaillance."},
+                    "Remplacer un organe mécanique"
+                  ],
+                  "savoirs":["Mécanique générale","Électricité automobile"],
+                  "outils":["Pont élévateur","Clé dynamométrique"],
+                  "contextes":["Atelier équipé","Véhicule immobilisé"],
+                  "risques":["Écrasement","Énergie électrique","Brûlure"]
+                },
+                {
+                  "code_rome":"A1414",
+                  "intitule":"Horticulture et maraîchage",
+                  "definition":"Conduit des cultures horticoles et maraîchères.",
+                  "savoir_faire":["Préparer un sol","Conduire une culture"],
+                  "savoirs":["Agronomie","Botanique"],
+                  "outils":["Outils manuels","Système d'irrigation"],
+                  "contextes":["Parcelle agricole"],
+                  "risques":["Outils coupants","Exposition météorologique"]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val result = importer.importJson(json, importedAt)
+        assertEquals(2, result.report.occupationsImported)
+        assertEquals(2, result.occupations.size)
+
+        val mechanic = result.occupations.single { it.romeCode == "I1604" }
+        assertEquals("Mécanique automobile", mechanic.concept.labels.getValue("fr"))
+        assertTrue(mechanic.concept.externalUris.getValue("rome").endsWith("/I1604"))
+        assertTrue(mechanic.concept.definitions.getValue("fr").contains("Électricité automobile"))
+        assertEquals(2, mechanic.competencies.size)
+
+        mechanic.competencies.forEach { competency ->
+            assertEquals(CompetencyApprovalStatus.DRAFT, competency.approvalStatus)
+            assertEquals(CompetencyTestOutcome.NOT_RUN, competency.validationTests.single().outcome)
+            assertEquals(listOf(mechanic.concept.id), competency.conceptIds)
+            assertTrue(competency.requiredResources.contains("Pont élévateur"))
+            assertTrue(competency.risks.contains("Écrasement"))
+            val codec = CanonicalCognitiveCodecs.forCompetency()
+            val encoded = codec.encode(competency)
+            assertEquals(competency, codec.decode(encoded.json))
+        }
+
+        val agriculture = result.occupations.single { it.romeCode == "A1414" }
+        assertTrue(agriculture.competencies.all { it.approvalStatus == CompetencyApprovalStatus.DRAFT })
+        assertTrue(agriculture.competencies.all { "Outils manuels" in it.requiredResources })
+        assertTrue(agriculture.competencies.all { "Outils coupants" in it.risks })
+    }
+
+    @Test
+    fun importsHeaderDrivenTsvAndReportsMalformedRowsDeterministically() {
+        val lines = sequenceOf(
+            "code_rome\tintitule\tdefinition\tsavoir_faire\tsavoirs\toutils\tcontextes\trisques",
+            "F1106\tIngénierie et études du BTP\tConçoit des ouvrages.\tAnalyser un terrain||Dimensionner une structure\tRésistance des matériaux\tLogiciel de calcul||Instruments de mesure\tBureau d'études\tChute de hauteur",
+            "ligne invalide",
+            "",
+            "M1703\tManagement et gestion\tOrganise une activité.\tPlanifier||Coordonner\tGestion\tOutils numériques\tEntreprise\tRisque organisationnel"
+        )
+        val result = importer.importDelimited(lines, importedAt)
+        assertEquals(2, result.report.occupationsImported)
+        assertEquals(3, result.report.recordsSeen)
+        assertEquals(1, result.report.malformedRecords)
+        assertEquals(listOf("F1106", "M1703"), result.occupations.map { it.romeCode })
+        assertEquals(2, result.occupations.first().competencies.size)
+    }
+
+    @Test
+    fun repeatedImportsProduceStableIdsAndNeverApproveImportedMethods() {
+        val json = """[{"code":"A1414","intitule":"Maraîchage","definition":"Culture de légumes.","savoir_faire":["Semer"]}]"""
+        val first = importer.importJson(json, importedAt)
+        val second = importer.importJson(json, importedAt)
+        assertEquals(first, second)
+        assertFalse(first.occupations.single().competencies.any {
+            it.approvalStatus == CompetencyApprovalStatus.APPROVED
+        })
+    }
+}
