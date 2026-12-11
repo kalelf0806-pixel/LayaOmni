@@ -208,9 +208,11 @@ public class RomeCompetencyImporter(
             definitions = mapOf("fr" to definition.trim()),
             externalUris = mapOf("rome" to uri)
         )
-        val distinctSkills = skills.filter { it.name.isNotBlank() }.distinctBy { it.name }
-        val competencies = distinctSkills.mapIndexed { index, skill ->
-            val id = stableId("rome:competency:$code:$index:${skill.name}")
+        val distinctSkills = skills.filter { it.name.isNotBlank() }
+            .distinctBy { it.name }
+            .sortedBy { it.name }
+        val competencies = distinctSkills.map { skill ->
+            val id = stableId("rome:competency:$code:${skill.name}")
             CognitiveCompetency(
                 id = id,
                 name = skill.name,
