@@ -1,5 +1,7 @@
 package com.bennoura.laya.cognition
 
+import kotlinx.serialization.Serializable
+
 import java.time.Duration
 import java.time.Instant
 
@@ -11,6 +13,7 @@ import java.time.Instant
  * for one another. supersededAt records when replacement became effective;
  * a future value is treated as a temporal anomaly, not as a scheduled change.
  */
+@Serializable
 public data class CognitiveTemporalRecord(
     val subjectId: CognitiveId,
     val occurredAt: Instant? = null,
@@ -40,6 +43,7 @@ public data class CognitiveTemporalRecord(
         get() = listOfNotNull(sourceModifiedAt, lastVerifiedAt, acquiredAt).maxOrNull()
 }
 
+@Serializable
 public enum class InformationFreshness {
     VERIFIED_CURRENT_AS_OF,
     SOURCE_CHANGED_AFTER_VERIFICATION,
@@ -51,6 +55,7 @@ public enum class InformationFreshness {
     FRESHNESS_UNKNOWN
 }
 
+@Serializable
 public data class FreshnessAssessment(
     val subjectId: CognitiveId,
     val status: InformationFreshness,
