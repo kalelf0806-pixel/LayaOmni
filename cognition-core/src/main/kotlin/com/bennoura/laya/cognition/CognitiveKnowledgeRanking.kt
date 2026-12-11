@@ -34,16 +34,16 @@ public enum class PairwiseKnowledgeRankingOutcome {
     INSUFFICIENT_DATA
 }
 
-public data class MeasurementUncertaintyRecord(
+public data class MeasurementEvidenceProfile(
     val evidenceId: CognitiveId,
     val measuredValue: Double,
-    val uncertainty: Double,
+    val uncertainty: Double?,
     val unit: String
 ) {
     init {
         require(measuredValue.isFinite()) { "Measured value must be finite" }
-        require(uncertainty.isFinite() && uncertainty >= 0.0) {
-            "Measurement uncertainty must be finite and non-negative"
+        require(uncertainty == null || uncertainty.isFinite() && uncertainty >= 0.0) {
+            "Measurement uncertainty must be finite and non-negative when present"
         }
         require(unit.isNotBlank()) { "Measurement unit must not be blank" }
     }
@@ -55,7 +55,7 @@ public data class CognitiveKnowledgeRankingProfile(
     val epistemicStatus: EpistemicStatus,
     val supportingEvidenceKinds: Map<EvidenceKind, Int>,
     val contradictingEvidenceKinds: Map<EvidenceKind, Int>,
-    val measurementUncertainties: List<MeasurementUncertaintyRecord>,
+    val measurementEvidence: List<MeasurementEvidenceProfile>,
     val sourceAuthorityRoles: Set<SourceAuthorityRole>,
     val sourceAuthorityAssessments: List<SourceAuthorityAssessment>,
     val independentSupportingSourceGroupCount: Int,
@@ -79,8 +79,8 @@ public data class CognitiveKnowledgeRankingProfile(
             contradictingEvidenceKinds.values.all { it > 0 }) {
             "Evidence kind counts must be positive"
         }
-        require(measurementUncertainties.map { it.evidenceId }.distinct().size ==
-            measurementUncertainties.size) {
+        require(measurementEvidence.map { it.evidenceId }.distinct().size ==
+            measurementEvidence.size) {
             "Measurement uncertainty evidence references must be unique"
         }
     }
@@ -159,6 +159,14 @@ public object CognitiveKnowledgeRanker {
         require(claims.map { it.id }.toSet() == evaluations.keys) {
             "Ranking claims must exactly match the comparison report candidates"
         }
+        claims.forEach { claim ->
+            val missingIds = requireNotNull(evaluations[claim.id]).missingEvidenceIds
+            claim.evidence.forEach { link ->
+                require((link.evidenceId in missingIds) == (evidenceById[link.evidenceId] == null)) {
+                    "Evidence lookup must match the comparison report snapshot"
+                }
+            }
+        }
         require(evaluations.values.all {
             it.freshness == null || it.freshness.assessedAt == comparison.assessedAt
         }) {
@@ -169,7 +177,7 @@ public object CognitiveKnowledgeRanker {
             val evaluation = requireNotNull(evaluations[claim.id])
             val supportingKinds = linkedMapOf<EvidenceKind, Int>()
             val contradictingKinds = linkedMapOf<EvidenceKind, Int>()
-            val uncertainties = mutableListOf<MeasurementUncertaintyRecord>()
+            val measurements = mutableListOf<MeasurementEvidenceProfile>()
 
             claim.evidence.forEach { link ->
                 val evidence = evidenceById[link.evidenceId] ?: return@forEach
@@ -178,9 +186,8 @@ public object CognitiveKnowledgeRanker {
                     EvidenceRelation.CONTRADICTS -> contradictingKinds
                 }
                 counts[evidence.kind] = (counts[evidence.kind] ?: 0) + 1
-                if (evidence.measuredValue != null && evidence.uncertainty != null &&
-                    !evidence.unit.isNullOrBlank()) {
-                    uncertainties += MeasurementUncertaintyRecord(
+                if (evidence.measuredValue != null && !evidence.unit.isNullOrBlank()) {
+                    measurements += MeasurementEvidenceProfile(
                         evidence.id, evidence.measuredValue, evidence.uncertainty, evidence.unit
                     )
                 }
@@ -191,7 +198,7 @@ public object CognitiveKnowledgeRanker {
                 epistemicStatus = claim.status,
                 supportingEvidenceKinds = supportingKinds,
                 contradictingEvidenceKinds = contradictingKinds,
-                measurementUncertainties = uncertainties,
+                measurementEvidence = measurements,
                 sourceAuthorityRoles = evaluation.applicableSourceAuthority.map { it.role }.toSet(),
                 sourceAuthorityAssessments = evaluation.applicableSourceAuthority,
                 independentSupportingSourceGroupCount = evaluation.independentSupportingSourceGroups.size,
@@ -225,7 +232,8 @@ public object CognitiveKnowledgeRanker {
 
         val notes = buildList {
             add("This is an explainable partial comparison, not a probability, confidence score or declaration of truth.")
-            add("Independent source-group counts do not measure evidence quality.")
+            add("Independent supporting source-group counts describe corroboration structure, not evidence quality.")
+            add("Independent contradictory source-group counts are reported as counter-evidence; they are not treated as a penalty for having tested a claim.")
             add("Epistemic status, source authority, evidence kind and measurement uncertainty remain separate, non-universal dimensions.")
             add("A newer revision or timestamp is not treated as more truthful or authoritative.")
             add("Missing data in a potentially decisive dimension prevents a dominance conclusion.")
@@ -266,12 +274,7 @@ public object CognitiveKnowledgeRanker {
             second.unresolvedSourceIds.isNotEmpty() || second.unassessedSourceIds.isNotEmpty()
 
         val dimensions = listOf(
-            compareLower(
-                KnowledgeRankingDimension.REFERENCE_INTEGRITY,
-                first.unresolvedEvidenceIds.size + first.unresolvedSourceIds.size,
-                second.unresolvedEvidenceIds.size + second.unresolvedSourceIds.size,
-                "Unresolved evidence and source references"
-            ),
+            compareReferenceIntegrity(first, second),
             compareLower(
                 KnowledgeRankingDimension.AUTHORITY_ASSESSMENT_COVERAGE,
                 first.unassessedSourceIds.size,
@@ -315,8 +318,8 @@ public object CognitiveKnowledgeRanker {
             ),
             compareEqualOrIncomparable(
                 KnowledgeRankingDimension.MEASUREMENT_UNCERTAINTY,
-                first.measurementUncertainties,
-                second.measurementUncertainties,
+                first.measurementEvidence,
+                second.measurementEvidence,
                 "Measurement uncertainties retain evidence IDs and units and are not aggregated across unlike measurements"
             ),
             compareEqualOrIncomparable(
@@ -343,6 +346,30 @@ public object CognitiveKnowledgeRanker {
             else -> PairwiseKnowledgeRankingOutcome.INCOMPARABLE
         }
         return PairwiseKnowledgeRanking(first.claimId, second.claimId, outcome, dimensions)
+    }
+
+    private fun compareReferenceIntegrity(
+        first: CognitiveKnowledgeRankingProfile,
+        second: CognitiveKnowledgeRankingProfile
+    ): RankingDimensionAssessment {
+        val firstEvidence = first.unresolvedEvidenceIds.size
+        val secondEvidence = second.unresolvedEvidenceIds.size
+        val firstSources = first.unresolvedSourceIds.size
+        val secondSources = second.unresolvedSourceIds.size
+        val relation = when {
+            firstEvidence == secondEvidence && firstSources == secondSources ->
+                RankingDimensionRelation.EQUIVALENT
+            firstEvidence <= secondEvidence && firstSources <= secondSources ->
+                RankingDimensionRelation.FIRST_PREFERRED
+            secondEvidence <= firstEvidence && secondSources <= firstSources ->
+                RankingDimensionRelation.SECOND_PREFERRED
+            else -> RankingDimensionRelation.INCOMPARABLE
+        }
+        return RankingDimensionAssessment(
+            KnowledgeRankingDimension.REFERENCE_INTEGRITY,
+            relation,
+            "Missing evidence references: $firstEvidence vs $secondEvidence; missing source references: $firstSources vs $secondSources."
+        )
     }
 
     private fun compareLower(
@@ -376,9 +403,8 @@ public object CognitiveKnowledgeRanker {
         }
         val relation = when {
             first == second -> RankingDimensionRelation.EQUIVALENT
-            higherIsBetter && first > second -> RankingDimensionRelation.FIRST_PREFERRED
-            higherIsBetter -> RankingDimensionRelation.SECOND_PREFERRED
-            !higherIsBetter && first < second -> RankingDimensionRelation.FIRST_PREFERRED
+            !higherIsBetter -> RankingDimensionRelation.INCOMPARABLE
+            first > second -> RankingDimensionRelation.FIRST_PREFERRED
             else -> RankingDimensionRelation.SECOND_PREFERRED
         }
         return RankingDimensionAssessment(dimension, relation, "$description: $first vs $second.")
