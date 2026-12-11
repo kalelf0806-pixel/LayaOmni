@@ -1,8 +1,6 @@
 package com.bennoura.laya.cognition
 
-import java.text.Normalizer
 import java.time.Instant
-import java.util.Locale
 
 public enum class UtteranceKind { PHATIC_NOISE, EMOTIONAL_STATE, WORKING_HYPOTHESIS, FACTUAL_OR_CONCEPTUAL }
 public enum class MemoryGateDecision { DISCARD_NOISE, TRANSIENT_CONTEXT_ONLY, PERSIST_NEW, MERGE_REVISION }
@@ -26,10 +24,15 @@ public class ConversationalPrefilterEngine(
     ): ConversationalPrefilterResult {
         require(text.isNotBlank()) { "A conversational turn cannot be blank" }
         val normalized = LexicalTokenPolicy.normalize(text)
-        val rawTokens = TOKEN.findAll(normalized).map { it.value }.toList()
+        val rawTokens = TOKEN.findAll(normalized).take(config.maximumAnalyzedTokens + 1)
+            .map { it.value }.toList()
+        require(rawTokens.size <= config.maximumAnalyzedTokens) {
+            "Conversational turn exceeds the configured token limit of " + config.maximumAnalyzedTokens
+        }
         val projections = LexicalPrimitiveVocabulary.projectAllInText(normalized)
         val retainedTokens = rawTokens.filter(config::shouldRetain)
         val lexicalEntries = retainedTokens.asSequence()
+            .filter { LexicalPrimitiveVocabulary.project(it) == null }
             .distinct()
             .flatMap { lexicon.searchMorphology(it, config.morphologyLimit).asSequence() }
             .toList()
@@ -72,7 +75,7 @@ public class ConversationalPrefilterEngine(
     }
 }
 
-public enum class ResolutionStopReason { COMPLETENESS_REACHED, CONVERGED, MAX_ITERATIONS }
+public enum class ResolutionStopReason { COMPLETENESS_REACHED, CONVERGED, MAX_ITERATIONS, MAX_DISCOVERED_TERMS }
 public enum class ExecutionReadinessStatus { GUIDANCE_ONLY_UNAPPROVED }
 
 public data class GuidanceStep(public val order: Int, public val title: String, public val description: String,
@@ -116,7 +119,10 @@ public class IterativeKnowledgeResolver(
         val occupationsByCode = sortedMapOf<String, RomeImportedOccupation>()
         val profilesByWord = sortedMapOf<String, LexiconPsycholinguisticProfile>()
         initial.profiles.forEach { profilesByWord[it.word] = it }
-        var frontier = initial.lemmas.toSortedSet()
+        require(discoveredTerms.size <= config.maximumDiscoveredTerms) {
+            "Initial conversational terms exceed the configured discovery limit"
+        }
+        var frontier = initial.lemmas.filter { LexicalPrimitiveVocabulary.project(it) == null }.toSortedSet()
         var iterations = 0
         var stopReason = ResolutionStopReason.MAX_ITERATIONS
 
@@ -149,15 +155,24 @@ public class IterativeKnowledgeResolver(
                 }
                 addAssociations(profilesByWord[term]?.associations.orEmpty(), visitedTerms, nextTerms, semanticAssociations)
             }
-            discoveredTerms.addAll(nextTerms)
+            val remainingTerms = config.maximumDiscoveredTerms - discoveredTerms.size
+            val acceptedNextTerms = nextTerms.take(remainingTerms.coerceAtLeast(0)).toSortedSet()
+            discoveredTerms.addAll(acceptedNextTerms)
             if (isComplete(occupationsByCode.values.toList())) {
                 stopReason = ResolutionStopReason.COMPLETENESS_REACHED
                 break
             }
+            if (acceptedNextTerms.size < nextTerms.size) {
+                stopReason = ResolutionStopReason.MAX_DISCOVERED_TERMS
+                break
+            }
             val changed = discoveredTerms.size != beforeTerms ||
                 occupationsByCode.size != beforeOccupations || profilesByWord.size != beforeProfiles
-            if (!changed) { stopReason = ResolutionStopReason.CONVERGED; break }
-            frontier = nextTerms
+            if (!changed || acceptedNextTerms.isEmpty()) {
+                stopReason = ResolutionStopReason.CONVERGED
+                break
+            }
+            frontier = acceptedNextTerms
         }
         val occupations = occupationsByCode.values.toList()
         return IterativeKnowledgeResolution(occupations, discoveredTerms, semanticAssociations,
@@ -226,8 +241,7 @@ public class IterativeKnowledgeResolver(
 
     private fun tokenize(value: String): List<String> = TOKEN.findAll(normalize(value))
         .map { it.value }.filter(LexicalTokenPolicy::shouldRetain).distinct().sorted().toList()
-    private fun normalize(value: String): String = Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD)
-        .filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
+    private fun normalize(value: String): String = LexicalTokenPolicy.normalize(value)
     private companion object {
         val TOKEN = Regex("[\\p{L}\\p{N}]+")
 
