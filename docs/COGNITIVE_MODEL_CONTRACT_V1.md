@@ -101,7 +101,8 @@ Suppression utilisateur, archivage, désactivation d'une connaissance et conserv
 - Les limites physiques et permissions priment sur une décision générative.
 - Le cloud est facultatif ; mémoire canonique, récupération locale et modes dégradés n'en dépendent pas.
 - Les fallbacks sont indépendants, observables, testés et interrompables.
-- Le contrôleur de sécurité robotique temps réel reste indépendant du raisonnement général.
+- Le contrôleur de sécurité temps réel reste indépendant du raisonnement général.
+- **Proximité silicium et interdiction du glue code :** les chemins critiques d'inférence locale, de perception et de contrôle n'utilisent pas de langages interprétés lents (notamment Python) ni d'empilements de code colle (*glue code*). Les moteurs locaux dialoguent avec le matériel au plus près de celui-ci : code natif compilé, interfaces directes C/C++/JNI vers les accélérateurs matériels, logique matérielle HDL ou code bare-metal déterministe sur le contrôleur temps réel. Toute couche intermédiaire sur ces chemins doit être justifiée, mesurée et ne peut introduire de latence ou de comportement non déterministe incompatible avec les contraintes.
 
 ### 9.1 Noyau éthique de pacification et de sûreté inviolable
 
