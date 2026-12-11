@@ -156,12 +156,16 @@ public class IterativeKnowledgeResolver(
                     .forEach(nextTerms::add)
             }
             current.forEach { term ->
-                lexicon.psycholinguisticProfile(term)?.let { profilesByWord[it.word] = it }
-                lexicon.searchSemanticAssociations(term, config.semanticAssociationLimit).forEach { hit ->
-                    profilesByWord[hit.profile.word] = hit.profile
-                    addAssociations(hit.profile.associations, visitedTerms, nextTerms, semanticAssociations)
+                val profile = profilesByWord[term] ?: lexicon.psycholinguisticProfile(term)?.also {
+                    profilesByWord[it.word] = it
                 }
-                addAssociations(profilesByWord[term]?.associations.orEmpty(), visitedTerms, nextTerms, semanticAssociations)
+                val semanticHits = lexicon.searchSemanticAssociations(term, config.semanticAssociationLimit)
+                semanticHits.forEach { hit -> profilesByWord.putIfAbsent(hit.profile.word, hit.profile) }
+                (semanticHits.map { it.profile } + listOfNotNull(profile))
+                    .distinctBy { it.word }
+                    .forEach { hitProfile ->
+                        addAssociations(hitProfile.associations, visitedTerms, nextTerms, semanticAssociations)
+                    }
             }
             val remainingTerms = config.maximumDiscoveredTerms - discoveredTerms.size
             val acceptedNextTerms = nextTerms.take(remainingTerms.coerceAtLeast(0)).toSortedSet()
