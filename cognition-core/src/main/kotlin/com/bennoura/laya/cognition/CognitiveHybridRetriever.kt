@@ -60,7 +60,8 @@ public data class CognitiveRetrievalDocument(
     public val subjectId: CognitiveId,
     public val canonicalEncodedContent: String,
     public val lexicalText: String,
-    public val conceptIds: Set<CognitiveId> = emptySet()
+    public val conceptIds: Set<CognitiveId> = emptySet(),
+    private val canonicalContentFingerprint: String? = null
 ) {
     init {
         require(canonicalEncodedContent.isNotBlank()) {
@@ -69,7 +70,30 @@ public data class CognitiveRetrievalDocument(
     }
 
     public val contentFingerprint: String
-        get() = CognitiveContentFingerprint.sha256(canonicalEncodedContent)
+        get() = canonicalContentFingerprint ?: CognitiveContentFingerprint.sha256(canonicalEncodedContent)
+
+    init {
+        require(canonicalContentFingerprint == null ||
+            canonicalContentFingerprint.matches(Regex("[0-9a-f]{64}"))) {
+            "Canonical record fingerprint must be lowercase SHA-256"
+        }
+    }
+
+    public companion object {
+        /** Builds a retrieval projection from the exact canonical codec output and its digest. */
+        public fun fromCanonicalEncodedRecord(
+            subjectId: CognitiveId,
+            encodedRecord: CanonicalEncodedRecord,
+            lexicalText: String,
+            conceptIds: Set<CognitiveId> = emptySet()
+        ): CognitiveRetrievalDocument = CognitiveRetrievalDocument(
+            subjectId = subjectId,
+            canonicalEncodedContent = encodedRecord.json,
+            lexicalText = lexicalText,
+            conceptIds = conceptIds,
+            canonicalContentFingerprint = encodedRecord.sha256
+        )
+    }
 }
 
 /** Requested vector family; every field is checked before a vector participates in ranking. */
