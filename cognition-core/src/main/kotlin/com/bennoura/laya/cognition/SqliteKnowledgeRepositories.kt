@@ -94,7 +94,7 @@ public data class LexiconMorphologyEntry(
     public val lemmaFrequency: Double?,
     public val isLemma: Boolean
 ) {
-    public fun toEtymologyRecord(importer: LexiqueV4StreamingImporter = LexiqueV4StreamingImporter()) =
+    public fun toEtymologyRecord(importer: LexiqueV4StreamingImporter = LexiqueV4StreamingImporter()): LexicalEtymologyRecord =
         LexicalEtymologyRecord(
             lemma = lemma, language = "fr", rootKind = LexicalRootKind.OTHER,
             projection = importer.projectPrimitive(lemma) ?: importer.projectPrimitive(surfaceForm),
