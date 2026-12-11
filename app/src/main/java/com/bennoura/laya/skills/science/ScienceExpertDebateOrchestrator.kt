@@ -128,7 +128,7 @@ class ScienceExpertDebateOrchestrator(
             Produis obligatoirement :
             1. CONSENSUS ÉTABLI : uniquement les points étayés par les sources [DOC:ID].
             2. CONTRADICTIONS INTERDISCIPLINAIRES : désaccords, hypothèses incompatibles et données manquantes.
-            3. NOUVELLES PISTES DE RECHERCHE SÛRES : chaque proposition porte explicitement [HYPOTHÈSE DE RECHERCHE], un protocole de falsifiabilité, les résultats qui la réfuteraient et les contraintes de sécurité.
+            3. NOUVELLES PISTES DE RECHERCHE SÛRES : au maximum deux pistes au total. Chaque proposition porte explicitement [HYPOTHÈSE DE RECHERCHE], un protocole de falsifiabilité, les résultats qui la réfuteraient et les contraintes de sécurité.
             Sépare strictement faits, interprétations et hypothèses. N'affirme aucune validation expérimentale non présente dans le corpus.
             DISCIPLINES : ${experts.joinToString { it.discipline }}
             ANALYSES DU TOUR 1 :
