@@ -13,13 +13,18 @@ public object LexicalTokenPolicy {
         "tes", "ton", "tu", "un", "une", "vos", "votre", "vous", "y"
     )
     public val intentionWords: Set<String> = setOf(
-        "vouloir", "veux", "veut", "voulons", "voulez", "veulent",
-        "pouvoir", "peux", "peut", "pouvons", "pouvez", "peuvent",
-        "devoir", "dois", "doit", "devons", "devez", "doivent",
-        "faire", "fais", "fait", "faisons", "faites", "font",
+        "vouloir", "veux", "veut", "voulons", "voulez", "veulent", "voudrais", "voudrait",
+        "pouvoir", "peux", "peut", "pouvons", "pouvez", "peuvent", "pourrais", "pourrait",
+        "devoir", "dois", "doit", "devons", "devez", "doivent", "devrais", "devrait",
+        "faire", "fais", "fait", "faisons", "faites", "font", "faisais", "fera",
         "comment", "quoi", "pourquoi", "quand", "ou", "combien",
-        "chercher", "cherche", "rechercher", "recherche", "aider", "aide",
-        "permettre", "permet", "falloir", "faut", "etre", "avoir", "aller"
+        "chercher", "cherche", "cherches", "cherchons", "cherchez", "cherchent",
+        "rechercher", "recherche", "recherches", "trouver", "trouve", "trouves",
+        "trouvons", "trouvez", "trouvent", "expliquer", "explique", "expliques",
+        "montrer", "montre", "indiquer", "indiques", "aider", "aide", "aides",
+        "permettre", "permet", "falloir", "faut", "etre", "suis", "es", "sommes",
+        "etes", "sont", "avoir", "ai", "as", "avons", "avez", "ont",
+        "aller", "vais", "vas", "va", "allons", "allez", "vont"
     )
     public fun normalize(value: String): String =
         Normalizer.normalize(value.lowercase(Locale.ROOT).replace('’', '\''), Normalizer.Form.NFD)
@@ -138,7 +143,8 @@ public data class RomeRepositoryConfig(
     public val maximumSearchLimit: Int = 1_000,
     public val inClauseChunkSize: Int = 500,
     public val maximumFtsTerms: Int = 32,
-    public val languageTag: String = "fr"
+    public val languageTag: String = "fr",
+    public val occupationCodePattern: Regex = Regex("[A-Z][0-9]{4,5}")
 ) {
     init {
         require(defaultSearchLimit > 0)
@@ -157,4 +163,24 @@ public data class SqliteQueryPortConfig(public val maximumRows: Int = 10_000) {
 
 public data class LegacyVaultReadOnlyBridgeConfig(public val maximumRows: Int = 10_000) {
     init { require(maximumRows > 0) }
+}
+
+
+/** Explicit default source URI for the standalone ROME export importer. */
+public data class RomeImportConfig(
+    public val occupationBaseUri: String = "https://candidat.francetravail.fr/metierscope/fiche-metier/"
+) {
+    init {
+        val uri = runCatching { java.net.URI.create(occupationBaseUri) }.getOrNull()
+        require(uri != null && uri.isAbsolute && uri.scheme != null) {
+            "ROME occupation base URI must be absolute"
+        }
+    }
+}
+
+/** Upper bound for rows materialized by any one SQLite query. */
+public data class SqliteQueryConfig(
+    public val maximumRowsPerQuery: Int = 10_000
+) {
+    init { require(maximumRowsPerQuery > 0) }
 }
