@@ -26,8 +26,8 @@ public class ConversationalPrefilterEngine(
         // Preserve diacritics for exact indexed Lexique lookups; deaccent only for policy matching.
         val normalized = LexicalTokenPolicy.normalize(text)
         val surfaceText = text.lowercase(java.util.Locale.ROOT).replace('’', '\'')
-            .replace(Regex("[^\\\\p{L}\\\\p{N}' -]+"), " ")
-            .replace(Regex("\\\\s+"), " ").trim()
+            .replace(Regex("[^\\p{L}\\p{N}' -]+"), " ")
+            .replace(Regex("\\s+"), " ").trim()
         val rawTokens = TOKEN.findAll(surfaceText).take(config.maximumAnalyzedTokens + 1)
             .map { it.value }.toList()
         require(rawTokens.size <= config.maximumAnalyzedTokens) {
