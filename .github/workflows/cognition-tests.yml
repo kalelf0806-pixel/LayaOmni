@@ -42,11 +42,25 @@ jobs:
 
       # GitHub-hosted Android runners expose ANDROID_HOME when the SDK is installed.
       # Do not invoke sdkmanager's removed legacy "tools" package.
+      - name: Detect installed Android SDK
+        id: android-sdk
+        shell: bash
+        run: |
+          sdk_path="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ -d "$sdk_path/platforms/android-35" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "ANDROID_HOME=$sdk_path" >> "$GITHUB_ENV"
+            echo "ANDROID_SDK_ROOT=$sdk_path" >> "$GITHUB_ENV"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "Android SDK platform 35 is not installed; app JVM tests will be skipped."
+          fi
+
       - name: Run platform-independent cognitive and safety tests
         run: gradle :cognition-core:test :safety-core:test --no-daemon --stacktrace
 
       - name: Run app JVM unit tests when Android SDK is available
-        if: env.ANDROID_HOME != ''
+        if: steps.android-sdk.outputs.available == 'true'
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
 # Safety-core remains a pure JVM module; this workflow runs both independent test suites.
