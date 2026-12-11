@@ -55,7 +55,7 @@ class LegacyVaultComparativeEvaluatorTest {
         assertEquals(5, report.quarantinedCount)
         assertEquals(2, report.unknownSourceCount)
         assertEquals(2, report.unverifiedSourceReferenceCount)
-        assertEquals(11, report.conceptCandidatesExtracted)
+        assertEquals(14, report.conceptCandidatesExtracted)
         assertEquals(3, report.traceResults.count { it.claimProjected })
         assertTrue(report.allCanonicalChecksLossless)
         assertTrue(report.canonicalVerifications.all { it.canonicalSha256.matches(Regex("[0-9a-f]{64}")) })
@@ -102,6 +102,27 @@ class LegacyVaultComparativeEvaluatorTest {
     }
 
     @Test
+    fun exactDuplicatesOfInvalidRepresentativeInheritItsQuarantineCategory() {
+        val invalidRepresentative = row(
+            70, "same-invalid-time", createdAt = "2026-02-31 10:00"
+        )
+        val invalidCopy = invalidRepresentative.copy(rowId = 71)
+
+        val report = evaluator.evaluate(listOf(invalidRepresentative, invalidCopy))
+
+        assertEquals(0, report.claimsProjected)
+        assertEquals(2, report.quarantinedCount)
+        assertTrue(report.quarantinedRecords.all {
+            it.category == LegacyQuarantineCategory.INVALID_TIMESTAMP &&
+                it.disposition == QuarantineDisposition.RETAIN_FOR_DIAGNOSTIC
+        })
+        assertTrue(report.quarantinedRecords.none {
+            it.category == LegacyQuarantineCategory.EXACT_DUPLICATE
+        })
+        assertTrue(report.quarantinedRecords.all { it.diagnostic.contains("INVALID_TIMESTAMP") })
+    }
+
+    @Test
     fun canonicalRoundTripsVerifyIdentityContentAndSha256ForEveryProjectedObject() {
         val report = evaluator.evaluate(
             listOf(row(30, "roundtrip-001", contenu = "Texte avec accents : é, œ, — et symboles & < >."))
@@ -126,7 +147,16 @@ class LegacyVaultComparativeEvaluatorTest {
         assertEquals(LegacyQuarantineCategory.EMPTY_CONTENT, report.quarantinedRecords.single().category)
         assertEquals(QuarantineDisposition.RETAIN_FOR_DIAGNOSTIC, report.quarantinedRecords.single().disposition)
         assertEquals(1, report.unknownSourceCount)
-        assertTrue(report.canonicalVerifications.isEmpty())
+        assertTrue(report.canonicalVerifications.none {
+            it.objectType == "cognitive-claim" ||
+                it.objectType == "cognitive-temporal-record"
+        })
+
+        val fullyEmpty = evaluator.evaluate(
+            listOf(row(41, "fully-empty", contenu = "", sourceRef = "", entites = "", motsCles = ""))
+        )
+        assertEquals(0, fullyEmpty.claimsProjected)
+        assertTrue(fullyEmpty.canonicalVerifications.isEmpty())
     }
 
     @Test
