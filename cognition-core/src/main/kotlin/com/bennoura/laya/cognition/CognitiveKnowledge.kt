@@ -123,6 +123,11 @@ public data class ClaimEvidenceLink(
     }
 }
 
+/** Common revision contract for canonical records with a numbered content revision. */
+public interface CognitiveRevisioned {
+    public val revision: Int
+}
+
 /**
  * A proposition kept separate from generated answer text and from the
  * observations or documents used to evaluate it.
@@ -138,14 +143,14 @@ public data class CognitiveClaim(
     val scope: String? = null,
     val exceptions: List<String> = emptyList(),
     val schemaVersion: Int = 1,
-    val revision: Int = 1,
+    override val revision: Int = 1,
     @Serializable(with = InstantIso8601Serializer::class)
     val recordedAt: Instant,
     @Serializable(with = InstantIso8601Serializer::class)
     val validFrom: Instant? = null,
     @Serializable(with = InstantIso8601Serializer::class)
     val validUntil: Instant? = null
-) {
+) : CognitiveRevisioned {
     init {
         require(statement.isNotBlank()) { "Claim statement must not be blank" }
         require(domain.isNotBlank()) { "Claim domain must not be blank" }
