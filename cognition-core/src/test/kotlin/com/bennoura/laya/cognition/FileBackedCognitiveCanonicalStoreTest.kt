@@ -1,0 +1,86 @@
+package com.bennoura.laya.cognition
+
+import java.nio.file.Files
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class FileBackedCognitiveCanonicalStoreTest {
+    private val now = Instant.parse("2026-12-11T12:00:00Z")
+    private val codec = CanonicalCognitiveCodecs.forClaim()
+
+    private fun registry() = CanonicalCodecRegistry().register(codec) { it.id }
+    private fun claim(statement: String) = CognitiveClaim(
+        statement = statement, domain = "test", status = EpistemicStatus.HYPOTHESIS,
+        evidence = emptyList(), recordedAt = now
+    )
+
+    @Test
+    fun durableStoreSurvivesReconstructionAndRestoresVerifiedBackup() {
+        val dir = Files.createTempDirectory("laya-canonical-store")
+        val path = dir.resolve("canonical.store")
+        val access = CanonicalStoreAccessController { }
+        val value = claim("durable synthetic record")
+        val first = FileBackedCognitiveCanonicalStore(path, registry(), access)
+        first.transaction { put(value.id, codec, value) }
+
+        val reopened = FileBackedCognitiveCanonicalStore(path, registry(), access)
+        assertEquals(value, reopened.read(value.id, codec))
+        val backup = reopened.exportBackup(now.plusSeconds(1))
+
+        val restoredPath = dir.resolve("restored.store")
+        val restored = FileBackedCognitiveCanonicalStore(restoredPath, registry(), access)
+        restored.restoreBackup(backup)
+        assertEquals(value, FileBackedCognitiveCanonicalStore(restoredPath, registry(), access).read(value.id, codec))
+    }
+
+    @Test
+    fun diskCorruptionIsDetectedOnStartupAndNeverSilentlyResets() {
+        val dir = Files.createTempDirectory("laya-canonical-corrupt")
+        val path = dir.resolve("canonical.store")
+        val value = claim("corruption target")
+        FileBackedCognitiveCanonicalStore(path, registry(), CanonicalStoreAccessController { })
+            .transaction { put(value.id, codec, value) }
+        val bytes = Files.readAllBytes(path)
+        bytes[bytes.lastIndex - 1] = (bytes[bytes.lastIndex - 1].toInt() xor 0x01).toByte()
+        Files.write(path, bytes)
+        assertFailsWith<CanonicalStoreIntegrityException> {
+            FileBackedCognitiveCanonicalStore(path, registry(), CanonicalStoreAccessController { })
+        }
+    }
+
+    @Test
+    fun failedTransactionLeavesPreviousDurableSnapshotUntouched() {
+        val dir = Files.createTempDirectory("laya-canonical-rollback")
+        val path = dir.resolve("canonical.store")
+        val access = CanonicalStoreAccessController { }
+        val value = claim("committed")
+        val store = FileBackedCognitiveCanonicalStore(path, registry(), access)
+        store.transaction { put(value.id, codec, value) }
+        assertFailsWith<IllegalStateException> {
+            store.transaction {
+                put(claim("not committed").id, codec, claim("not committed"))
+                error("injected failure")
+            }
+        }
+        val reopened = FileBackedCognitiveCanonicalStore(path, registry(), access)
+        assertEquals(value, reopened.read(value.id, codec))
+        assertEquals(1, reopened.exportBackup(now).records.size)
+    }
+
+    @Test
+    fun deniedWriteDoesNotCreateOrChangeDurableStore() {
+        val dir = Files.createTempDirectory("laya-canonical-denied")
+        val path = dir.resolve("canonical.store")
+        val store = FileBackedCognitiveCanonicalStore(path, registry(), CanonicalStoreAccessController { action ->
+            if (action == CanonicalStoreAction.WRITE) throw SecurityException("denied")
+        })
+        val value = claim("denied")
+        assertFailsWith<SecurityException> { store.transaction { put(value.id, codec, value) } }
+        assertTrue(!Files.exists(path))
+        assertNull(store.read(value.id, codec))
+    }
+}
