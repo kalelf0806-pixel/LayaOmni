@@ -45,4 +45,4 @@ Every hydrated CognitiveCompetency is explicitly constructed with CompetencyAppr
 
 SqliteKnowledgeRepositoriesTest creates temporary in-memory SQLite databases with the stated table layouts and FTS5 tokenizer configuration. It checks indexed morphology lookup, complete profile mapping, accent-insensitive semantic/ROME search, quoted FTS handling, query-only write rejection, stable identifiers, and the mandatory DRAFT/NOT_RUN invariant.
 
-The test driver (org.xerial:sqlite-jdbc) is test-runtime-only; it is not a production dependency of cognition-core.
+The test driver (org.xerial:sqlite-jdbc) is test-runtime-only; it is not a production dependency of cognition-core. A JVM deployment that chooses JdbcSqliteReadOnlyQueryPort/openReadOnly must supply its own compatible SQLite JDBC driver. Android uses AndroidSqliteReadOnlyQueryPort and does not require that JDBC driver.
