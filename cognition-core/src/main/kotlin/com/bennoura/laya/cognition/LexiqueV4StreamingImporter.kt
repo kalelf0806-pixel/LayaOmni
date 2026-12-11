@@ -149,6 +149,9 @@ public class LexiqueV4StreamingImporter {
         ?.trim()
         ?.takeIf(String::isNotBlank)
 
+    /** Applies the same closed primitive vocabulary used by the streaming importer. */
+    public fun projectPrimitive(term: String): LexicalPrimitiveProjection? = project(term)
+
     private fun project(term: String): LexicalPrimitiveProjection? {
         val key = normalize(term).replace('-', ' ').replace('_', ' ')
             .replace("'", " ").replace("’", " ").replace(Regex("\\s+"), " ")
