@@ -16,6 +16,7 @@ internal object RomeDraftCompetencyFactory {
     fun enforceDraft(competency: CognitiveCompetency): CognitiveCompetency =
         competency.copy(
             approvalStatus = CompetencyApprovalStatus.DRAFT,
+            reviewedAt = null,
             validationTests = competency.validationTests.map { test ->
                 test.copy(outcome = CompetencyTestOutcome.NOT_RUN, lastRunAt = null)
             }
