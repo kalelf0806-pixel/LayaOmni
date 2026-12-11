@@ -19,6 +19,7 @@ class SafetyCoreTest {
         Duration.ofSeconds(5)
     )
     private val safeCommands = mutableListOf<SafeStateCommand>()
+    private val accessController = HumanAccessController(OfflineShamirRecoveryVerifier { true })
     private val evaluator = SafetyCoreEvaluator(
         session, policy,
         HeartbeatVerifier { proof, expected, at ->
@@ -27,6 +28,7 @@ class SafetyCoreTest {
         },
         SafetyEvidenceVerifier { snapshot, at -> snapshot.verified && snapshot.integrityValid && !snapshot.capturedAt.isAfter(at) },
         ProposalFactsVerifier { proposal, _, _ -> proposal.factVerificationReference != null },
+        accessController,
         SafeStateSink { safeCommands += it }
     )
 
@@ -59,29 +61,27 @@ class SafetyCoreTest {
     )
 
     @Test fun physicalEmergencyStopNeedsNoAuthenticationAndHasPriority() {
-        val access = HumanAccessController(OfflineShamirRecoveryVerifier { true })
-        access.hardwareEmergencyStop()
-        assertEquals(HumanAccessState.EMERGENCY_STOPPED, access.currentState())
-        assertFalse(access.remoteWakeRequested())
         evaluator.signalHardwareEmergencyStop(now)
+        assertEquals(HumanAccessState.EMERGENCY_STOPPED, accessController.currentState())
+        assertFalse(accessController.remoteWakeRequested())
         assertIs<SafetyDecision.Denied>(evaluator.evaluate(envelope(0), now))
         assertEquals(SafeStateReason.HARDWARE_EMERGENCY_STOP, safeCommands.single().reason)
     }
 
     @Test fun rearmRejectsTwoOfFourAndAcceptsThreeOfFour() {
-        val access = HumanAccessController(OfflineShamirRecoveryVerifier { true })
-        access.hardwareEmergencyStop()
+        evaluator.signalHardwareEmergencyStop(now)
         val two = LocalAuthenticationProof(
             setOf(HumanFactorFamily.MEMORIAL, HumanFactorFamily.HARDWARE_TOKEN), now, true
         )
-        assertFalse(access.rearm(two))
-        assertEquals(HumanAccessState.EMERGENCY_STOPPED, access.currentState())
+        assertFalse(evaluator.rearmAfterEmergencyStop(two))
+        assertEquals(HumanAccessState.EMERGENCY_STOPPED, accessController.currentState())
         val three = LocalAuthenticationProof(
             setOf(HumanFactorFamily.MEMORIAL, HumanFactorFamily.HARDWARE_TOKEN, HumanFactorFamily.BEHAVIORAL_GESTURE),
             now, true
         )
-        assertTrue(access.rearm(three))
-        assertEquals(HumanAccessState.ACTIVE, access.currentState())
+        assertTrue(evaluator.rearmAfterEmergencyStop(three))
+        assertEquals(HumanAccessState.ACTIVE, accessController.currentState())
+        assertIs<SafetyDecision.Authorized>(evaluator.evaluate(envelope(0), now))
     }
 
     @Test fun replayedEnvelopeIsRejectedAndInitialSequenceZeroIsAccepted() {
