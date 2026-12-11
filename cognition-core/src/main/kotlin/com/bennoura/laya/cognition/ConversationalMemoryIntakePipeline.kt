@@ -31,8 +31,8 @@ public sealed interface CanonicalIntakeCandidate {
     public val target: NaturalLanguageIntakeTarget
 
     public data class Claim(public val value: CognitiveClaim) : CanonicalIntakeCandidate {
-        override val id: CognitiveId get() = value.id
-        override val target: NaturalLanguageIntakeTarget get() = NaturalLanguageIntakeTarget.CLAIM_CANDIDATE
+        public override val id: CognitiveId get() = value.id
+        public override val target: NaturalLanguageIntakeTarget get() = NaturalLanguageIntakeTarget.CLAIM_CANDIDATE
     }
 
     public data class Episode(public val value: MemoryEpisode) : CanonicalIntakeCandidate {
@@ -200,7 +200,8 @@ public class ConversationalIntakeEvaluator(
         val conflicts = conflictDetector.compareAgainstCanonicalMemory(draft)
             .filter { it.truthValue == BelnapTruthValue.CONTRADICTORY }
             .map { it.subjectId }
-            .toSortedSet(compareBy { it.value })
+            .sortedBy { it.value }
+            .toCollection(linkedSetOf())
         if (conflicts.isNotEmpty()) {
             return IntakeDecision.ConflictDetected(
                 conflictingSubjectIds = conflicts,
