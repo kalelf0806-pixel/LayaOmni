@@ -73,6 +73,29 @@ public class CognitiveCanonicalStoreTest {
     }
 
     @Test
+    public fun revisionAppendAndEraseDoNotRequireSeparateReadAuthorization(): Unit {
+        val store = InMemoryTransactionalCognitiveCanonicalStore(
+            CanonicalCodecRegistry()
+                .register(claimCodec) { it.id }
+                .register(revisionCodec) { it.id },
+            CanonicalStoreAccessController { action ->
+                if (action == CanonicalStoreAction.READ) {
+                    throw SecurityException("Read access is intentionally denied")
+                }
+            }
+        )
+        val value = claim("Write-only then erase")
+        store.transaction {
+            put(value.id, claimCodec, value)
+            appendRevision(revision(value.id, 1))
+        }
+        store.transaction {
+            erase(value.id, emptySet(), now, CanonicalErasureReason.USER_REQUEST)
+        }
+        assertTrue(store.exportBackup(now).records.isEmpty())
+    }
+
+    @Test
     public fun deniedWriteAuthorizationRollsBackTheWholeTransaction(): Unit {
         val store = InMemoryTransactionalCognitiveCanonicalStore(
             CanonicalCodecRegistry().register(claimCodec) { it.id },
