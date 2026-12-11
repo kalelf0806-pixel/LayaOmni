@@ -66,7 +66,15 @@ public class AdaptiveSafetyPlatformBridge(
         return SafetyPolicy(
             maximumBounds = maximumBounds,
             criticalSensorIds = critical,
-            maximumEvidenceAge = maximumEvidenceAge
+            maximumEvidenceAge = maximumEvidenceAge,
+            hardwareProfileId = profile.profileId,
+            hasPhysicalActuators = profile.hasPhysicalActuators,
+            availableSensorIds = profile.availableSensorIds,
+            hasBattery = profile.hasBattery,
+            hasThermalSensor = profile.hasThermalSensor,
+            hasNetwork = profile.hasNetwork,
+            hasHardwareKeystore = profile.hasHardwareKeystore,
+            supportedAuthFamilies = profile.supportedAuthFamilies
         )
     }
 
