@@ -5,6 +5,7 @@ import java.nio.file.Path
 import java.sql.Connection
 import java.sql.DriverManager
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -120,9 +121,17 @@ public class JdbcSqliteReadOnlyQueryPort(
 /** User text becomes quoted FTS5 terms; user-supplied operators and syntax are never executed. */
 public object SafeFts5Query {
     private val tokenPattern = Regex("[\\p{L}\\p{N}_]+")
-    public fun fromUserText(input: String): String =
-        tokenPattern.findAll(input).map { it.value }.toList().distinct()
-            .joinToString(" AND ") { "\"" + it.replace("\"", "\"\"") + "\"" }
+    public fun fromUserText(input: String): String = candidates(input).firstOrNull().orEmpty()
+
+    /** Exact conjunction first, then a bounded OR fallback; all terms remain quoted literals. */
+    public fun candidates(input: String): List<String> {
+        val terms = tokenPattern.findAll(input).map { it.value }.distinct().toList()
+        if (terms.isEmpty()) return emptyList()
+        val quoted = terms.map { "\"" + it.replace("\"", "\"\"") + "\"" }
+        val conjunction = quoted.joinToString(" AND ")
+        val tolerant = quoted.joinToString(" OR ")
+        return if (conjunction == tolerant) listOf(conjunction) else listOf(conjunction, tolerant)
+    }
 }
 
 public data class LexiconMorphologyEntry(
@@ -138,10 +147,10 @@ public data class LexiconMorphologyEntry(
     public val lemmaFrequency: Double?,
     public val isLemma: Boolean
 ) {
-    public fun toEtymologyRecord(importer: LexiqueV4StreamingImporter = LexiqueV4StreamingImporter()): LexicalEtymologyRecord =
+    public fun toEtymologyRecord(languageTag: String = "fr"): LexicalEtymologyRecord =
         LexicalEtymologyRecord(
-            lemma = lemma, language = "fr", rootKind = LexicalRootKind.OTHER,
-            projection = importer.projectPrimitive(lemma) ?: importer.projectPrimitive(surfaceForm),
+            lemma = lemma, language = languageTag, rootKind = LexicalRootKind.OTHER,
+            projection = LexicalPrimitiveVocabulary.project(lemma) ?: LexicalPrimitiveVocabulary.project(surfaceForm),
             surfaceForm = surfaceForm, partOfSpeech = grammaticalCategory
         )
 }
@@ -165,7 +174,10 @@ public data class LexiconSemanticSearchHit(
 )
 
 /** Read-only access to the indexed French Lexique and psycholinguistic tables. */
-public class SqliteLexiconRepository(private val database: SqliteReadOnlyDatabase) {
+public class SqliteLexiconRepository(
+    private val database: SqliteReadOnlyDatabase,
+    private val config: LexiconRepositoryConfig = LexiconRepositoryConfig()
+) {
     init {
         database.verifyTables(mapOf(
             "lexique" to setOf("id", "mot", "phono", "phono_ipa", "lemme", "cgram", "genre", "nombre",
@@ -177,9 +189,9 @@ public class SqliteLexiconRepository(private val database: SqliteReadOnlyDatabas
     }
 
     /** Uses ordinary mot/lemme indexes for exact morphology lookups. */
-    public fun searchMorphology(term: String, limit: Int = 50): List<LexiconMorphologyEntry> {
-        require(limit in 1..1000)
-        val normalized = term.trim().lowercase()
+    public fun searchMorphology(term: String, limit: Int = config.defaultMorphologyLimit): List<LexiconMorphologyEntry> {
+        require(limit in 1..config.maximumQueryLimit)
+        val normalized = term.trim().lowercase(Locale.ROOT)
         if (normalized.isEmpty()) return emptyList()
         return database.query(
             """SELECT id, mot, phono, phono_ipa, lemme, cgram, genre, nombre,
@@ -200,11 +212,11 @@ public class SqliteLexiconRepository(private val database: SqliteReadOnlyDatabas
         }
     }
 
-    public fun searchLexicalRecords(term: String, limit: Int = 50): List<LexicalEtymologyRecord> =
-        searchMorphology(term, limit).map { it.toEtymologyRecord() }
+    public fun searchLexicalRecords(term: String, limit: Int = config.defaultMorphologyLimit): List<LexicalEtymologyRecord> =
+        searchMorphology(term, limit).map { it.toEtymologyRecord(config.languageTag) }
 
     public fun psycholinguisticProfile(word: String): LexiconPsycholinguisticProfile? {
-        val normalized = word.trim().lowercase()
+        val normalized = word.trim().lowercase(Locale.ROOT)
         if (normalized.isEmpty()) return null
         return database.queryOne(
             """SELECT mot, concreteness, context_av, valence, arousal, sensory_exp,
@@ -214,21 +226,28 @@ public class SqliteLexiconRepository(private val database: SqliteReadOnlyDatabas
     }
 
     /** Accent-insensitive FTS5 search over concept names and semantic association terms. */
-    public fun searchSemanticAssociations(query: String, limit: Int = 50): List<LexiconSemanticSearchHit> {
-        require(limit in 1..1000)
-        val match = SafeFts5Query.fromUserText(query)
-        if (match.isEmpty()) return emptyList()
-        return database.query(
+    public fun searchSemanticAssociations(
+        query: String,
+        limit: Int = config.defaultMorphologyLimit
+    ): List<LexiconSemanticSearchHit> {
+        require(limit in 1..config.maximumQueryLimit)
+        val matches = SafeFts5Query.candidates(query)
+        if (matches.isEmpty()) return emptyList()
+        for (match in matches) {
+            val rows = database.query(
             """SELECT c.mot, c.concreteness, c.context_av, c.valence, c.arousal, c.sensory_exp,
                c.familiarity, c.auditory, c.visual, c.associations, f.associations AS matched_associations
                FROM fts_concepts f JOIN concepts c ON c.mot = f.mot
                WHERE fts_concepts MATCH ? ORDER BY c.mot LIMIT ?""",
             listOf(match, limit)
-        ).map { row ->
-            LexiconSemanticSearchHit(
-                profile = row.toProfile(), matchedText = row.string("matched_associations").orEmpty()
             )
+            if (rows.isNotEmpty()) return rows.map { row ->
+                LexiconSemanticSearchHit(
+                    profile = row.toProfile(), matchedText = row.string("matched_associations").orEmpty()
+                )
+            }
         }
+        return emptyList()
     }
 }
 
@@ -247,7 +266,10 @@ private data class RomeLinkedItem(
 )
 
 /** Read-only ROME v463 repository. Every hydrated competency is forcibly DRAFT/NOT_RUN. */
-public class SqliteRomeRepository(private val database: SqliteReadOnlyDatabase) {
+public class SqliteRomeRepository(
+    private val database: SqliteReadOnlyDatabase,
+    private val config: RomeRepositoryConfig = RomeRepositoryConfig()
+) {
     init {
         database.verifyTables(mapOf(
             "metiers" to setOf("code_rome", "libelle", "definition", "acces_metier", "transition_eco",
@@ -266,7 +288,7 @@ public class SqliteRomeRepository(private val database: SqliteReadOnlyDatabase) 
     }
 
     public fun occupationByCode(codeRome: String, importedAt: Instant): RomeImportedOccupation? {
-        val code = codeRome.trim().uppercase()
+        val code = codeRome.trim().uppercase(Locale.ROOT)
         if (!code.matches(Regex("[A-Z][0-9]{4,5}"))) return null
         val row = database.queryOne(
             """SELECT code_rome, libelle, definition, acces_metier, transition_eco, transition_num,
@@ -354,22 +376,26 @@ public class SqliteRomeRepository(private val database: SqliteReadOnlyDatabase) 
         return RomeImportedOccupation(code, concept, competencies)
     }
 
-    public fun search(query: String, limit: Int = 50): List<RomeSearchHit> {
-        require(limit in 1..1000)
-        val match = SafeFts5Query.fromUserText(query)
-        if (match.isEmpty()) return emptyList()
-        return database.query(
+    public fun search(query: String, limit: Int = config.defaultSearchLimit): List<RomeSearchHit> {
+        require(limit in 1..config.maximumSearchLimit)
+        val matches = SafeFts5Query.candidates(query)
+        if (matches.isEmpty()) return emptyList()
+        for (match in matches) {
+            val rows = database.query(
             """SELECT type_entite, code_ref, titre, contenu FROM fts_rome
                WHERE fts_rome MATCH ? ORDER BY type_entite, titre LIMIT ?""",
             listOf(match, limit)
-        ).map {
-            RomeSearchHit(
-                entityType = requireNotNull(it.string("type_entite")),
-                referenceCode = requireNotNull(it.string("code_ref")),
-                title = requireNotNull(it.string("titre")),
-                content = it.string("contenu").orEmpty()
             )
+            if (rows.isNotEmpty()) return rows.map {
+                RomeSearchHit(
+                    entityType = requireNotNull(it.string("type_entite")),
+                    referenceCode = requireNotNull(it.string("code_ref")),
+                    title = requireNotNull(it.string("titre")),
+                    content = it.string("contenu").orEmpty()
+                )
+            }
         }
+        return emptyList()
     }
 
     private fun loadCompetencies(ids: List<Long>): List<RomeCompetencyRow> = loadRows(
@@ -393,8 +419,10 @@ public class SqliteRomeRepository(private val database: SqliteReadOnlyDatabase) 
         ids: List<Long>, prefix: String, suffix: String, read: SqliteRow.() -> T
     ): List<T> {
         if (ids.isEmpty()) return emptyList()
-        val sql = prefix + ids.joinToString(",") { "?" } + suffix
-        return database.query(sql, ids).map { it.read() }
+        return ids.distinct().sorted().chunked(config.inClauseChunkSize).flatMap { chunk ->
+            val sql = prefix + chunk.joinToString(",") { "?" } + suffix
+            database.query(sql, chunk).map { it.read() }
+        }
     }
 
     private fun parseLinkedItems(raw: String?): List<RomeLinkedItem> {
