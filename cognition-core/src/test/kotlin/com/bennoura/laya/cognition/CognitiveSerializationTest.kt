@@ -168,13 +168,24 @@ public class CognitiveSerializationTest {
         val source = CognitiveSource(
             kind = CognitiveSourceKind.DOCUMENT,
             locator = "https://example.test/source",
-            acquiredAt = now
+            title = "Primary document",
+            version = "edition-2",
+            fingerprint = "sha256:source",
+            authorOrPublisher = "Publisher",
+            publishedAt = now.minusSeconds(30),
+            acquiredAt = now,
+            accessedAt = now.plusSeconds(1),
+            rights = "Open access"
         )
         val evidence = CognitiveEvidence(
             sourceId = source.id,
             kind = EvidenceKind.OBSERVATION,
             locator = "page/1",
-            content = "Observed value"
+            content = "Observed value",
+            measuredValue = 12.5,
+            unit = "°C",
+            uncertainty = 0.1,
+            observedAt = now
         )
         val claim = CognitiveClaim(
             statement = "Observed proposition",
@@ -188,7 +199,15 @@ public class CognitiveSerializationTest {
             premiseClaimIds = listOf(CognitiveId.generate()),
             premiseEvidenceIds = listOf(evidence.id),
             method = InferenceMethod.DEDUCTION,
+            algorithmOrModel = "symbolic-engine",
+            algorithmOrModelVersion = "1.2",
+            assumptions = listOf("Closed system"),
+            parameters = mapOf("precision" to "high"),
+            limitations = listOf("Finite input domain"),
             resultSummary = "Derived result",
+            uncertainty = 0.02,
+            cost = cost,
+            status = InferenceValidationStatus.REVIEWED,
             createdAt = now
         )
         val cost = InferenceCost(elapsedMillis = 12, energyJoules = 0.125)
@@ -197,6 +216,9 @@ public class CognitiveSerializationTest {
         val calibration = CalibrationReference("instrument-1", "calibration-1", now, now.plusSeconds(60))
         val episode = MemoryEpisode(
             kind = "measurement",
+            actorId = "sensor-1",
+            context = "Laboratory",
+            objective = "Characterize sample",
             occurredAt = now,
             acquiredAt = now.plusNanos(1),
             recordedAt = now.plusNanos(2),
@@ -215,19 +237,26 @@ public class CognitiveSerializationTest {
             fromId = source.id,
             toId = evidence.id,
             predicate = CognitiveRelationPredicate.SUPPORTS,
-            provenance = provenance
+            provenance = provenance,
+            validFrom = now,
+            validUntil = now.plusSeconds(60)
         )
         val revision = CognitiveRevision(
             subjectId = claim.id,
-            revisionNumber = 1,
-            changeKind = RevisionChangeKind.CREATED,
-            reason = "Initial record",
+            revisionNumber = 2,
+            predecessorRevisionId = CognitiveId.generate(),
+            changeKind = RevisionChangeKind.UPDATED,
+            reason = "Corrected measurement",
+            contentFingerprint = "sha256:revision",
             createdAt = now
         )
         val validationTest = CompetencyValidationTest(
             name = "basic-check",
             description = "Checks the procedure",
-            expectedResult = "Pass"
+            expectedResult = "Pass",
+            outcome = CompetencyTestOutcome.PASSED,
+            lastRunAt = now,
+            evidenceIds = listOf(evidence.id)
         )
         val competency = CognitiveCompetency(
             name = "Measure temperature",
@@ -238,27 +267,46 @@ public class CognitiveSerializationTest {
             requiredResources = listOf("Thermometer"),
             risks = listOf("Calibration drift"),
             validationTests = listOf(validationTest),
-            createdAt = now
+            approvalStatus = CompetencyApprovalStatus.UNDER_REVIEW,
+            createdAt = now,
+            reviewedAt = now
         )
-        val criterion = ObjectiveCriterion("accuracy", "Meet the stated tolerance")
+        val criterion = ObjectiveCriterion("accuracy", "Meet the stated tolerance", isMandatory = false)
         val objective = CognitiveObjective(
             statement = "Measure the sample",
             domain = "physics",
             successCriteria = listOf(criterion),
-            createdAt = now
+            status = ObjectiveStatus.ACTIVE,
+            createdAt = now,
+            reviewedAt = now
         )
         val intention = CognitiveIntention(
             objectiveId = objective.id,
             intendedAction = "Repeat the measurement",
-            createdAt = now
+            context = "After sensor stabilization",
+            status = IntentionStatus.ACTIVE,
+            createdAt = now,
+            reviewedAt = now
         )
-        val temporal = CognitiveTemporalRecord(subjectId = claim.id, recordedAt = now)
+        val temporal = CognitiveTemporalRecord(
+            subjectId = claim.id,
+            occurredAt = now.minusSeconds(3),
+            sourcePublishedAt = now.minusSeconds(2),
+            sourceModifiedAt = now.minusSeconds(1),
+            acquiredAt = now,
+            recordedAt = now.plusSeconds(1),
+            lastVerifiedAt = now,
+            validFrom = now.minusSeconds(10),
+            validUntil = now.plusSeconds(120),
+            supersededAt = now.plusSeconds(120)
+        )
         val freshness = FreshnessAssessment(
             subjectId = claim.id,
             status = InformationFreshness.NOT_YET_VERIFIED,
             assessedAt = now,
-            basisAt = null,
-            explanation = "No verification recorded"
+            basisAt = now.minusSeconds(5),
+            explanation = "Verification evidence is pending",
+            futureTimestampFields = listOf("sourceModifiedAt")
         )
         val authority = SourceAuthorityAssessment(
             sourceId = source.id,
@@ -307,8 +355,8 @@ public class CognitiveSerializationTest {
             freshness = InformationFreshness.NOT_YET_VERIFIED,
             revision = 1,
             recordedAt = now,
-            validFrom = null,
-            validUntil = null
+            validFrom = now.minusSeconds(10),
+            validUntil = now.plusSeconds(120)
         )
         val secondClaimId = CognitiveId.generate()
         val secondProfile = profile.copy(claimId = secondClaimId)
