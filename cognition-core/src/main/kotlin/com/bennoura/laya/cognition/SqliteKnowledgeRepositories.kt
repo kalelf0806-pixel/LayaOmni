@@ -268,7 +268,7 @@ public class SqliteLexiconRepository(
             """SELECT c.mot, c.concreteness, c.context_av, c.valence, c.arousal, c.sensory_exp,
                c.familiarity, c.auditory, c.visual, c.associations, f.associations AS matched_associations
                FROM fts_concepts f JOIN concepts c ON c.mot = f.mot
-               WHERE fts_concepts MATCH ? ORDER BY c.mot LIMIT ?""",
+               WHERE fts_concepts MATCH ? ORDER BY bm25(fts_concepts) ASC, c.mot LIMIT ?""",
             listOf(match, limit)
             )
             if (rows.isNotEmpty()) return rows.map { row ->
@@ -406,7 +406,7 @@ public class SqliteRomeRepository(
         for (match in matches) {
             val rows = database.query(
             """SELECT type_entite, code_ref, titre, contenu FROM fts_rome
-               WHERE fts_rome MATCH ? ORDER BY type_entite, titre LIMIT ?""",
+               WHERE fts_rome MATCH ? ORDER BY bm25(fts_rome) ASC, type_entite, titre LIMIT ?""",
             listOf(match, limit)
             )
             if (rows.isNotEmpty()) return rows.map {
