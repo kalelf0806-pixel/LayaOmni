@@ -76,6 +76,7 @@ public object LexicalPrimitiveVocabulary {
 
 public data class PrefilterConfig(
     public val morphologyLimit: Int = 50,
+    public val maximumAnalyzedTokens: Int = 256,
     public val stopWords: Set<String> = LexicalTokenPolicy.stopWords,
     public val intentionWords: Set<String> = LexicalTokenPolicy.intentionWords,
     public val phaticPhrases: Set<String> = setOf(
@@ -92,7 +93,10 @@ public data class PrefilterConfig(
         "il semblerait", "imaginons", "probablement", "eventuellement"
     )
 ) {
-    init { require(morphologyLimit > 0) }
+    init {
+        require(morphologyLimit > 0)
+        require(maximumAnalyzedTokens > 0)
+    }
     public fun shouldRetain(token: String): Boolean {
         val normalized = LexicalTokenPolicy.normalize(token)
         return normalized.isNotBlank() &&
@@ -104,23 +108,27 @@ public data class PrefilterConfig(
 public data class ResolverConfig(
     public val maxIterations: Int = 5,
     public val romeSearchLimit: Int = 100,
-    public val semanticAssociationLimit: Int = 50
+    public val semanticAssociationLimit: Int = 50,
+    public val maximumDiscoveredTerms: Int = 2_000
 ) {
     init {
         require(maxIterations > 0)
         require(romeSearchLimit > 0)
         require(semanticAssociationLimit > 0)
+        require(maximumDiscoveredTerms > 0)
     }
 }
 
 public data class LexiconRepositoryConfig(
     public val defaultMorphologyLimit: Int = 50,
     public val maximumQueryLimit: Int = 1_000,
+    public val maximumFtsTerms: Int = 32,
     public val languageTag: String = "fr"
 ) {
     init {
         require(defaultMorphologyLimit > 0)
         require(maximumQueryLimit >= defaultMorphologyLimit)
+        require(maximumFtsTerms > 0)
         require(languageTag.isNotBlank())
     }
 }
@@ -129,12 +137,14 @@ public data class RomeRepositoryConfig(
     public val defaultSearchLimit: Int = 50,
     public val maximumSearchLimit: Int = 1_000,
     public val inClauseChunkSize: Int = 500,
+    public val maximumFtsTerms: Int = 32,
     public val languageTag: String = "fr"
 ) {
     init {
         require(defaultSearchLimit > 0)
         require(maximumSearchLimit >= defaultSearchLimit)
         require(inClauseChunkSize in 1..900)
+        require(maximumFtsTerms > 0)
         require(languageTag.isNotBlank())
     }
 }
