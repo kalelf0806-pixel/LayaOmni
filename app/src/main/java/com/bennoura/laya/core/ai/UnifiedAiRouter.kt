@@ -1232,26 +1232,6 @@ class UnifiedAiRouter(
         out.joinToString("\n").take(4000)
     }.getOrDefault("")
 
-    internal fun isExplicitMathRequest(query: String): Boolean {
-        val normalized = query.lowercase()
-        val explicitMathKeyword = Regex(
-            """(?i)\b(calcul\w*|combien\s+(?:font|vaut)|racine|sqrt|sin|cos|tan|log|ln|pourcentage|équation|convertis)\b|%"""
-        )
-        if (explicitMathKeyword.containsMatchIn(normalized)) return true
-
-        // A quantity alone such as 3 lignes or 5 étapes is not a math request.
-        // Require two operands joined by an arithmetic operator, including
-        // expressions inside parentheses, or an explicit square-root symbol.
-        val operand = """(?:\d+(?:[.,]\d+)?|[a-z])"""
-        val binaryExpression = Regex(
-            """$operand\s*[+*×/÷^=\-]\s*$operand""",
-            RegexOption.IGNORE_CASE
-        )
-        if (binaryExpression.containsMatchIn(normalized)) return true
-
-        return Regex("""√\s*\d+(?:[.,]\d+)?""").containsMatchIn(normalized)
-    }
-
     private suspend fun runLocal(sys: String, prompt: String, keepConv: Boolean, media: List<MultimodalMedia>): Result<RouterResponse> {
         val localAtts = media.mapNotNull { m ->
             when {
