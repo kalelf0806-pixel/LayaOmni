@@ -147,7 +147,7 @@ public class IterativeKnowledgeResolver(
             hits.filter { it.entityType == "metier" || it.entityType == "appellation" }
                 .map { it.referenceCode }.distinct().sorted().forEach { code ->
                     if (code !in occupationsByCode) rome.occupationByCode(code, evaluatedAt)?.let {
-                        occupationsByCode[code] = enforceUnapproved(it)
+                        occupationsByCode[code] = RomeDraftCompetencyFactory.enforceDraft(it)
                     }
                 }
             val nextTerms = sortedSetOf<String>()
@@ -208,12 +208,10 @@ public class IterativeKnowledgeResolver(
 
     private fun buildPlan(request: String, occupations: List<RomeImportedOccupation>,
         projections: List<LexicalPrimitiveProjection>): StructuredGuidancePlan {
-        val competencies = occupations.flatMap { it.competencies }.distinctBy { it.id }
+        val competencies = occupations.flatMap { it.competencies }
+            .distinctBy { it.id }
             .sortedWith(compareBy<CognitiveCompetency> { it.domain }.thenBy { it.name })
-            .map { it.copy(approvalStatus = CompetencyApprovalStatus.DRAFT,
-                validationTests = it.validationTests.map { test ->
-                    test.copy(outcome = CompetencyTestOutcome.NOT_RUN, lastRunAt = null)
-                }) }
+            .map(RomeDraftCompetencyFactory::enforceDraft)
         val steps = competencies.mapIndexed { index, competency ->
             GuidanceStep(index + 1, competency.name, competency.method, competency.preconditions.distinct().sorted())
         }
@@ -243,12 +241,6 @@ public class IterativeKnowledgeResolver(
             projections.distinct().sortedWith(compareBy<LexicalPrimitiveProjection> { it.kind.name }.thenBy { it.primitiveId }),
             ExecutionReadinessStatus.GUIDANCE_ONLY_UNAPPROVED)
     }
-
-    private fun enforceUnapproved(occupation: RomeImportedOccupation): RomeImportedOccupation =
-        occupation.copy(competencies = occupation.competencies.map { competency ->
-            competency.copy(approvalStatus = CompetencyApprovalStatus.DRAFT,
-                validationTests = competency.validationTests.map { it.copy(outcome = CompetencyTestOutcome.NOT_RUN, lastRunAt = null) })
-        })
 
     private fun tokenize(value: String): List<String> = TOKEN.findAll(normalize(value))
         .map { it.value }.filter(LexicalTokenPolicy::shouldRetain).distinct().sorted().toList()
