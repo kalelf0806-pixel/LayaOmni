@@ -192,7 +192,6 @@ fun AssistantScreen(vm: LayaViewModel) {
                 selected = execMode == ExecutionMode.CLOUD_AUTO,
                 onClick = { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) },
                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
             ) {
                 Text(stringResource(R.string.cockpit_mode_cloud), fontSize = 11.sp)
             }
@@ -200,7 +199,6 @@ fun AssistantScreen(vm: LayaViewModel) {
                 selected = execMode == ExecutionMode.LOCAL_ONLY,
                 onClick = { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) },
                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
             ) {
                 Text(stringResource(R.string.cockpit_mode_local), fontSize = 11.sp)
             }
