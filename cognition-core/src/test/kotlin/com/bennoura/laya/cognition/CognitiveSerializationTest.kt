@@ -2,6 +2,7 @@ package com.bennoura.laya.cognition
 
 import java.time.Instant
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -32,6 +33,23 @@ public class CognitiveSerializationTest {
         assertEquals(64, encoded.sha256.length)
         assertEquals(encoded.sha256, codec.encode(claim).sha256)
         assertEquals(encoded.json, codec.encode(claim).json)
+
+        val filled = claim.copy(
+            evidence = listOf(
+                ClaimEvidenceLink(
+                    CognitiveId.parse("77777777-7777-4777-8777-777777777777"),
+                    EvidenceRelation.SUPPORTS,
+                    "Replicated in a controlled test"
+                )
+            ),
+            conceptIds = listOf(CognitiveId.parse("88888888-8888-4888-8888-888888888888")),
+            scope = "At standard atmospheric pressure",
+            exceptions = listOf("Different pressure changes the boiling point"),
+            revision = 2,
+            validFrom = now,
+            validUntil = now.plusSeconds(60)
+        )
+        assertEquals(filled, codec.decode(codec.encode(filled).json))
     }
 
     @Test
@@ -128,6 +146,19 @@ public class CognitiveSerializationTest {
         """.trimIndent()
         assertFailsWith<IllegalArgumentException> {
             CanonicalJson.instance.decodeFromString(CognitiveEvidence.serializer(), invalidMeasurement)
+        }
+        assertFailsWith<SerializationException> {
+            CanonicalJson.instance.decodeFromString(
+                CognitiveEvidence.serializer(),
+                invalidMeasurement.replace("\"measuredValue\":12.0", "\"measuredValue\":NaN")
+            )
+        }
+
+        val corroboratedWithoutSupport = unknownPayload
+            .replace("\"futureField\":\"must-not-be-ignored\",", "")
+            .replace("\"status\":\"HYPOTHESIS\"", "\"status\":\"CORROBORATED\"")
+        assertFailsWith<IllegalArgumentException> {
+            CanonicalJson.instance.decodeFromString(CognitiveClaim.serializer(), corroboratedWithoutSupport)
         }
     }
 
