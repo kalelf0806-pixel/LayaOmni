@@ -1,5 +1,3 @@
-@file:kotlinx.serialization.UseSerializers(com.bennoura.laya.cognition.InstantIso8601Serializer::class)
-
 package com.bennoura.laya.cognition
 
 import kotlinx.serialization.Serializable
@@ -29,6 +27,7 @@ public data class CognitiveRevision(
     val changeKind: RevisionChangeKind,
     val reason: String,
     val contentFingerprint: String? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val createdAt: Instant,
     val schemaVersion: Int = 1
 ) {
@@ -74,6 +73,7 @@ public data class CompetencyValidationTest(
     val description: String,
     val expectedResult: String,
     val outcome: CompetencyTestOutcome = CompetencyTestOutcome.NOT_RUN,
+    @Serializable(with = InstantIso8601Serializer::class)
     val lastRunAt: Instant? = null,
     val evidenceIds: List<CognitiveId> = emptyList()
 ) {
@@ -105,7 +105,9 @@ public data class CognitiveCompetency(
     val approvalStatus: CompetencyApprovalStatus = CompetencyApprovalStatus.DRAFT,
     val schemaVersion: Int = 1,
     val revision: Int = 1,
+    @Serializable(with = InstantIso8601Serializer::class)
     val createdAt: Instant,
+    @Serializable(with = InstantIso8601Serializer::class)
     val reviewedAt: Instant? = null
 ) {
     init {
@@ -163,7 +165,9 @@ public data class CognitiveObjective(
     val domain: String,
     val successCriteria: List<ObjectiveCriterion>,
     val status: ObjectiveStatus = ObjectiveStatus.PROPOSED,
+    @Serializable(with = InstantIso8601Serializer::class)
     val createdAt: Instant,
+    @Serializable(with = InstantIso8601Serializer::class)
     val reviewedAt: Instant? = null,
     val schemaVersion: Int = 1,
     val revision: Int = 1
@@ -200,7 +204,9 @@ public data class CognitiveIntention(
     val intendedAction: String,
     val context: String? = null,
     val status: IntentionStatus = IntentionStatus.PENDING,
+    @Serializable(with = InstantIso8601Serializer::class)
     val createdAt: Instant,
+    @Serializable(with = InstantIso8601Serializer::class)
     val reviewedAt: Instant? = null,
     val schemaVersion: Int = 1,
     val revision: Int = 1
