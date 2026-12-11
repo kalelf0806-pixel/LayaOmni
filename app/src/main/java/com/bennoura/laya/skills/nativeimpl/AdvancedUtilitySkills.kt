@@ -271,7 +271,7 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
         val includeChat: Boolean = false
     )
 
-    private val protectedFiles = setOf("config_laya.txt", "laya_settings.json", "laya_memory_fts.db", "suivi_candidatures.csv")
+    private val protectedFiles = setOf("config_laya.txt", "laya_settings.json", "laya_memory_fts.db")
     private val knownExts = setOf("md", "py", "kt", "txt", "json", "csv", "pdf", "sh", "c", "cpp", "h", "sql", "xml", "yaml", "yml", "db", "jpg", "png", "wav", "m4a")
 
     private fun safeResolve(root: File, rawPath: String): File {
