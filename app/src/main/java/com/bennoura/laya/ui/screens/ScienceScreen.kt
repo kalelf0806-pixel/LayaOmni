@@ -59,6 +59,7 @@ fun ScienceScreen(vm: LayaViewModel) {
     var query by remember { mutableStateOf("") }
     var selectedDeliverables by remember { mutableStateOf(setOf("Synthese_Scientifique")) }
     var selectedSources by remember { mutableStateOf(SciencePipelineEngine.ALL_SOURCES.toSet()) }
+    var expertDebateEnabled by remember { mutableStateOf(false) }
 
     val multiFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.addScienceFiles(uris)
@@ -139,8 +140,15 @@ fun ScienceScreen(vm: LayaViewModel) {
                 }
             }
 
+            FilterChip(
+                selected = expertDebateEnabled,
+                onClick = { expertDebateEnabled = !expertDebateEnabled },
+                label = { Text("Débat Collège d'Experts (Multi-clés)") },
+                modifier = Modifier.padding(vertical = 2.dp)
+            )
+
             Button(
-                onClick = { vm.runMultiScienceResearch(query, selectedDeliverables.toList(), selectedSources.toList()) },
+                onClick = { vm.runMultiScienceResearch(query, selectedDeliverables.toList(), selectedSources.toList(), expertDebateEnabled) },
                 enabled = !busy && (query.isNotBlank() || localFiles.isNotEmpty()),
                 modifier = Modifier.fillMaxWidth()
             ) {
