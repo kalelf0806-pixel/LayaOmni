@@ -238,4 +238,3 @@ Le caractère « immuable » signifie que l'instance cognitive ne peut pas modif
 
 **Critère de réussite :** aucune proposition cognitive ne peut devenir une action physique ou numérique sans franchir le noyau de sûreté ; toute incertitude ou défaillance bloque l'action, et l'arrêt matériel humain conserve une priorité indépendante et absolue.
 
-**Critère de réussite :** une connaissance peut être acquise, attribuée à sa source, évaluée, reliée, retrouvée hors ligne, révisée et effacée sans dépendre d'un modèle génératif ni perdre la cohérence des données.
