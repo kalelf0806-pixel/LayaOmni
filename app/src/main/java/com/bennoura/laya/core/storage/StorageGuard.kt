@@ -250,7 +250,7 @@ class StorageGuard(context: Context) {
                 if (!migrated.contains(antiCopyRule)) {
                     migrated = migrated.replace(
                         "## Règles d'extraction de `cleanArg` (pour `SKILL` uniquement)",
-                        "$antiCopyRule\\n\\n## Règles d'extraction de `cleanArg` (pour `SKILL` uniquement)"
+                        "$antiCopyRule\n\n## Règles d'extraction de `cleanArg` (pour `SKILL` uniquement)"
                     )
                 }
                 if (migrated != current) runCatching { file.writeText(migrated, Charsets.UTF_8) }
