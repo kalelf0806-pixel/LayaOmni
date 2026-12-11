@@ -137,5 +137,17 @@ class RomeCompetencyImporterTest {
         assertFalse(first.occupations.single().competencies.any {
             it.approvalStatus == CompetencyApprovalStatus.APPROVED
         })
+        val reordered = importer.importJson(
+            """[{"code":"A1414","intitule":"Maraîchage","definition":"Culture de légumes.","savoir_faire":["Planter","Semer"]}]""",
+            importedAt
+        )
+        val originalWithTwoSkills = importer.importJson(
+            """[{"code":"A1414","intitule":"Maraîchage","definition":"Culture de légumes.","savoir_faire":["Semer","Planter"]}]""",
+            importedAt
+        )
+        assertEquals(
+            originalWithTwoSkills.occupations.single().competencies.map { it.name to it.id }.toSet(),
+            reordered.occupations.single().competencies.map { it.name to it.id }.toSet()
+        )
     }
 }
