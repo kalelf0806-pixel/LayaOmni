@@ -52,6 +52,9 @@ class RomeCompetencyImporterTest {
         assertTrue(mechanic.concept.externalUris.getValue("rome").endsWith("/I1604"))
         assertTrue(mechanic.concept.definitions.getValue("fr").contains("Électricité automobile"))
         assertEquals(2, mechanic.competencies.size)
+        val diagnosis = mechanic.competencies.single { it.name == "Diagnostiquer une panne" }
+        assertEquals("Identifier les causes possibles d'une défaillance.", diagnosis.description)
+        assertEquals("Identifier les causes possibles d'une défaillance.", diagnosis.method)
 
         val conceptCodec = CanonicalCognitiveCodecs.forConcept()
         val encodedConcept = conceptCodec.encode(mechanic.concept)
