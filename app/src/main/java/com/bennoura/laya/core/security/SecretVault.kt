@@ -142,7 +142,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     // Import sécurisé : Keys/ puis config_laya.txt, puis effacement
     // ------------------------------------------------------------------
 
-    /** Fichier de clé en clair -> clé du coffre. `multi` = plusieurs tokens par fichier. */
+    /** Fichier de clé en clair -> clé du coffre. */
     private val keyImportMap: List<Pair<String, String>> = listOf(
         "groq.txt" to "groq_key",
         "openrouter.txt" to "openrouter_key",
