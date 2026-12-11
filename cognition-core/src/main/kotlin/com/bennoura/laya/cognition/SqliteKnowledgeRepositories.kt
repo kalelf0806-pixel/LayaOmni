@@ -378,11 +378,14 @@ public class SqliteRomeRepository(private val database: SqliteReadOnlyDatabase) 
         if (raw.isNullOrBlank()) return emptyList()
         val root = runCatching { Json.parseToJsonElement(raw) }.getOrNull() ?: return emptyList()
         val values = linkedSetOf<String>()
-        fun walk(element: JsonElement, key: String = "") {
+        fun walk(element: JsonElement, key: String = "", selected: Boolean = false) {
+            val selectedHere = selected || key in acceptedKeys
             when (element) {
-                is JsonObject -> element.forEach { (childKey, child) -> walk(child, childKey.lowercase()) }
-                is JsonArray -> element.forEach { walk(it, key) }
-                is JsonPrimitive -> if (key in acceptedKeys) element.contentOrNull?.trim()
+                is JsonObject -> element.forEach { (childKey, child) ->
+                    walk(child, childKey.lowercase(), selectedHere)
+                }
+                is JsonArray -> element.forEach { walk(it, key, selectedHere) }
+                is JsonPrimitive -> if (selectedHere) element.contentOrNull?.trim()
                     ?.takeIf(String::isNotBlank)?.let(values::add)
             }
         }
