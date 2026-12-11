@@ -39,6 +39,24 @@ class FileBackedCognitiveCanonicalStoreTest {
     }
 
     @Test
+    fun independentStoreInstancesRefreshBeforeCommittingTransactions() {
+        val directory = Files.createTempDirectory("laya-canonical-shared")
+        val path = directory.resolve("shared.store")
+        val access = CanonicalStoreAccessController { }
+        val first = FileBackedCognitiveCanonicalStore(path, registry(), access)
+        val second = FileBackedCognitiveCanonicalStore(path, registry(), access)
+        val firstValue = claim("first writer")
+        val secondValue = claim("second writer")
+
+        first.transaction { put(firstValue.id, codec, firstValue) }
+        second.transaction { put(secondValue.id, codec, secondValue) }
+
+        val reopened = FileBackedCognitiveCanonicalStore(path, registry(), access)
+        assertEquals(firstValue, reopened.read(firstValue.id, codec))
+        assertEquals(secondValue, reopened.read(secondValue.id, codec))
+    }
+
+    @Test
     fun diskCorruptionIsDetectedOnStartupAndNeverSilentlyResets() {
         val dir = Files.createTempDirectory("laya-canonical-corrupt")
         val path = dir.resolve("canonical.store")
