@@ -1,5 +1,3 @@
-@file:kotlinx.serialization.UseSerializers(com.bennoura.laya.cognition.InstantIso8601Serializer::class)
-
 package com.bennoura.laya.cognition
 
 import kotlinx.serialization.Serializable
@@ -29,8 +27,11 @@ public data class CognitiveSource(
     val version: String? = null,
     val fingerprint: String? = null,
     val authorOrPublisher: String? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val publishedAt: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val acquiredAt: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val accessedAt: Instant? = null,
     val rights: String? = null
 ) {
@@ -66,6 +67,7 @@ public data class CognitiveEvidence(
     val measuredValue: Double? = null,
     val unit: String? = null,
     val uncertainty: Double? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val observedAt: Instant? = null
 ) {
     init {
@@ -137,8 +139,11 @@ public data class CognitiveClaim(
     val exceptions: List<String> = emptyList(),
     val schemaVersion: Int = 1,
     val revision: Int = 1,
+    @Serializable(with = InstantIso8601Serializer::class)
     val recordedAt: Instant,
+    @Serializable(with = InstantIso8601Serializer::class)
     val validFrom: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
     val validUntil: Instant? = null
 ) {
     init {
