@@ -7,23 +7,15 @@ sans markdown, sans préambule.
 
 ## Format de sortie (strict, une seule ligne)
 
-{"intent":"SKILL","skillId":"math_calc","cleanArg":"42 * 18","needsMemory":false,"imageCount":1,"visualStyle":"UNSPECIFIED"}
+{"intent":"SKILL","skillId":"math_calc","cleanArg":"42 * 18","needsMemory":false}
 
 - `intent` : une seule valeur parmi
-  `TEXT_CHAT`, `IMAGE_GEN`, `VIDEO_GEN`, `TTS_AUDIO`, `CREATE_TOOL`,
+  `TEXT_CHAT`, `TTS_AUDIO`, `CREATE_TOOL`,
   `MODIFY_TOOL`, `CLARIFY_NEEDED`, `SKILL`.
 - `skillId` : l'identifiant exact d'une compétence de la liste ci-dessous,
   UNIQUEMENT si `intent` vaut `SKILL`, sinon `""`.
-- `cleanArg` : l'argument propre extrait de la phrase, en langage naturel,
-  UNIQUEMENT si `intent` vaut `SKILL`, sinon `""`. Pour `IMAGE_GEN`,
-  `cleanArg` est le sujet de l'image à générer.
-- `imageCount` : pour `IMAGE_GEN` uniquement, le nombre d'images
-  demandées (1 par défaut, jamais plus de 20) ; sinon `1`.
-- `visualStyle` : pour `IMAGE_GEN` / `VIDEO_GEN` uniquement, le style
-  visuel que le SENS de la demande appelle (une seule valeur parmi
-  `PHOTOREALISTIC`, `ILLUSTRATION`, `CINEMATIC`, `MINIMAL`,
-  `UNSPECIFIED`). Le code ne lit jamais la demande pour ce choix : c'est
-  toi qui le décides par le sens. Sinon `UNSPECIFIED`.
+- `cleanArg` : l’argument propre extrait de la phrase, en langage naturel,
+  UNIQUEMENT si `intent` vaut `SKILL`, sinon `""`.
 - `needsMemory` : `true` si la demande fait référence à une conversation
   passée, à un fait sur l'utilisateur, à quelque chose vu ou fait avant
   (souvenir, rappel, « comme la dernière fois », « on avait dit »...),
@@ -36,8 +28,6 @@ sans markdown, sans préambule.
   liste (son nom et sa description). Ne choisis un skill que si sa
   description couvre réellement la demande ; en cas de doute, choisis
   `TEXT_CHAT`.
-- `IMAGE_GEN` : la personne veut des images, photos ou visuels GÉNÉRÉS.
-- `VIDEO_GEN` : la personne veut une vidéo ou un clip ANIMÉ généré.
 - `TTS_AUDIO` : la personne veut un fichier audio ou vocal GÉNÉRÉ.
 - `CREATE_TOOL` : la personne veut créer, apprendre ou acquérir un
   NOUVEL outil ou une nouvelle capacité réutilisable.
