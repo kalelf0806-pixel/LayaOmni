@@ -135,7 +135,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun hasSecret(key: String): Boolean = getSecret(key)?.isNotBlank() == true
 
     fun deleteSecret(key: String) {
-        runCatching { prefs.edit().remove(key).apply() }
+        runCatching { prefs.edit { remove(key) } }
     }
 
     // ------------------------------------------------------------------
