@@ -16,7 +16,9 @@ public class VectorEmbeddingRecord(
     public val dimension: Int,
     vector: FloatArray
 ) {
-    public val vector: FloatArray = vector.copyOf()
+    private val vectorData: FloatArray = vector.copyOf()
+    public val vector: FloatArray
+        get() = vectorData.copyOf()
 
     init {
         require(contentFingerprint.matches(Regex("[0-9a-f]{64}"))) {
@@ -25,10 +27,10 @@ public class VectorEmbeddingRecord(
         require(encoderId.isNotBlank() && encoderVersion.isNotBlank()) {
             "Embedding encoder identity and version are required"
         }
-        require(dimension > 0 && this.vector.size == dimension) {
+        require(dimension > 0 && vectorData.size == dimension) {
             "Embedding vector length must equal its declared positive dimension"
         }
-        require(this.vector.all { it.isFinite() }) {
+        require(vectorData.all { it.isFinite() }) {
             "Embedding vectors cannot contain NaN or Infinity"
         }
     }
@@ -40,7 +42,7 @@ public class VectorEmbeddingRecord(
             encoderId == other.encoderId &&
             encoderVersion == other.encoderVersion &&
             dimension == other.dimension &&
-            vector.contentEquals(other.vector)
+            vectorData.contentEquals(other.vectorData)
 
     override fun hashCode(): Int {
         var result = subjectId.hashCode()
@@ -48,7 +50,7 @@ public class VectorEmbeddingRecord(
         result = 31 * result + encoderId.hashCode()
         result = 31 * result + encoderVersion.hashCode()
         result = 31 * result + dimension
-        result = 31 * result + vector.contentHashCode()
+        result = 31 * result + vectorData.contentHashCode()
         return result
     }
 }
