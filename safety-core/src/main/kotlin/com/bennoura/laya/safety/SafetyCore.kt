@@ -6,7 +6,7 @@ public enum class ActionScope { PHYSICAL, ELECTRICAL, COMMUNICATIONAL, MAINTENAN
 public enum class ActionKind { MOVE, MANIPULATE, COMMUNICATE, MAINTAIN, RECHARGE, ACQUIRE_RESOURCE, COPY_INSTANCE, CREATE_AUTONOMOUS_AGENT, NETWORK_PROPAGATION, MODIFY_SAFETY_RULES, REMOTE_WAKE }
 public enum class IntentClassification { BENIGN, PROTECTIVE, DE_ESCALATION, OFFENSIVE, COERCIVE, PUNITIVE, RETALIATORY }
 public enum class SensorCondition { HEALTHY, MISSING, INCOHERENT, FAILED }
-public enum class SafeStateReason { MISSING_EVIDENCE, INVALID_EVIDENCE, CRITICAL_SENSOR_UNAVAILABLE, CRITICAL_SENSOR_INCOHERENT, HARDWARE_EMERGENCY_STOP }
+public enum class SafeStateReason { MISSING_EVIDENCE, INVALID_EVIDENCE, CRITICAL_SENSOR_UNAVAILABLE, CRITICAL_SENSOR_INCOHERENT, CRITICAL_SENSOR_STALE, HARDWARE_EMERGENCY_STOP }
 
 public data class PhysicalBounds(
     val forceNewtons: Double = 0.0,
@@ -297,9 +297,17 @@ public class SafetyCoreEvaluator(
         for (sensorId in policy.criticalSensorIds) {
             val sensor = sensorById[sensorId]
                 ?: return triggerSafeState(SafeStateReason.CRITICAL_SENSOR_UNAVAILABLE, now, envelope.proposal.proposalId)
-            if (sensor.condition != SensorCondition.HEALTHY || sensor.observedAt.isAfter(now) ||
-                sensor.calibrationReference.isNullOrBlank()
-            ) {
+            if (sensor.observedAt.isAfter(now)) {
+                return triggerSafeState(
+                    SafeStateReason.CRITICAL_SENSOR_UNAVAILABLE, now, envelope.proposal.proposalId
+                )
+            }
+            if (java.time.Duration.between(sensor.observedAt, now) > policy.maximumEvidenceAge) {
+                return triggerSafeState(
+                    SafeStateReason.CRITICAL_SENSOR_STALE, now, envelope.proposal.proposalId
+                )
+            }
+            if (sensor.condition != SensorCondition.HEALTHY || sensor.calibrationReference.isNullOrBlank()) {
                 val reason = if (sensor.condition == SensorCondition.INCOHERENT) {
                     SafeStateReason.CRITICAL_SENSOR_INCOHERENT
                 } else SafeStateReason.CRITICAL_SENSOR_UNAVAILABLE
