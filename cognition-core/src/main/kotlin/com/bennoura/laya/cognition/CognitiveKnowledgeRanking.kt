@@ -1,5 +1,3 @@
-@file:kotlinx.serialization.UseSerializers(com.bennoura.laya.cognition.InstantIso8601Serializer::class)
-
 package com.bennoura.laya.cognition
 
 import kotlinx.serialization.Serializable
@@ -74,8 +72,11 @@ public data class CognitiveKnowledgeRankingProfile(
     val unassessedSourceIds: Set<CognitiveId>,
     val freshness: InformationFreshness?,
     val revision: Int,
+    @Serializable(with = InstantIso8601Serializer::class)
     val recordedAt: Instant,
+    @Serializable(with = InstantIso8601Serializer::class)
     val validFrom: Instant?,
+    @Serializable(with = InstantIso8601Serializer::class)
     val validUntil: Instant?
 ) {
     init {
@@ -127,6 +128,7 @@ public data class PairwiseKnowledgeRanking(
 @Serializable
 public data class CognitiveKnowledgeRankingReport(
     val comparisonKey: String,
+    @Serializable(with = InstantIso8601Serializer::class)
     val assessedAt: Instant,
     val profiles: List<CognitiveKnowledgeRankingProfile>,
     val pairwiseComparisons: List<PairwiseKnowledgeRanking>,
