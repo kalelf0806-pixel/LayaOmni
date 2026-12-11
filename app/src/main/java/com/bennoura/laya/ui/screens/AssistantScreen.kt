@@ -70,6 +70,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -182,6 +185,27 @@ fun AssistantScreen(vm: LayaViewModel) {
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier.fillMaxWidth().height(34.dp)
+        ) {
+            SegmentedButton(
+                selected = execMode == ExecutionMode.CLOUD_AUTO,
+                onClick = { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) },
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+            ) {
+                Text(stringResource(R.string.cockpit_mode_cloud), fontSize = 11.sp)
+            }
+            SegmentedButton(
+                selected = execMode == ExecutionMode.LOCAL_ONLY,
+                onClick = { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) },
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+            ) {
+                Text(stringResource(R.string.cockpit_mode_local), fontSize = 11.sp)
+            }
+        }
+        Spacer(Modifier.height(4.dp))
         TelemetryBar(vm)
 
         capitalizationCandidates.forEach { candidate ->
@@ -213,23 +237,6 @@ fun AssistantScreen(vm: LayaViewModel) {
                     label = { Text(if (recVoice) stringResource(R.string.assistant_speak_send) else stringResource(R.string.assistant_speak)) }
                 )
             }
-            item {
-                FilterChip(
-                    selected = isLive,
-                    onClick = {
-                        if (isLive) vm.stopLive()
-                        else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLive()
-                        else livePerm.launch(Manifest.permission.RECORD_AUDIO)
-                    },
-                    label = { Text(if (isLive) stringResource(R.string.assistant_live_stop) else stringResource(R.string.assistant_live_start)) }
-                )
-            }
-        }
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(execMode == ExecutionMode.CLOUD_AUTO, { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) }, label = { Text(stringResource(R.string.cockpit_mode_cloud)) })
-            Spacer(Modifier.width(6.dp))
-            FilterChip(execMode == ExecutionMode.LOCAL_ONLY, { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) }, label = { Text(stringResource(R.string.cockpit_mode_local)) })
         }
 
         // Statut Live visible : la raison d'un échec ne doit plus être invisible.
