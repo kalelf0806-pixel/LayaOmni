@@ -232,11 +232,13 @@ public class CanonicalCognitiveCodec<T>(
 }
 
 /**
- * Typed factories for every schema-versioned cognitive model.
+ * Typed factories for every persistable top-level cognitive record with a stable CognitiveId.
+ * Supporting value objects are serialized as part of their owning records rather than stored
+ * as independent canonical records.
  *
- * The codec also derives schemaVersion from the serialized payload when no
- * selector is supplied; these factories make the supported versioned entry
- * points explicit and prevent callers from accidentally omitting that selector.
+ * Every record that declares schemaVersion passes its own property to the codec. Source and
+ * evidence records intentionally have no schemaVersion field. The generic codec can still
+ * derive a version from a serialized payload when a caller does not provide a selector.
  */
 public object CanonicalCognitiveCodecs {
     public fun forSource(): CanonicalCognitiveCodec<CognitiveSource> =
