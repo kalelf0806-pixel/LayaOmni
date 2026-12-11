@@ -5,6 +5,8 @@ import com.bennoura.laya.skills.core.NativeSkill
 import com.bennoura.laya.skills.core.SkillContext
 import com.bennoura.laya.skills.core.SkillResult
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Read-only documentary lookup over the local ROME and Lexique references. */
 class RomeGuidanceNativeSkill(
@@ -15,15 +17,15 @@ class RomeGuidanceNativeSkill(
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult = executeQuery(input)
 
     /** Query entry point kept independent of Android app services for deterministic tests. */
-    suspend fun executeQuery(input: String): SkillResult {
-        if (input.isBlank()) return SkillResult.Error("Précise le métier, la compétence ou l'objectif à documenter.")
+    suspend fun executeQuery(input: String): SkillResult = withContext(Dispatchers.IO) {
+        if (input.isBlank()) return@withContext SkillResult.Error("Précise le métier, la compétence ou l'objectif à documenter.")
         val resolver = knowledge.knowledgeResolver()
-            ?: return SkillResult.Markdown(
+            ?: return@withContext SkillResult.Markdown(
                 "Guidage ROME indisponible",
                 "Les bases lexicon_fr.db et annuaire_rom.db ne sont pas toutes deux disponibles dans " +
                     "Download/LayaOmni/Memoire/. Copie les deux fichiers puis réessaie. Aucune action n'a été exécutée."
             )
-        return runCatching {
+        runCatching {
             val result = resolver.resolve(input, emptySet(), Instant.now())
             val plan = result.plan
             buildString {
