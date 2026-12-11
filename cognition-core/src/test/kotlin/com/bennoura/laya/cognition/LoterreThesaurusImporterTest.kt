@@ -125,6 +125,83 @@ class LoterreThesaurusImporterTest {
     }
 
     @Test
+    fun ignoresDescriptiveRelationMetadataAndRetainsOnlyExplicitUriTargets() {
+        val json = """
+            {
+              "total_noeuds": 2,
+              "noeuds": [
+                {
+                  "uri":"https://loterre.example/concept/a",
+                  "prefLabel":{"fr":"Terme A"},
+                  "broader":{
+                    "uri":"https://loterre.example/concept/b",
+                    "prefLabel":{"fr":"Terme B"},
+                    "source":"Wikidata"
+                  },
+                  "related":{
+                    "prefLabel":{"fr":"Libellé descriptif sans cible"},
+                    "source":"Wikidata"
+                  },
+                  "exactMatch":[
+                    {"uri":"https://external.example/entity/a","prefLabel":{"fr":"Entité A"}},
+                    {"prefLabel":{"fr":"Métadonnée sans URI"},"source":"Wikidata"}
+                  ]
+                },
+                {
+                  "uri":"https://loterre.example/concept/b",
+                  "prefLabel":{"fr":"Terme B"}
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val result = importer.importGraph(json, recordedAt)
+
+        assertEquals(2, result.concepts.size)
+        assertEquals(2, result.relations.size)
+        assertTrue(result.relations.any { it.predicate == CognitiveRelationPredicate.BROADER_THAN })
+        assertTrue(result.relations.any { it.predicate == CognitiveRelationPredicate.EQUIVALENT_TO })
+        assertEquals(
+            setOf("https://external.example/entity/a"),
+            result.externalTargets.values.toSet()
+        )
+    }
+
+    @Test
+    fun rejectsAnExplicitButMalformedRelationUriInsteadOfTreatingItAsMetadata() {
+        val json = """
+            [{
+              "@id":"https://loterre.example/concept/a",
+              "skos:prefLabel":{"fr":"Terme A"},
+              "skos:related":{"@id":42,"prefLabel":{"fr":"Métadonnée"}}
+            }]
+        """.trimIndent()
+
+        assertFailsWith<LoterreImportException> { importer.importGraph(json, recordedAt) }
+    }
+
+    @Test
+    fun preservesDeprecatedFlagAndLoterreDomainMetadata() {
+        val json = """
+            [{
+              "@id":"https://loterre.example/concept/obsolete",
+              "skos:prefLabel":{"fr":"Ancien terme"},
+              "deprecated":true,
+              "domain":["Mémoire","Psychologie"],
+              "semCategory":{"@id":"https://loterre.example/category/obsolete","prefLabel":{"fr":"Obsolète"}},
+              "inScheme":{"@id":"https://loterre.example/scheme/memory","prefLabel":{"fr":"Thésaurus mémoire"}}
+            }]
+        """.trimIndent()
+
+        val provenance = importer.importGraph(json, recordedAt).provenance.single()
+
+        assertTrue(provenance.isDeprecated)
+        assertEquals(listOf("Mémoire", "Psychologie"), provenance.domain)
+        assertTrue(provenance.semCategory.single().contains("https://loterre.example/category/obsolete"))
+        assertTrue(provenance.inScheme.single().contains("https://loterre.example/scheme/memory"))
+    }
+
+    @Test
     fun rejectsMissingInvalidOrNonAbsoluteCanonicalUris() {
         val missing = """[{"skos:prefLabel":{"fr":"Sans URI"}}]"""
         val invalid = """[{"@id":"not a uri","skos:prefLabel":{"fr":"Terme"}}]"""
