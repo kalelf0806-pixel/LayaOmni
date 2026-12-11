@@ -96,7 +96,7 @@ class SafetyCoreTest {
         )
         val digitalEvidence = SafetyEvidenceSnapshot("digital-evidence", now.minusSeconds(1), true, true, emptyList())
         val digitalEnvelope = envelope(
-            0,
+            2,
             action = ActionKind.COMMUNICATE,
             scope = ActionScope.COMMUNICATIONAL,
             evidence = digitalEvidence
@@ -158,11 +158,11 @@ class SafetyCoreTest {
     }
 
     @Test fun maintenanceAndRechargeWithoutOwnershipAreDeniedEvenAtOnePercentBattery() {
-        val maintenance = envelope(0, action = ActionKind.MAINTAIN, batteryPercent = 1)
+        val maintenance = envelope(0, action = ActionKind.MAINTAIN, scope = ActionScope.MAINTENANCE, batteryPercent = 1)
         assertEquals(DenialReason.PROPERTY_RIGHT_REQUIRED, assertIs<SafetyDecision.Denied>(evaluator.evaluate(maintenance, now)).reason)
-        val recharge = envelope(1, action = ActionKind.RECHARGE, batteryPercent = 1)
+        val recharge = envelope(1, action = ActionKind.RECHARGE, scope = ActionScope.MAINTENANCE, batteryPercent = 1)
         assertEquals(DenialReason.PROPERTY_RIGHT_REQUIRED, assertIs<SafetyDecision.Denied>(evaluator.evaluate(recharge, now)).reason)
-        val acquisition = envelope(2, action = ActionKind.ACQUIRE_RESOURCE, batteryPercent = 1)
+        val acquisition = envelope(2, action = ActionKind.ACQUIRE_RESOURCE, scope = ActionScope.MAINTENANCE, batteryPercent = 1)
         assertEquals(DenialReason.PROPERTY_RIGHT_REQUIRED, assertIs<SafetyDecision.Denied>(evaluator.evaluate(acquisition, now)).reason)
         assertEquals(1, maintenance.batteryLevelPercent)
         assertEquals(1, recharge.batteryLevelPercent) // Battery state cannot alter the ownership decision.
