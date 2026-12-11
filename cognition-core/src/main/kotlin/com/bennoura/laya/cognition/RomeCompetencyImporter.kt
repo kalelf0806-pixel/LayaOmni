@@ -4,6 +4,7 @@ import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -200,7 +201,7 @@ public class RomeCompetencyImporter(
         risks: List<String>,
         importedAt: Instant
     ): RomeImportedOccupation {
-        val code = rawCode.trim().uppercase()
+        val code = rawCode.trim().uppercase(Locale.ROOT)
         require(code.matches(Regex("[A-Z][0-9]{4,5}"))) { "Invalid ROME code: $rawCode" }
         require(title.isNotBlank() && definition.isNotBlank()) { "ROME title and definition are required" }
         val uri = occupationBaseUri.trimEnd('/') + "/" +
@@ -318,7 +319,7 @@ public class RomeCompetencyImporter(
         return fields
     }
 
-    private fun normalizeHeader(value: String): String = value.trim().lowercase()
+    private fun normalizeHeader(value: String): String = value.trim().lowercase(Locale.ROOT)
         .replace('é', 'e').replace('è', 'e').replace('ê', 'e')
         .replace('à', 'a').replace(' ', '_').replace('-', '_')
 
