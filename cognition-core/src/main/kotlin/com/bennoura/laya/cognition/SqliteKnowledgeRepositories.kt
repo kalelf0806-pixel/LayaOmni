@@ -367,7 +367,12 @@ public class SqliteRomeRepository(private val database: SqliteReadOnlyDatabase) 
                     element.forEach { (key, value) -> walk(value, path + "/" + key.lowercase()) }
                 }
                 is JsonArray -> element.forEach { walk(it, path) }
-                else -> Unit
+                is JsonPrimitive -> if (path.contains("compet", ignoreCase = true) ||
+                    path.contains("savoir", ignoreCase = true)) {
+                    element.contentOrNull?.toLongOrNull()?.let {
+                        result += RomeLinkedItem(it, null, null, path)
+                    }
+                }
             }
         }
         walk(root, "")
