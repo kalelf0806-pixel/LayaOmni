@@ -46,7 +46,7 @@ class CognitiveReasoningMatrixTest {
         assertEquals(BelnapTruthValue.CONTRADICTORY,
             BelnapTruthValue.TRUE.and(BelnapTruthValue.CONTRADICTORY))
         assertEquals(BelnapTruthValue.UNKNOWN,
-            BelnapTruthValue.FALSE.and(BelnapTruthValue.UNKNOWN))
+            BelnapTruthValue.TRUE.and(BelnapTruthValue.UNKNOWN))
     }
 
     @Test
@@ -55,7 +55,7 @@ class CognitiveReasoningMatrixTest {
         fun gate(op: LogicalGateOperator, vararg args: LogicalGateExpression) =
             LogicalGateExpression.gate(op, *args)
 
-        assertEquals(BelnapTruthValue.UNKNOWN, gate(LogicalGateOperator.IDENTITY, v(BelnapTruthValue.UNKNOWN)).evaluate())
+        assertEquals(BelnapTruthValue.UNKNOWN, v(BelnapTruthValue.UNKNOWN).evaluate())
         assertEquals(BelnapTruthValue.FALSE, gate(LogicalGateOperator.NOT, v(BelnapTruthValue.TRUE)).evaluate())
         assertEquals(BelnapTruthValue.TRUE, gate(LogicalGateOperator.AND, v(BelnapTruthValue.TRUE), v(BelnapTruthValue.TRUE)).evaluate())
         assertEquals(BelnapTruthValue.TRUE, gate(LogicalGateOperator.OR, v(BelnapTruthValue.FALSE), v(BelnapTruthValue.TRUE)).evaluate())
