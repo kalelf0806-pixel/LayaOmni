@@ -3,10 +3,8 @@ package com.bennoura.laya.cognition
 import java.sql.Connection
 import java.sql.DriverManager
 import java.time.Instant
-import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -71,7 +69,6 @@ class SqliteKnowledgeRepositoriesTest {
         assertTrue(first.concept.externalUris.getValue("rome").startsWith("urn:rome:v463:"))
         assertTrue(first.concept.definitions.getValue("fr").contains("Transition numérique"))
         assertTrue(first.concept.definitions.getValue("fr").contains("Algorithmique"))
-        assertTrue(first.concept.definitions.getValue("fr").contains("Algorithmique"))
 
         val competency = first.competencies.single()
         assertEquals("Programmer une application", competency.name)
@@ -106,6 +103,28 @@ class SqliteKnowledgeRepositoriesTest {
             repository.occupationByCode("M1805", Instant.parse("2026-12-11T12:00:00Z"))
         }
         connection.close()
+    }
+
+    @Test
+    fun fileBackedReadOnlyOpenSupportsPathsWithSpacesAndRejectsWrites() {
+        val directory = java.nio.file.Files.createTempDirectory("laya sqlite audit ")
+        val path = directory.resolve("lexicon database.db")
+        DriverManager.getConnection("jdbc:sqlite:" + path).use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute("CREATE TABLE sample (value TEXT)")
+                statement.execute("INSERT INTO sample(value) VALUES ('readable')")
+            }
+        }
+
+        val database = SqliteReadOnlyDatabase.openReadOnly(path)
+        try {
+            assertEquals("readable", database.queryOne("SELECT value FROM sample")?.string("value"))
+            assertTrue(runCatching { database.query("INSERT INTO sample(value) VALUES ('blocked')") }.isFailure)
+        } finally {
+            database.close()
+            java.nio.file.Files.deleteIfExists(path)
+            java.nio.file.Files.deleteIfExists(directory)
+        }
     }
 
     @Test
