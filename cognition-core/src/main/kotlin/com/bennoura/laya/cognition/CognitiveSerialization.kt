@@ -20,6 +20,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
 
 /** Canonical string representation of a CognitiveId (bare UUID, never a nested object). */
 public object CognitiveIdSerializer : KSerializer<CognitiveId> {
