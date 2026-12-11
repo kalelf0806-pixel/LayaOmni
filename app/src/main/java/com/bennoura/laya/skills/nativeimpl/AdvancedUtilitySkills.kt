@@ -357,7 +357,7 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
                 "find_ext" -> {
                     val ext = opIntent.query.trim().trimStart('.').lowercase()
                     val files = root.walkTopDown()
-                        .filter { it.isFile && !it.parentFile.name.equals("Temp", true) }
+                        .filter { it.isFile && it.parentFile?.name?.equals("Temp", true) != true }
                         .filter { opIntent.includeChat || !it.relativeTo(root).path.startsWith("Chat" + File.separator) }
                         .filter { it.extension.equals(ext, true) }
                         .take(35)
