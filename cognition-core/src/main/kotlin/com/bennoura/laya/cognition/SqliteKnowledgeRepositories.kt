@@ -4,8 +4,6 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.sql.Connection
 import java.sql.DriverManager
-import java.sql.PreparedStatement
-import java.sql.ResultSet
 import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.json.Json
@@ -15,11 +13,77 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-/** A JDBC connection constrained to read-only SQL for its entire lifetime. */
-public class SqliteReadOnlyDatabase(
+/** A typed, immutable row returned by a platform SQLite query port. */
+public data class SqliteRow(private val values: Map<String, Any?>) {
+    public fun string(column: String): String? = values[column]?.toString()
+    public fun long(column: String): Long? = when (val value = values[column]) {
+        null -> null
+        is Number -> value.toLong()
+        else -> value.toString().toLongOrNull()
+    }
+    public fun double(column: String): Double? = when (val value = values[column]) {
+        null -> null
+        is Number -> value.toDouble()
+        else -> value.toString().toDoubleOrNull()
+    }
+}
+
+/**
+ * Platform boundary for a SQLite connection opened in read-only mode.
+ * Implementations must bind parameters, reject writes and close their underlying connection.
+ */
+public interface SqliteReadOnlyQueryPort : AutoCloseable {
+    public fun query(sql: String, parameters: List<Any?> = emptyList()): List<SqliteRow>
+}
+
+/** Read-only database facade shared by JDBC hosts and Android's native SQLite adapter. */
+public class SqliteReadOnlyDatabase(private val port: SqliteReadOnlyQueryPort) : AutoCloseable {
+    public constructor(connection: Connection, closeConnection: Boolean = false) :
+        this(JdbcSqliteReadOnlyQueryPort(connection, closeConnection))
+
+    internal fun query(sql: String, parameters: List<Any?> = emptyList()): List<SqliteRow> =
+        port.query(sql, parameters)
+
+    internal fun queryOne(sql: String, parameters: List<Any?> = emptyList()): SqliteRow? =
+        port.query(sql, parameters).firstOrNull()
+
+    internal fun verifyTables(required: Map<String, Set<String>>) {
+        required.forEach { (table, columns) ->
+            val quoted = table.replace("'", "''")
+            val actual = query("PRAGMA table_info('" + quoted + "')")
+                .mapNotNull { it.string("name") }.toSet()
+            require(actual.containsAll(columns)) {
+                "SQLite table '" + table + "' is missing columns: " +
+                    (columns - actual).sorted().joinToString()
+            }
+        }
+    }
+
+    override fun close() {
+        port.close()
+    }
+
+    public companion object {
+        /** Opens a filesystem database through SQLite JDBC using URI read-only mode. */
+        public fun openReadOnly(path: Path): SqliteReadOnlyDatabase {
+            val absolute = path.toAbsolutePath().normalize()
+            require(absolute.toFile().isFile) { "SQLite database does not exist: " + absolute }
+            val connection = DriverManager.getConnection("jdbc:sqlite:file:" + absolute + "?mode=ro")
+            return try {
+                SqliteReadOnlyDatabase(JdbcSqliteReadOnlyQueryPort(connection, closeConnection = true))
+            } catch (failure: Throwable) {
+                connection.close()
+                throw failure
+            }
+        }
+    }
+}
+
+/** JDBC implementation for JVM hosts; Android should use its native SQLiteQueryPort. */
+public class JdbcSqliteReadOnlyQueryPort(
     private val connection: Connection,
     private val closeConnection: Boolean = false
-) : AutoCloseable {
+) : SqliteReadOnlyQueryPort {
     init {
         require(!connection.isClosed) { "SQLite connection is already closed" }
         connection.createStatement().use { it.execute("PRAGMA query_only = ON") }
@@ -29,47 +93,27 @@ public class SqliteReadOnlyDatabase(
         check(enabled) { "SQLite query_only mode could not be enabled" }
     }
 
-    internal fun <T> query(sql: String, bind: PreparedStatement.() -> Unit = {}, read: ResultSet.() -> T): T =
-        synchronized(connection) {
-            connection.prepareStatement(sql).use { statement ->
-                statement.bind()
-                statement.executeQuery().use { result -> result.read() }
-            }
-        }
-
-    internal fun <T> queryOne(sql: String, bind: PreparedStatement.() -> Unit = {}, read: ResultSet.() -> T): T? =
-        query(sql, bind) { if (next()) read() else null }
-
-    internal fun verifyTables(required: Map<String, Set<String>>) {
-        required.forEach { (table, columns) ->
-            val quoted = table.replace("'", "''")
-            val actual = query("PRAGMA table_info('" + quoted + "')") {
-                buildSet { while (next()) add(getString("name")) }
-            }
-            require(actual.containsAll(columns)) {
-                "SQLite table '" + table + "' is missing columns: " +
-                    (columns - actual).sorted().joinToString()
+    override fun query(sql: String, parameters: List<Any?>): List<SqliteRow> = synchronized(connection) {
+        connection.prepareStatement(sql).use { statement ->
+            parameters.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+            statement.executeQuery().use { result ->
+                val metadata = result.metaData
+                val count = metadata.columnCount
+                buildList {
+                    while (result.next()) {
+                        val row = LinkedHashMap<String, Any?>(count)
+                        for (index in 1..count) {
+                            row[metadata.getColumnLabel(index)] = result.getObject(index)
+                        }
+                        add(SqliteRow(row))
+                    }
+                }
             }
         }
     }
 
     override fun close() {
         if (closeConnection && !connection.isClosed) connection.close()
-    }
-
-    public companion object {
-        /** Opens a filesystem database through SQLite JDBC in URI read-only mode. */
-        public fun openReadOnly(path: Path): SqliteReadOnlyDatabase {
-            val absolute = path.toAbsolutePath().normalize()
-            require(absolute.toFile().isFile) { "SQLite database does not exist: " + absolute }
-            val connection = DriverManager.getConnection("jdbc:sqlite:file:" + absolute + "?mode=ro")
-            return try {
-                SqliteReadOnlyDatabase(connection, closeConnection = true)
-            } catch (failure: Throwable) {
-                connection.close()
-                throw failure
-            }
-        }
     }
 }
 
@@ -142,17 +186,17 @@ public class SqliteLexiconRepository(private val database: SqliteReadOnlyDatabas
                freq_mot, freq_lemme, is_lem FROM lexique
                WHERE mot = ? COLLATE NOCASE OR lemme = ? COLLATE NOCASE
                ORDER BY CASE WHEN mot = ? COLLATE NOCASE THEN 0 ELSE 1 END, id LIMIT ?""",
-            { setString(1, normalized); setString(2, normalized); setString(3, normalized); setInt(4, limit) }
-        ) {
-            buildList {
-                while (next()) add(LexiconMorphologyEntry(
-                    id = getLong("id"), surfaceForm = getString("mot"), phonetic = getString("phono"),
-                    ipa = getString("phono_ipa"), lemma = getString("lemme"),
-                    grammaticalCategory = getString("cgram"), gender = getString("genre"),
-                    number = getString("nombre"), wordFrequency = getNullableDouble("freq_mot"),
-                    lemmaFrequency = getNullableDouble("freq_lemme"), isLemma = getInt("is_lem") != 0
-                ))
-            }
+            listOf(normalized, normalized, normalized, limit)
+        ).map { row ->
+            LexiconMorphologyEntry(
+                id = requireNotNull(row.long("id")), surfaceForm = requireNotNull(row.string("mot")),
+                phonetic = row.string("phono"), ipa = row.string("phono_ipa"),
+                lemma = requireNotNull(row.string("lemme")),
+                grammaticalCategory = requireNotNull(row.string("cgram")),
+                gender = row.string("genre"), number = row.string("nombre"),
+                wordFrequency = row.double("freq_mot"), lemmaFrequency = row.double("freq_lemme"),
+                isLemma = row.long("is_lem") != 0L
+            )
         }
     }
 
@@ -165,8 +209,8 @@ public class SqliteLexiconRepository(private val database: SqliteReadOnlyDatabas
         return database.queryOne(
             """SELECT mot, concreteness, context_av, valence, arousal, sensory_exp,
                familiarity, auditory, visual, associations FROM concepts WHERE mot = ?""",
-            { setString(1, normalized) }
-        ) { toProfile() }
+            listOf(normalized)
+        )?.toProfile()
     }
 
     /** Accent-insensitive FTS5 search over concept names and semantic association terms. */
@@ -179,11 +223,11 @@ public class SqliteLexiconRepository(private val database: SqliteReadOnlyDatabas
                c.familiarity, c.auditory, c.visual, c.associations, f.associations AS matched_associations
                FROM fts_concepts f JOIN concepts c ON c.mot = f.mot
                WHERE fts_concepts MATCH ? ORDER BY c.mot LIMIT ?""",
-            { setString(1, match); setInt(2, limit) }
-        ) {
-            buildList {
-                while (next()) add(LexiconSemanticSearchHit(toProfile(), getString("matched_associations").orEmpty()))
-            }
+            listOf(match, limit)
+        ).map { row ->
+            LexiconSemanticSearchHit(
+                profile = row.toProfile(), matchedText = row.string("matched_associations").orEmpty()
+            )
         }
     }
 }
@@ -228,31 +272,35 @@ public class SqliteRomeRepository(private val database: SqliteReadOnlyDatabase) 
             """SELECT code_rome, libelle, definition, acces_metier, transition_eco, transition_num,
                transition_demo, emploi_reglemente, emploi_cadre, competences_json, contextes_json,
                secteurs_json, mobilites_json FROM metiers WHERE code_rome = ?""",
-            { setString(1, code) }
-        ) {
-            OccupationRow(getString("code_rome"), getString("libelle"), getString("definition"),
-                getString("acces_metier"), getString("transition_eco"), getString("transition_num"),
-                getString("transition_demo"), getString("emploi_reglemente"), getString("emploi_cadre"),
-                getString("competences_json"), getString("contextes_json"), getString("secteurs_json"),
-                getString("mobilites_json"))
+            listOf(code)
+        )?.let {
+            OccupationRow(
+                code = requireNotNull(it.string("code_rome")), label = requireNotNull(it.string("libelle")),
+                definition = it.string("definition"), access = it.string("acces_metier"),
+                eco = it.string("transition_eco"), digital = it.string("transition_num"),
+                demographic = it.string("transition_demo"), regulated = it.string("emploi_reglemente"),
+                executive = it.string("emploi_cadre"), competenciesJson = it.string("competences_json"),
+                contextsJson = it.string("contextes_json"), sectorsJson = it.string("secteurs_json"),
+                mobilityJson = it.string("mobilites_json")
+            )
         } ?: return null
 
         val appellations = database.query(
-            "SELECT libelle FROM appellations WHERE code_rome = ? ORDER BY code_ogr",
-            { setString(1, code) }
-        ) { buildList { while (next()) add(getString(1)) } }
+            "SELECT libelle FROM appellations WHERE code_rome = ? ORDER BY code_ogr", listOf(code)
+        ).mapNotNull { it.string("libelle") }
 
         val linked = parseLinkedItems(row.competenciesJson)
         val ids = linked.mapNotNull { it.referenceId }.distinct()
         val dbSkills = loadCompetencies(ids)
         val dbKnowledge = loadKnowledge(ids)
         val inlineSkills = linked.filter { it.label != null && isCompetencyPath(it.path) }.map {
-            RomeCompetencyRow(it.referenceId ?: stableLong(it.label!!), it.label!!, null, null, null, it.description, null, null)
+            RomeCompetencyRow(
+                it.referenceId ?: stableLong(it.label!!), it.label!!, null, null, null, it.description, null, null
+            )
         }
         val skills = (dbSkills + inlineSkills).distinctBy { it.id }.sortedBy { it.id }
 
-        val contexts = extractNamedValues(row.contextsJson,
-            setOf("libelle", "label", "nom", "description", "contexte"))
+        val contexts = extractNamedValues(row.contextsJson, setOf("libelle", "label", "nom", "description", "contexte"))
         val sectors = extractNamedValues(row.sectorsJson, setOf("libelle", "label", "nom", "secteur"))
         val mobility = extractNamedValues(row.mobilityJson, setOf("libelle", "label", "nom", "mobilite"))
         val metadata = listOfNotNull(
@@ -311,36 +359,40 @@ public class SqliteRomeRepository(private val database: SqliteReadOnlyDatabase) 
         return database.query(
             """SELECT type_entite, code_ref, titre, contenu FROM fts_rome
                WHERE fts_rome MATCH ? ORDER BY type_entite, titre LIMIT ?""",
-            { setString(1, match); setInt(2, limit) }
-        ) {
-            buildList { while (next()) add(RomeSearchHit(
-                getString("type_entite"), getString("code_ref"), getString("titre"), getString("contenu")
-            )) }
+            listOf(match, limit)
+        ).map {
+            RomeSearchHit(
+                entityType = requireNotNull(it.string("type_entite")),
+                referenceCode = requireNotNull(it.string("code_ref")),
+                title = requireNotNull(it.string("titre")),
+                content = it.string("contenu").orEmpty()
+            )
         }
     }
 
-    private fun loadCompetencies(ids: List<Long>): List<RomeCompetencyRow> = loadRows(ids,
+    private fun loadCompetencies(ids: List<Long>): List<RomeCompetencyRow> = loadRows(
+        ids,
         """SELECT code_ogr, libelle, categorie, sous_categorie, nature, definition,
            transition_eco, transition_num FROM competences WHERE code_ogr IN (""",
-        ") ORDER BY code_ogr") {
-        RomeCompetencyRow(getLong("code_ogr"), getString("libelle"), getString("categorie"),
-            getString("sous_categorie"), getString("nature"), getString("definition"),
-            getString("transition_eco"), getString("transition_num"))
+        ") ORDER BY code_ogr"
+    ) {
+        RomeCompetencyRow(
+            requireNotNull(long("code_ogr")), requireNotNull(string("libelle")), string("categorie"),
+            string("sous_categorie"), string("nature"), string("definition"),
+            string("transition_eco"), string("transition_num")
+        )
     }
 
-    private fun loadKnowledge(ids: List<Long>): List<RomeKnowledgeRow> = loadRows(ids,
-        """SELECT code_ogr, libelle FROM savoirs WHERE code_ogr IN (""", ") ORDER BY code_ogr") {
-        RomeKnowledgeRow(getLong("code_ogr"), getString("libelle"))
-    }
+    private fun loadKnowledge(ids: List<Long>): List<RomeKnowledgeRow> = loadRows(
+        ids, "SELECT code_ogr, libelle FROM savoirs WHERE code_ogr IN (", ") ORDER BY code_ogr"
+    ) { RomeKnowledgeRow(requireNotNull(long("code_ogr")), requireNotNull(string("libelle"))) }
 
     private fun <T> loadRows(
-        ids: List<Long>, prefix: String, suffix: String, read: ResultSet.() -> T
+        ids: List<Long>, prefix: String, suffix: String, read: SqliteRow.() -> T
     ): List<T> {
         if (ids.isEmpty()) return emptyList()
         val sql = prefix + ids.joinToString(",") { "?" } + suffix
-        return database.query(sql, { ids.forEachIndexed { index, id -> setLong(index + 1, id) } }) {
-            buildList { while (next()) add(read()) }
-        }
+        return database.query(sql, ids).map { it.read() }
     }
 
     private fun parseLinkedItems(raw: String?): List<RomeLinkedItem> {
@@ -424,18 +476,14 @@ private fun JsonElement.jsonText(): String? =
     (this as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
 private fun JsonElement.jsonLongOrNull(): Long? =
     (this as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
-private fun ResultSet.getNullableDouble(column: String): Double? {
-    val value = getDouble(column)
-    return if (wasNull()) null else value
-}
-private fun ResultSet.toProfile(): LexiconPsycholinguisticProfile {
-    val raw = getString("associations")
+private fun SqliteRow.toProfile(): LexiconPsycholinguisticProfile {
+    val raw = string("associations")
     return LexiconPsycholinguisticProfile(
-        word = getString("mot"), concreteness = getNullableDouble("concreteness"),
-        contextAvailability = getNullableDouble("context_av"), valence = getNullableDouble("valence"),
-        arousal = getNullableDouble("arousal"), sensoryExperience = getNullableDouble("sensory_exp"),
-        familiarity = getNullableDouble("familiarity"), auditoryStrength = getNullableDouble("auditory"),
-        visualStrength = getNullableDouble("visual"),
+        word = requireNotNull(string("mot")), concreteness = double("concreteness"),
+        contextAvailability = double("context_av"), valence = double("valence"),
+        arousal = double("arousal"), sensoryExperience = double("sensory_exp"),
+        familiarity = double("familiarity"), auditoryStrength = double("auditory"),
+        visualStrength = double("visual"),
         associations = raw?.split('|')?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
     )
 }
