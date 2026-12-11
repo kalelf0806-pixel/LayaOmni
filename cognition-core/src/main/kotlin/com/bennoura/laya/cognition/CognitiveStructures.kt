@@ -1,8 +1,11 @@
 package com.bennoura.laya.cognition
 
+import kotlinx.serialization.Serializable
+
 import java.net.URI
 import java.time.Instant
 
+@Serializable
 public enum class InferenceMethod {
     DEDUCTION,
     INDUCTION,
@@ -15,6 +18,7 @@ public enum class InferenceMethod {
     OTHER
 }
 
+@Serializable
 public enum class InferenceValidationStatus {
     UNVALIDATED,
     REVIEWED,
@@ -23,6 +27,7 @@ public enum class InferenceValidationStatus {
     SUPERSEDED
 }
 
+@Serializable
 public data class InferenceCost(
     val elapsedMillis: Long? = null,
     val energyJoules: Double? = null
@@ -38,6 +43,7 @@ public data class InferenceCost(
 }
 
 /** Reproducible account of how a conclusion was derived from explicit premises. */
+@Serializable
 public data class CognitiveInference(
     val id: CognitiveId = CognitiveId.generate(),
     val conclusionClaimId: CognitiveId,
@@ -93,6 +99,7 @@ public data class CognitiveInference(
     }
 }
 
+@Serializable
 public data class EpisodeAction(
     val description: String,
     val outcome: String? = null
@@ -103,6 +110,7 @@ public data class EpisodeAction(
     }
 }
 
+@Serializable
 public data class EpisodeConsequence(
     val description: String,
     val evidenceId: CognitiveId? = null
@@ -112,6 +120,7 @@ public data class EpisodeConsequence(
     }
 }
 
+@Serializable
 public data class CalibrationReference(
     val instrumentId: String,
     val calibrationId: String,
@@ -129,6 +138,7 @@ public data class CalibrationReference(
 }
 
 /** Contextual event record; recording an episode does not promote it to knowledge. */
+@Serializable
 public data class MemoryEpisode(
     val id: CognitiveId = CognitiveId.generate(),
     val kind: String,
@@ -154,6 +164,7 @@ public data class MemoryEpisode(
     }
 }
 
+@Serializable
 public data class CognitiveConcept(
     val id: CognitiveId = CognitiveId.generate(),
     val labels: Map<String, String>,
@@ -177,6 +188,7 @@ public data class CognitiveConcept(
     }
 }
 
+@Serializable
 public enum class CognitiveRelationPredicate {
     BROADER_THAN,
     NARROWER_THAN,
@@ -194,6 +206,7 @@ public enum class CognitiveRelationPredicate {
     RELATED_TO
 }
 
+@Serializable
 public data class RelationProvenance(
     val sourceId: CognitiveId,
     val evidenceId: CognitiveId? = null,
@@ -208,6 +221,7 @@ public data class RelationProvenance(
 }
 
 /** A typed edge in the cognitive graph, with its own provenance. */
+@Serializable
 public data class CognitiveRelation(
     val id: CognitiveId = CognitiveId.generate(),
     val fromId: CognitiveId,
