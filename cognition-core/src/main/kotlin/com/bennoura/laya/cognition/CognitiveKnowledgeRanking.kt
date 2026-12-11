@@ -26,6 +26,8 @@ public enum class RankingDimensionRelation {
 public enum class PairwiseKnowledgeRankingOutcome {
     FIRST_DOMINATES,
     SECOND_DOMINATES,
+    FIRST_FAVORED_BUT_NOT_DOMINANT,
+    SECOND_FAVORED_BUT_NOT_DOMINANT,
     TRADE_OFF,
     EQUIVALENT,
     INCOMPARABLE,
@@ -55,6 +57,7 @@ public data class CognitiveKnowledgeRankingProfile(
     val contradictingEvidenceKinds: Map<EvidenceKind, Int>,
     val measurementUncertainties: List<MeasurementUncertaintyRecord>,
     val sourceAuthorityRoles: Set<SourceAuthorityRole>,
+    val sourceAuthorityAssessments: List<SourceAuthorityAssessment>,
     val independentSupportingSourceGroupCount: Int,
     val independentContradictingSourceGroupCount: Int,
     val unresolvedEvidenceIds: Set<CognitiveId>,
@@ -156,6 +159,11 @@ public object CognitiveKnowledgeRanker {
         require(claims.map { it.id }.toSet() == evaluations.keys) {
             "Ranking claims must exactly match the comparison report candidates"
         }
+        require(evaluations.values.all {
+            it.freshness == null || it.freshness.assessedAt == comparison.assessedAt
+        }) {
+            "Freshness assessments must use the comparison report assessment time"
+        }
 
         val profiles = claims.map { claim ->
             val evaluation = requireNotNull(evaluations[claim.id])
@@ -185,6 +193,7 @@ public object CognitiveKnowledgeRanker {
                 contradictingEvidenceKinds = contradictingKinds,
                 measurementUncertainties = uncertainties,
                 sourceAuthorityRoles = evaluation.applicableSourceAuthority.map { it.role }.toSet(),
+                sourceAuthorityAssessments = evaluation.applicableSourceAuthority,
                 independentSupportingSourceGroupCount = evaluation.independentSupportingSourceGroups.size,
                 independentContradictingSourceGroupCount = evaluation.independentContradictingSourceGroups.size,
                 unresolvedEvidenceIds = evaluation.missingEvidenceIds,
@@ -222,6 +231,12 @@ public object CognitiveKnowledgeRanker {
             add("Missing data in a potentially decisive dimension prevents a dominance conclusion.")
             if (pairwise.any { it.outcome == PairwiseKnowledgeRankingOutcome.TRADE_OFF }) {
                 add("Some candidates have explicit trade-offs; no single winner is fabricated.")
+            }
+            if (pairwise.any {
+                    it.outcome == PairwiseKnowledgeRankingOutcome.FIRST_FAVORED_BUT_NOT_DOMINANT ||
+                        it.outcome == PairwiseKnowledgeRankingOutcome.SECOND_FAVORED_BUT_NOT_DOMINANT
+                }) {
+                add("Some candidates lead on assessed dimensions but remain incomparable on at least one other dimension; dominance is not asserted.")
             }
             if (pairwise.any { it.outcome == PairwiseKnowledgeRankingOutcome.INSUFFICIENT_DATA }) {
                 add("Some comparisons have insufficient data; unresolved references or absent assessments require review.")
@@ -288,8 +303,8 @@ public object CognitiveKnowledgeRanker {
             ),
             compareEqualOrIncomparable(
                 KnowledgeRankingDimension.SOURCE_AUTHORITY_PROFILE,
-                first.sourceAuthorityRoles,
-                second.sourceAuthorityRoles,
+                first.sourceAuthorityAssessments,
+                second.sourceAuthorityAssessments,
                 "Authority roles are domain-specific and require an explicit policy before ordering"
             ),
             compareEqualOrIncomparable(
@@ -315,11 +330,14 @@ public object CognitiveKnowledgeRanker {
         val firstPreferred = dimensions.any { it.relation == RankingDimensionRelation.FIRST_PREFERRED }
         val secondPreferred = dimensions.any { it.relation == RankingDimensionRelation.SECOND_PREFERRED }
         val notAssessed = dimensions.any { it.relation == RankingDimensionRelation.NOT_ASSESSED }
+        val incomparable = dimensions.any { it.relation == RankingDimensionRelation.INCOMPARABLE }
         val outcome = when {
             firstPreferred && secondPreferred -> PairwiseKnowledgeRankingOutcome.TRADE_OFF
-            firstPreferred && !notAssessed -> PairwiseKnowledgeRankingOutcome.FIRST_DOMINATES
-            secondPreferred && !notAssessed -> PairwiseKnowledgeRankingOutcome.SECOND_DOMINATES
             notAssessed -> PairwiseKnowledgeRankingOutcome.INSUFFICIENT_DATA
+            firstPreferred && incomparable -> PairwiseKnowledgeRankingOutcome.FIRST_FAVORED_BUT_NOT_DOMINANT
+            secondPreferred && incomparable -> PairwiseKnowledgeRankingOutcome.SECOND_FAVORED_BUT_NOT_DOMINANT
+            firstPreferred -> PairwiseKnowledgeRankingOutcome.FIRST_DOMINATES
+            secondPreferred -> PairwiseKnowledgeRankingOutcome.SECOND_DOMINATES
             dimensions.all { it.relation == RankingDimensionRelation.EQUIVALENT } ->
                 PairwiseKnowledgeRankingOutcome.EQUIVALENT
             else -> PairwiseKnowledgeRankingOutcome.INCOMPARABLE
