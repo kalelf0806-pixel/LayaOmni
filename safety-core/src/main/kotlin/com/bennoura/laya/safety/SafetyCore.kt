@@ -70,12 +70,14 @@ public data class BrainToSafetyEnvelope(
     val validUntil: Instant,
     val proposal: ActionProposal,
     val heartbeat: HeartbeatProof?,
-    val evidence: SafetyEvidenceSnapshot?
+    val evidence: SafetyEvidenceSnapshot?,
+    val batteryLevelPercent: Int? = null
 ) {
     init {
         require(sessionId.isNotBlank())
         require(sequenceNumber >= 0L)
         require(validUntil.isAfter(emittedAt))
+        require(batteryLevelPercent == null || batteryLevelPercent in 0..100)
     }
 }
 
