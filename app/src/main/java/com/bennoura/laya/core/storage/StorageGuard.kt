@@ -240,6 +240,21 @@ class StorageGuard(context: Context) {
         val file = File(File(systemDir, "prompts"), fileName)
         if (isStorageReady) {
             val current = runCatching { file.takeIf { it.exists() }?.readText(Charsets.UTF_8) }.getOrNull()
+            // Upgrade only the known obsolete router example in an existing external prompt.
+            // Other user edits remain untouched; the shipped asset is the source of truth for new installs.
+            if (fileName == "router_local.md" && current != null) {
+                val oldExample = """{"intent":"SKILL","skillId":"math_calc","cleanArg":"42 * 18","needsMemory":false}"""
+                val newExample = """{"intent":"TEXT_CHAT","skillId":"","cleanArg":"","needsMemory":false}"""
+                var migrated = current.replace(oldExample, newExample)
+                val antiCopyRule = "- Ne recopie JAMAIS un exemple du prompt dans ta réponse JSON. Les exemples servent uniquement à illustrer le format et ne sont jamais des demandes de l'utilisateur."
+                if (!migrated.contains(antiCopyRule)) {
+                    migrated = migrated.replace(
+                        "## Règles d'extraction de `cleanArg` (pour `SKILL` uniquement)",
+                        "$antiCopyRule\\n\\n## Règles d'extraction de `cleanArg` (pour `SKILL` uniquement)"
+                    )
+                }
+                if (migrated != current) runCatching { file.writeText(migrated, Charsets.UTF_8) }
+            }
             val refreshLegacyDefault = when (fileName) {
                 "router_cloud_decision.md" ->
                     current != null && !current.contains("§9.11") &&
