@@ -73,7 +73,7 @@ public data class LegacyMemoryTraceMetadata(
 public data class LegacyMemoryTraceProjection(
     val claim: CognitiveClaim?,
     val source: CognitiveSource?,
-    val temporal: CognitiveTemporalRecord,
+    val temporal: CognitiveTemporalRecord?,
     val concepts: List<LegacyConceptCandidate>,
     val metadata: LegacyMemoryTraceMetadata
 )
@@ -141,13 +141,15 @@ public class LegacyMemoryTraceMapper(
         return LegacyMemoryTraceProjection(
             claim = claim,
             source = source,
-            temporal = CognitiveTemporalRecord(
-                subjectId = claimId,
-                occurredAt = null,
-                acquiredAt = null,
-                recordedAt = recordedAt,
-                lastVerifiedAt = null
-            ),
+            temporal = claim?.let {
+                CognitiveTemporalRecord(
+                    subjectId = it.id,
+                    occurredAt = null,
+                    acquiredAt = null,
+                    recordedAt = recordedAt,
+                    lastVerifiedAt = null
+                )
+            },
             concepts = concepts,
             metadata = LegacyMemoryTraceMetadata(
                 legacyTraceId = trace.traceId,
