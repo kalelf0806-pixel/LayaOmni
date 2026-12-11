@@ -1,15 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">LayaOmni</string>
 
     <!-- Cockpit partagé -->
     <string name="cockpit_telemetry_ram">RAM libre</string>
-    <string name="cockpit_telemetry_thermal">Thermique</string>
     <string name="cockpit_telemetry_mode">Mode</string>
     <string name="cockpit_mode_cloud">Cloud</string>
     <string name="cockpit_mode_local">Local</string>
     <string name="cockpit_sensor_vision">Vision</string>
-    <string name="cockpit_sensor_vision_count">Vision (%1$d caméras)</string>
+    <string name="cockpit_sensor_vision_count" tools:ignore="PluralsCandidate">Vision (%1$d caméras)</string>
     <string name="cockpit_sensor_audio">Audio</string>
     <string name="cockpit_sensor_speech">Parole</string>
     <string name="cockpit_sensor_mobility">Mobilité</string>
@@ -74,10 +73,10 @@
     <string name="assistant_archives_title">Discussions sauvegardées</string>
     <string name="assistant_archive_load">Charger</string>
     <string name="assistant_archive_copy">Copier</string>
-    <string name="assistant_funnel_title">Précision (%1$d questions)</string>
+    <string name="assistant_funnel_title" tools:ignore="PluralsCandidate">Précision (%1$d questions)</string>
     <string name="assistant_funnel_launch">Lancer</string>
-    <string name="assistant_funnel_validate">Valider mes %1$d réponses</string>
-    <string name="assistant_funnel_remaining">Réponds encore à %1$d question(s)</string>
+    <string name="assistant_funnel_validate" tools:ignore="PluralsCandidate">Valider mes %1$d réponses</string>
+    <string name="assistant_funnel_remaining" tools:ignore="PluralsCandidate">Réponds encore à %1$d question(s)</string>
     <string name="assistant_funnel_free_note">Précision libre…</string>
     <string name="assistant_attachments_title">Pièces jointes (%1$d • %2$.1f Mo)</string>
     <string name="assistant_attachments_remove_all">Tout retirer</string>
@@ -110,7 +109,7 @@
     <string name="science_deliverables">Livrables (%1$d/4) :</string>
     <string name="science_deliverables_one">1 seul</string>
     <string name="science_deliverables_all">Tous (4)</string>
-    <string name="science_generate">Générer %1$d PDF (%2$d base(s) + %3$d fichier(s))</string>
+    <string name="science_generate" tools:ignore="PluralsCandidate">Générer %1$d PDF (%2$d base(s) + %3$d fichier(s))</string>
     <string name="science_reports">Rapports enregistrés (%1$d)</string>
     <string name="science_open_pdf">Ouvrir PDF</string>
     <string name="science_markdown">Markdown</string>
@@ -127,7 +126,7 @@
     <string name="medical_start">Démarrer Akinator</string>
     <string name="medical_reset">Réinitialiser</string>
     <string name="medical_question">Question %1$d :</string>
-    <string name="medical_finished">Orientation terminée (%1$d question(s))</string>
+    <string name="medical_finished" tools:ignore="PluralsCandidate">Orientation terminée (%1$d question(s))</string>
     <string name="medical_hypotheses">Hypothèses classées :</string>
     <string name="medical_record">Fiche</string>
     <string name="medical_explain">Expliquer IA</string>
@@ -172,8 +171,8 @@
     <string name="settings_logs_copy">Copier</string>
     <string name="settings_logs_clear">Vider</string>
     <string name="settings_local_model_use">Utiliser %1$s (%2$d Mo)</string>
-    <string name="settings_context_tokens">Contexte max (Base 2) : %1$d tokens</string>
-    <string name="settings_prompt_chars">Entrée max (Base 2) : %1$d car.</string>
+    <string name="settings_context_tokens" tools:ignore="PluralsCandidate">Contexte max (Base 2) : %1$d tokens</string>
+    <string name="settings_prompt_chars" tools:ignore="PluralsCandidate">Entrée max (Base 2) : %1$d car.</string>
     <string name="settings_temp_unload">Température : %1$.2f | Déchargement : %2$ds</string>
     <string name="settings_save_hyperparams">Enregistrer Hyperparamètres</string>
     <string name="settings_npu_download">Télécharger QNN (%1$s)</string>
@@ -182,7 +181,7 @@
     <string name="settings_discovery_title">Découverte Serveurs &amp; Matrice Multi-Clés</string>
     <string name="settings_loading_servers">Chargement des serveurs…</string>
     <string name="settings_reset_in">Reset dans %1$dh %2$02dm (%3$s) • PT %4$s</string>
-    <string name="settings_key_models">Clé #%1$d • %2$d/%3$d modèles</string>
+    <string name="settings_key_models" tools:ignore="PluralsCandidate">Clé #%1$d • %2$d/%3$d modèles</string>
     <string name="settings_key_rpd">Flash/Pro: %1$d/%2$d RPD</string>
     <string name="settings_live_audio">API Live (Illimités) : %1$s</string>
     <string name="settings_details">Détails</string>
