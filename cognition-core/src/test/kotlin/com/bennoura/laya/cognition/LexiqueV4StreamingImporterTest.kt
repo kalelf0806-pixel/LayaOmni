@@ -62,12 +62,16 @@ class LexiqueV4StreamingImporterTest {
             "à côté,à côté,LOCUTION",
             "bord,bord,NOM",
             "extrémité,extrémité,NOM",
-            "minimum,minimum,ADJ"
+            "minimum,minimum,ADJ",
+            "à l'intérieur,à l'intérieur,PREP"
         )
-        val values = importer.importLines(lines).records.toList()
+        val firstImport = importer.importLines(lines).records.toList()
+        val secondImport = importer.importLines(lines).records.toList()
+        assertEquals(firstImport, secondImport)
+        val values = firstImport
         assertEquals(
             listOf("ABOVE", "BELOW", "RIGHT_OF", "IN_FRONT_OF", "BEHIND", "INSIDE",
-                "NEXT_TO", "BOUNDARY_OF", "EXTREMITY_OF", "MIN"),
+                "NEXT_TO", "BOUNDARY_OF", "EXTREMITY_OF", "MIN", "INSIDE"),
             values.mapNotNull { it.projection?.primitiveId }
         )
     }
