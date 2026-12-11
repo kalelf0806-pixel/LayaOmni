@@ -16,7 +16,10 @@ class SafetyCoreTest {
     private val policy = SafetyPolicy(
         ActionScope.entries.associateWith { PhysicalBounds(20.0, 2.0, 10.0, 200.0) },
         setOf("imu-primary", "range-primary"),
-        Duration.ofSeconds(5)
+        Duration.ofSeconds(5),
+        hardwareProfileId = "test-hardware",
+        hasPhysicalActuators = true,
+        availableSensorIds = setOf("imu-primary", "range-primary")
     )
     private val safeCommands = mutableListOf<SafeStateCommand>()
     private val accessController = HumanAccessController(
@@ -86,6 +89,10 @@ class SafetyCoreTest {
             InMemorySequenceReplayGuard(),
             digitalAccessController,
             SafeStateSink { safeCommands += it }
+        )
+        assertEquals(
+            DenialReason.UNSUPPORTED_HARDWARE_CAPABILITY,
+            assertIs<SafetyDecision.Denied>(digitalEvaluator.evaluate(envelope(1), now)).reason
         )
         val digitalEvidence = SafetyEvidenceSnapshot("digital-evidence", now.minusSeconds(1), true, true, emptyList())
         val digitalEnvelope = envelope(
@@ -181,6 +188,14 @@ class SafetyCoreTest {
         assertEquals(
             DenialReason.FORBIDDEN_SELF_REPLICATION_OR_RULE_MODIFICATION,
             assertIs<SafetyDecision.Denied>(evaluator.evaluate(ruleMutation, now)).reason
+        )
+    }
+
+    @Test fun actionKindCannotBeReclassifiedIntoAWeakerScope() {
+        val mismatched = envelope(0, action = ActionKind.MOVE, scope = ActionScope.COMMUNICATIONAL)
+        assertEquals(
+            DenialReason.INVALID_ACTION_SCOPE,
+            assertIs<SafetyDecision.Denied>(evaluator.evaluate(mismatched, now)).reason
         )
     }
 
