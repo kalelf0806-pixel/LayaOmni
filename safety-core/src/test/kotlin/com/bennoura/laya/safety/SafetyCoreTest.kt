@@ -110,7 +110,8 @@ class SafetyCoreTest {
     }
 
     @Test fun failedCriticalSensorTriggersSafeState() {
-        val broken = validEvidence()!!.copy(sensors = validEvidence()!!.sensors.map {
+        val evidence = validEvidence()
+        val broken = evidence.copy(sensors = evidence.sensors.map {
             if (it.sensorId == "imu-primary") it.copy(condition = SensorCondition.FAILED) else it
         })
         val decision = evaluator.evaluate(envelope(0, evidence = broken), now)
