@@ -378,6 +378,59 @@ public class CognitiveSerializationTest {
     }
 
     @Test
+    public fun canonicalizesUnorderedMapsAndSetsAndRejectsTampering(): Unit {
+        val conceptFirst = CognitiveConcept(
+            labels = linkedMapOf("en" to "Water", "fr" to "Eau")
+        )
+        val conceptSecond = conceptFirst.copy(
+            labels = linkedMapOf("fr" to "Eau", "en" to "Water")
+        )
+        val conceptCodec = CanonicalCognitiveCodec("cognitive-concept", CognitiveConcept.serializer()) {
+            it.schemaVersion
+        }
+        assertEquals(conceptCodec.encode(conceptFirst).json, conceptCodec.encode(conceptSecond).json)
+
+        val id = CognitiveId.generate()
+        val evaluationFirst = ClaimEvidenceEvaluation(
+            claimId = id,
+            supportingEvidenceCount = 0,
+            contradictingEvidenceCount = 0,
+            independentSupportingSourceGroups = linkedSetOf("z-group", "a-group"),
+            independentContradictingSourceGroups = emptySet(),
+            applicableSourceAuthority = emptyList(),
+            unassessedSourceIds = emptySet(),
+            missingEvidenceIds = linkedSetOf(CognitiveId.generate(), CognitiveId.generate()),
+            missingSourceIds = emptySet(),
+            freshness = null
+        )
+        val evaluationSecond = evaluationFirst.copy(
+            independentSupportingSourceGroups = linkedSetOf("a-group", "z-group"),
+            missingEvidenceIds = evaluationFirst.missingEvidenceIds.reversed().toSet()
+        )
+        val evaluationCodec = CanonicalCognitiveCodec(
+            "claim-evidence-evaluation",
+            ClaimEvidenceEvaluation.serializer()
+        )
+        assertEquals(evaluationCodec.encode(evaluationFirst).json, evaluationCodec.encode(evaluationSecond).json)
+
+        val claim = CognitiveClaim(
+            statement = "Integrity test",
+            domain = "test",
+            status = EpistemicStatus.HYPOTHESIS,
+            evidence = emptyList(),
+            recordedAt = now
+        )
+        val claimCodec = CanonicalCognitiveCodec("cognitive-claim", CognitiveClaim.serializer()) {
+            it.schemaVersion
+        }
+        val encoded = claimCodec.encode(claim)
+        val changedDigest = encoded.json.replace(encoded.sha256, "0".repeat(64))
+        assertFailsWith<SerializationException> { claimCodec.decode(changedDigest) }
+        val unknownEnvelopeField = encoded.json.replaceFirst("{", "{\"unexpected\":1,")
+        assertFailsWith<SerializationException> { claimCodec.decode(unknownEnvelopeField) }
+    }
+
+    @Test
     public fun fingerprintChangesWhenPayloadChanges(): Unit {
         val first = CognitiveClaim(
             statement = "A",
