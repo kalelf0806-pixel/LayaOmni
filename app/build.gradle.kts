@@ -38,6 +38,7 @@ android {
     buildFeatures { compose = true }
     lint {
         abortOnError = true
+        warningsAsErrors = true
         checkReleaseBuilds = true
     }
     packaging {
