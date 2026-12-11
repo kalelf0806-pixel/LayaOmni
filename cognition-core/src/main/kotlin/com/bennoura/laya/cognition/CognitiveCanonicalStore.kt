@@ -388,7 +388,7 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             require(working.records.keys.any { it.recordId == revision.subjectId }) {
                 "A revision cannot be appended without its canonical subject record"
             }
-            val history = readAll(codec).filter { it.subjectId == revision.subjectId }
+            val history = revisionHistory(setOf(revision.subjectId))
                 .sortedBy { it.revisionNumber }
             if (revision.revisionNumber == 1) {
                 require(history.isEmpty()) { "The first revision already exists for this subject" }
@@ -419,8 +419,7 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             accessController.requireAuthorized(CanonicalStoreAction.ERASE)
             val idsToErase = ownedRecordIds + subjectId
             val revisionCodec = CanonicalCognitiveCodecs.forRevision()
-            val revisionHistory = readAll(revisionCodec)
-                .filter { it.subjectId in idsToErase }
+            val revisionHistory = revisionHistory(idsToErase)
                 .map { it.id }
                 .toSet()
             val keysToErase = working.records.keys.filter { key ->
@@ -437,6 +436,24 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
                 invalidatedProjectionCount = invalidationIds.size,
                 auditId = auditId
             )
+        }
+
+        private fun revisionHistory(subjectIds: Set<CognitiveId>): List<CognitiveRevision> {
+            val codec = CanonicalCognitiveCodecs.forRevision()
+            return working.records.entries
+                .filter { it.key.objectType == codec.objectType }
+                .map { (key, json) ->
+                    try {
+                        codecs.verify(key, json)
+                        codec.decode(json)
+                    } catch (failure: Throwable) {
+                        throw CanonicalStoreIntegrityException(
+                            "Canonical revision record failed integrity decoding for $key",
+                            failure
+                        )
+                    }
+                }
+                .filter { it.subjectId in subjectIds }
         }
 
         override fun pendingProjectionInvalidations(): Set<ProjectionInvalidation> {
