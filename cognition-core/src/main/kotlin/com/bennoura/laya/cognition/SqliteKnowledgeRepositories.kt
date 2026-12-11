@@ -363,28 +363,28 @@ public class SqliteRomeRepository(
             row.executive?.takeIf(String::isNotBlank)?.let { "Emploi cadre : " + it },
             (dbKnowledge.map { it.label } + competencyJson.knowledge)
                 .distinct().takeIf { it.isNotEmpty() }
-                ?.let { "Savoirs associés : " + it.joinToString("; ") }
+                ?.let { config.knowledgeMetadataPrefix + " " + it.joinToString("; ") }
         )
         val conceptDefinition = listOf(
             row.definition.orEmpty(), metadata.joinToString("\n"),
             "Appellations : " + appellations.joinToString("; "),
             "Secteurs : " + sectors.joinToString("; "), "Mobilités : " + mobility.joinToString("; ")
         ).filter(String::isNotBlank).joinToString("\n")
-        val conceptId = stableId("rome:v463:occupation:" + code)
+        val conceptId = stableId("rome:" + config.taxonomyVersion + ":occupation:" + code)
         val labels = linkedMapOf(config.languageTag to row.label)
         appellations.filter(String::isNotBlank).distinct().forEachIndexed { index, label ->
             labels[config.languageTag + "-x-rome-" + index] = label
         }
         val concept = CognitiveConcept(
             id = conceptId, labels = labels, definitions = mapOf(config.languageTag to conceptDefinition),
-            externalUris = mapOf("rome" to "urn:rome:v463:occupation:" + code)
+            externalUris = mapOf("rome" to "urn:rome:" + config.taxonomyVersion + ":occupation:" + code)
         )
 
         val risks = contextJson.risks
         val resources = competencyJson.resources
         val competencies = skills.map { skill ->
             RomeDraftCompetencyFactory.create(
-                id = stableId("rome:v463:competency:" + code + ":" + skill.id),
+                id = stableId("rome:" + config.taxonomyVersion + ":competency:" + code + ":" + skill.id),
                 name = skill.label,
                 domain = "ROME:" + code,
                 description = skill.definition?.takeIf(String::isNotBlank) ?: skill.label,
