@@ -77,6 +77,7 @@ class SqliteKnowledgeRepositoriesTest {
         assertEquals(listOf(CompetencyTestOutcome.NOT_RUN), competency.validationTests.map { it.outcome })
         assertTrue(competency.conceptIds.contains(first.concept.id))
         assertTrue(competency.preconditions.contains("Atelier informatique"))
+        assertTrue(competency.preconditions.contains("lieu"))
         assertTrue(competency.requiredResources.contains("Environnement de développement"))
         assertTrue(competency.risks.contains("Erreur de configuration pouvant exposer des données"))
 
@@ -158,7 +159,7 @@ class SqliteKnowledgeRepositoriesTest {
                 'Conçoit et développe des applications.', 'Formation informatique',
                 'Sobriété numérique', 'Outils numériques', 'Sans objet', 'non', 'oui',
                 '{"competences":[{"code_ogr":42,"libelle":"Programmer une application"}],"savoirs":[{"code_ogr":7}],"ressources":[{"libelle":"Environnement de développement"}]}',
-                '{"contextes":[{"libelle":"Atelier informatique"}],"risques":[{"libelle":"Erreur de configuration pouvant exposer des données"}]}',
+                '{"contextes":[{"code_ogr":1,"libelle":"Atelier informatique"}],"risques":[{"libelle":"Erreur de configuration pouvant exposer des données"}]}',
                 '[{"libelle":"Numérique"}]', '[{"libelle":"Architecture logicielle"}]'
             )""")
             statement.execute("""INSERT INTO appellations VALUES
