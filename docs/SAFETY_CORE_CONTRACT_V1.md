@@ -22,7 +22,7 @@ Les bornes physiques sont finies, positives ou nulles et comparées à une polit
 ## Gouvernance humaine
 Les quatre familles de facteurs sont modélisées. Le réarmement et les opérations protégées exigent présence locale, au moins trois familles distinctes sur quatre et une vérification locale de l'autorité racine ou d'un délégué disposant du droit précis demandé. L'adaptateur d'autorité doit également valider l'indépendance réelle des facteurs. L'arrêt physique d'urgence est accepté sans authentification et fait passer l'état en `EMERGENCY_STOPPED`. Le réveil distant retourne toujours faux.
 
-La récupération Shamir est représentée par un contrat d'adaptateur hors ligne 2-parmi-3. Le noyau vérifie le nombre de parts distinctes et délègue la vérification cryptographique réelle à un adaptateur. Le résultat est uniquement une autorité limitée de réenrôlement ; il ne réarme pas le système et ne restaure pas l'autorité racine complète.
+La récupération Shamir est représentée par un contrat d'adaptateur hors ligne 2-parmi-3. Le noyau vérifie le nombre de parts distinctes et délègue la vérification cryptographique réelle à un adaptateur. Les emplacements de partage sont bornés à 0, 1 et 2, avec zéro accepté comme index de protocole. Le résultat est uniquement une autorité limitée de réenrôlement ; il ne réarme pas le système et ne restaure pas l'autorité racine complète. Les preuves MFA sont horodatées et le vérificateur local contrôle leur validité au moment de l'opération.
 
 ## Limites de sécurité
 Les tests utilisent des vérificateurs synthétiques. Une implémentation réelle exige notamment :
