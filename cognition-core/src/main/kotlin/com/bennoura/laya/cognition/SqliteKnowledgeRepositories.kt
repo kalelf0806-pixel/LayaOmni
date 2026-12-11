@@ -77,7 +77,7 @@ public class SqliteReadOnlyDatabase(private val port: SqliteReadOnlyQueryPort) :
             require(absolute.toFile().isFile) { "SQLite database does not exist: " + absolute }
             val connection = DriverManager.getConnection("jdbc:sqlite:file:" + absolute + "?mode=ro")
             return try {
-                SqliteReadOnlyDatabase(JdbcSqliteReadOnlyQueryPort(connection, closeConnection = true))
+                SqliteReadOnlyDatabase(JdbcSqliteReadOnlyQueryPort(connection, closeConnection = true, config = config))
             } catch (failure: Throwable) {
                 connection.close()
                 throw failure
@@ -295,7 +295,7 @@ public class SqliteRomeRepository(
 
     public fun occupationByCode(codeRome: String, importedAt: Instant): RomeImportedOccupation? {
         val code = codeRome.trim().uppercase(Locale.ROOT)
-        if (!code.matches(Regex("[A-Z][0-9]{4,5}"))) return null
+        if (!config.occupationCodePattern.matches(code)) return null
         val row = database.queryOne(
             """SELECT code_rome, libelle, definition, acces_metier, transition_eco, transition_num,
                transition_demo, emploi_reglemente, emploi_cadre, competences_json, contextes_json,
@@ -351,12 +351,12 @@ public class SqliteRomeRepository(
             "Secteurs : " + sectors.joinToString("; "), "Mobilités : " + mobility.joinToString("; ")
         ).filter(String::isNotBlank).joinToString("\n")
         val conceptId = stableId("rome:v463:occupation:" + code)
-        val labels = linkedMapOf("fr" to row.label)
+        val labels = linkedMapOf(config.languageTag to row.label)
         appellations.filter(String::isNotBlank).distinct().forEachIndexed { index, label ->
-            labels["fr-x-rome-" + index] = label
+            labels[config.languageTag + "-x-rome-" + index] = label
         }
         val concept = CognitiveConcept(
-            id = conceptId, labels = labels, definitions = mapOf("fr" to conceptDefinition),
+            id = conceptId, labels = labels, definitions = mapOf(config.languageTag to conceptDefinition),
             externalUris = mapOf("rome" to "urn:rome:v463:occupation:" + code)
         )
 
@@ -385,7 +385,7 @@ public class SqliteRomeRepository(
 
     public fun search(query: String, limit: Int = config.defaultSearchLimit): List<RomeSearchHit> {
         require(limit in 1..config.maximumSearchLimit)
-        val matches = SafeFts5Query.candidates(query)
+        val matches = SafeFts5Query.candidates(query, config.maximumFtsTerms)
         if (matches.isEmpty()) return emptyList()
         for (match in matches) {
             val rows = database.query(
