@@ -40,3 +40,5 @@ jobs:
 
       - name: Run platform-independent cognitive and safety tests
         run: gradle :cognition-core:test :safety-core:test --no-daemon --stacktrace
+
+# Safety-core remains a pure JVM module; this workflow runs both independent test suites.
