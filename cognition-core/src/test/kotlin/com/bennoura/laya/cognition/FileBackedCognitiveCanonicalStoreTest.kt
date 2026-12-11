@@ -108,6 +108,34 @@ class FileBackedCognitiveCanonicalStoreTest {
         )
     }
 
+
+    @Test
+    fun anonymousErasureAuditAndProjectionInvalidationsSurviveRestartWithoutPayloadLeakage() {
+        val directory = Files.createTempDirectory("laya-canonical-erasure")
+        val path = directory.resolve("canonical.store")
+        val access = CanonicalStoreAccessController { }
+        val store = FileBackedCognitiveCanonicalStore(path, registry(), access)
+        val sensitive = claim("PRIVATE CONTENT MUST BE ERASED")
+        store.transaction { put(sensitive.id, codec, sensitive) }
+        store.transaction {
+            erase(
+                subjectId = sensitive.id,
+                ownedRecordIds = emptySet(),
+                erasedAt = now.plusSeconds(10),
+                reason = CanonicalErasureReason.USER_REQUEST
+            )
+        }
+
+        val reopened = FileBackedCognitiveCanonicalStore(path, registry(), access)
+        val backup = reopened.exportBackup(now.plusSeconds(11))
+        assertTrue(backup.records.isEmpty())
+        assertTrue(backup.invalidations.any { it.subjectId == sensitive.id })
+        assertEquals(1, backup.auditEntries.size)
+        assertEquals(CanonicalErasureReason.USER_REQUEST, backup.auditEntries.single().reason)
+        assertFalse(backup.auditEntries.toString().contains("PRIVATE CONTENT"))
+        assertFalse(backup.toString().contains("PRIVATE CONTENT"))
+    }
+
     @Test
     fun deniedWriteDoesNotCreateOrChangeDurableStore() {
         val dir = Files.createTempDirectory("laya-canonical-denied")
