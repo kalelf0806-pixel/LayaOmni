@@ -12,16 +12,31 @@ internal object DelimitedTextParser {
         val fields = mutableListOf<String>()
         val field = StringBuilder()
         var quoted = false
+        var afterClosingQuote = false
         var index = 0
         while (index < line.length) {
             val character = line[index]
             when {
-                character == '"' && quoted && index + 1 < line.length && line[index + 1] == '"' -> {
+                quoted && character == '"' && index + 1 < line.length && line[index + 1] == '"' -> {
                     field.append('"')
                     index++
                 }
-                character == '"' -> quoted = !quoted
-                character == delimiter && !quoted -> {
+                quoted && character == '"' -> {
+                    quoted = false
+                    afterClosingQuote = true
+                }
+                quoted -> field.append(character)
+                afterClosingQuote && character == delimiter -> {
+                    fields += field.toString()
+                    field.setLength(0)
+                    afterClosingQuote = false
+                }
+                afterClosingQuote -> error("Unexpected character after a quoted delimited field")
+                character == '"' -> {
+                    require(field.isEmpty()) { "Quote must begin at the start of a delimited field" }
+                    quoted = true
+                }
+                character == delimiter -> {
                     fields += field.toString()
                     field.setLength(0)
                 }
