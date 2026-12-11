@@ -1,5 +1,7 @@
 package com.bennoura.laya.cognition
 
+import java.util.concurrent.atomic.AtomicBoolean
+
 
 /** Immutable snapshot of rows consumed by one lazy Lexique stream. */
 public data class LexiqueV4ImportReport(
@@ -29,10 +31,9 @@ public class LexiqueV4StreamingImporter(
         var imported = 0L
         var empty = 0L
         var malformed = 0L
-        var started = false
+        val started = AtomicBoolean(false)
         val records = sequence {
-            check(!started) { "A Lexique import stream can only be consumed once" }
-            started = true
+            check(started.compareAndSet(false, true)) { "A Lexique import stream can only be consumed once" }
             val iterator = lines.iterator()
             if (!iterator.hasNext()) return@sequence
             val headerLine = iterator.next()
