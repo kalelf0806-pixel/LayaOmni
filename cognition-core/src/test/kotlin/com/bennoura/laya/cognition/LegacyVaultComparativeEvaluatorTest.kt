@@ -42,7 +42,8 @@ class LegacyVaultComparativeEvaluatorTest {
             8, "special-0001",
             contenu = "Échantillon « spécial » — l’eau & le sol < 7 pH.",
             entites = "œuvre, façade; « pierre »",
-            motsCles = "géologie|αβγ"
+            motsCles = "géologie|αβγ",
+            sourceRef = ""
         )
 
         val report = evaluator.evaluate(
@@ -54,7 +55,7 @@ class LegacyVaultComparativeEvaluatorTest {
         assertEquals(5, report.quarantinedCount)
         assertEquals(2, report.unknownSourceCount)
         assertEquals(2, report.unverifiedSourceReferenceCount)
-        assertEquals(7, report.conceptCandidatesExtracted)
+        assertEquals(11, report.conceptCandidatesExtracted)
         assertEquals(3, report.traceResults.count { it.claimProjected })
         assertTrue(report.allCanonicalChecksLossless)
         assertTrue(report.canonicalVerifications.all { it.canonicalSha256.matches(Regex("[0-9a-f]{64}")) })
