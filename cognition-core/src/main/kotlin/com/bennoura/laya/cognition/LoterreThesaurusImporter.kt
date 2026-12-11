@@ -38,7 +38,10 @@ public data class LoterreMetadataEntry(
     public val labels: List<LoterreLiteral> = emptyList()
 ) {
     init {
-        require(uri == null || runCatching { URI.create(uri).isAbsolute }.getOrDefault(false)) {
+        require(uri == null || runCatching {
+            val parsed = URI.create(uri)
+            parsed.isAbsolute && !parsed.scheme.isNullOrBlank()
+        }.getOrDefault(false)) {
             "Loterre metadata URI must be absolute when present"
         }
         require(labels.none { it.kind != LoterreLiteralKind.GENERIC_LABEL }) {
@@ -362,8 +365,10 @@ public class LoterreThesaurusImporter(
             }
             is JsonObject -> {
                 val uri = firstString(element, URI_KEYS)
-                val labels = flattenLiterals(element, LoterreLiteralKind.GENERIC_LABEL)
-                    .distinct()
+                val labels = (
+                    flattenLiterals(element, LoterreLiteralKind.GENERIC_LABEL) +
+                        literals(element, METADATA_LABEL_KEYS, LoterreLiteralKind.GENERIC_LABEL)
+                    ).distinct()
                     .sortedWith(compareBy<LoterreLiteral> { it.language }.thenBy { it.value })
                 if (uri == null && labels.isEmpty()) {
                     throw LoterreImportException("Unsupported Loterre metadata object; expected URI or language-tagged label")
@@ -455,6 +460,10 @@ public class LoterreThesaurusImporter(
             "skos:hiddenLabel", "hiddenLabel", "http://www.w3.org/2004/02/skos/core#hiddenLabel"
         )
         val GENERIC_LABEL_KEYS: List<String> = listOf("labels", "label", "rdfs:label")
+        val METADATA_LABEL_KEYS: List<String> = listOf(
+            "skos:prefLabel", "prefLabel", "label", "rdfs:label",
+            "http://www.w3.org/2004/02/skos/core#prefLabel"
+        )
         val DEFINITION_KEYS: List<String> = listOf(
             "skos:definition", "definition", "definitions",
             "http://www.w3.org/2004/02/skos/core#definition"
