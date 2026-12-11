@@ -1,5 +1,7 @@
 package com.bennoura.laya.cognition
 
+import kotlinx.serialization.Serializable
+
 import java.time.Instant
 
 /**
@@ -7,6 +9,7 @@ import java.time.Instant
  * A new revision points to the preceding revision; prior revisions are never
  * rewritten by this model.
  */
+@Serializable
 public enum class RevisionChangeKind {
     CREATED,
     UPDATED,
@@ -15,6 +18,7 @@ public enum class RevisionChangeKind {
     INVALIDATED
 }
 
+@Serializable
 public data class CognitiveRevision(
     val id: CognitiveId = CognitiveId.generate(),
     val subjectId: CognitiveId,
@@ -46,6 +50,7 @@ public data class CognitiveRevision(
     }
 }
 
+@Serializable
 public enum class CompetencyApprovalStatus {
     DRAFT,
     UNDER_REVIEW,
@@ -53,6 +58,7 @@ public enum class CompetencyApprovalStatus {
     REVOKED
 }
 
+@Serializable
 public enum class CompetencyTestOutcome {
     NOT_RUN,
     PASSED,
@@ -60,6 +66,7 @@ public enum class CompetencyTestOutcome {
     INCONCLUSIVE
 }
 
+@Serializable
 public data class CompetencyValidationTest(
     val name: String,
     val description: String,
@@ -82,6 +89,7 @@ public data class CompetencyValidationTest(
 }
 
 /** A versioned method or capability, not an automatic authorization to execute it. */
+@Serializable
 public data class CognitiveCompetency(
     val id: CognitiveId = CognitiveId.generate(),
     val name: String,
@@ -122,6 +130,7 @@ public data class CognitiveCompetency(
     }
 }
 
+@Serializable
 public data class ObjectiveCriterion(
     val name: String,
     val description: String,
@@ -134,6 +143,7 @@ public data class ObjectiveCriterion(
     }
 }
 
+@Serializable
 public enum class ObjectiveStatus {
     PROPOSED,
     ACTIVE,
@@ -144,6 +154,7 @@ public enum class ObjectiveStatus {
 }
 
 /** A desired result and its explicit, reviewable success conditions. */
+@Serializable
 public data class CognitiveObjective(
     val id: CognitiveId = CognitiveId.generate(),
     val statement: String,
@@ -167,6 +178,7 @@ public data class CognitiveObjective(
     }
 }
 
+@Serializable
 public enum class IntentionStatus {
     PENDING,
     ACTIVE,
@@ -179,6 +191,7 @@ public enum class IntentionStatus {
  * A prospective record only. It does not create a timer, job, notification,
  * background worker or implicit execution request.
  */
+@Serializable
 public data class CognitiveIntention(
     val id: CognitiveId = CognitiveId.generate(),
     val objectiveId: CognitiveId? = null,
