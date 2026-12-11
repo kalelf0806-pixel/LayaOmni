@@ -13,6 +13,7 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(kotlin("test-junit5"))
     testRuntimeOnly(libs.junit.jupiter.engine)
+    testRuntimeOnly("org.xerial:sqlite-jdbc:3.47.1.0")
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
