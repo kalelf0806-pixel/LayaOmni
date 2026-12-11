@@ -6,6 +6,7 @@ on:
       - main
       - cognitive-memory-audit-v1
     paths:
+      - "app/**"
       - "cognition-core/**"
       - "safety-core/**"
       - "gradle/**"
@@ -38,8 +39,15 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
+      - name: Setup Android SDK when available
+        uses: android-actions/setup-android@v3
+
       - name: Run platform-independent cognitive and safety tests
         run: gradle :cognition-core:test :safety-core:test --no-daemon --stacktrace
+
+      - name: Run app JVM unit tests when Android SDK is available
+        if: env.ANDROID_HOME != ''
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
 # Safety-core remains a pure JVM module; this workflow runs both independent test suites.
 # Production anti-replay and authentication adapters are platform-owned and tested separately.
