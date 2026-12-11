@@ -155,19 +155,16 @@ public class LegacyVaultComparativeEvaluator(
         val groups = traces.groupBy { it.traceId }
         val blockedRowIds = mutableSetOf<Long>()
         val duplicateRowIds = mutableSetOf<Long>()
+        val exactDuplicateGroups = mutableMapOf<Long, List<LegacyMemoryTraceInput>>()
 
         groups.forEach { (traceId, group) ->
             if (group.size > 1) {
                 val semanticRows = group.map { it.copy(rowId = 0L) }.distinct()
                 if (semanticRows.size == 1) {
-                    group.drop(1).forEach { duplicate ->
-                        duplicateRowIds.add(duplicate.rowId)
-                        quarantined += CorruptOrEmptyRecordQuarantine.quarantine(
-                            duplicate,
-                            LegacyQuarantineCategory.EXACT_DUPLICATE,
-                            "Duplicate traceId '$traceId' has identical legacy content and metadata; rowId differs only as storage identity."
-                        )
-                    }
+                    // Defer duplicate classification until the representative has
+                    // passed projection and canonical verification.
+                    exactDuplicateGroups[group.first().rowId] = group.drop(1)
+                    group.drop(1).forEach { duplicateRowIds.add(it.rowId) }
                 } else {
                     group.forEach { collision ->
                         blockedRowIds.add(collision.rowId)
@@ -181,11 +178,29 @@ public class LegacyVaultComparativeEvaluator(
             }
         }
 
+        fun quarantineExactCopies(
+            representative: LegacyMemoryTraceInput,
+            category: LegacyQuarantineCategory?,
+            diagnostic: String
+        ) {
+            exactDuplicateGroups[representative.rowId].orEmpty().forEach { copy ->
+                val inheritedCategory = category ?: LegacyQuarantineCategory.EXACT_DUPLICATE
+                val inheritedDiagnostic = if (category == null) {
+                    "Exact duplicate of legacy row ${representative.rowId}; representative passed projection and canonical verification."
+                } else {
+                    "Duplicate of legacy row ${representative.rowId} inherits ${inheritedCategory.name}: $diagnostic"
+                }
+                quarantined += CorruptOrEmptyRecordQuarantine.quarantine(
+                    copy, inheritedCategory, inheritedDiagnostic
+                )
+                results += LegacyTraceComparativeResult(
+                    copy.traceId, copy.rowId, false, null, 0, emptyList()
+                )
+            }
+        }
+
         traces.forEach { trace ->
             if (trace.rowId in blockedRowIds || trace.rowId in duplicateRowIds) {
-                results += LegacyTraceComparativeResult(
-                    trace.traceId, trace.rowId, false, null, 0, emptyList()
-                )
                 return@forEach
             }
 
@@ -198,20 +213,21 @@ public class LegacyVaultComparativeEvaluator(
                 } else {
                     LegacyQuarantineCategory.CORRUPT_ENCODING
                 }
-                quarantined += CorruptOrEmptyRecordQuarantine.quarantine(
-                    trace, category,
+                val diagnostic =
                     "Legacy projection rejected: ${failure::class.java.simpleName}: ${failure.message ?: "no diagnostic"}"
-                )
+                quarantined += CorruptOrEmptyRecordQuarantine.quarantine(trace, category, diagnostic)
+                quarantineExactCopies(trace, category, diagnostic)
                 results += LegacyTraceComparativeResult(
                     trace.traceId, trace.rowId, false, null, 0, emptyList()
                 )
                 return@forEach
             } catch (failure: RuntimeException) {
-                quarantined += CorruptOrEmptyRecordQuarantine.quarantine(
-                    trace,
-                    LegacyQuarantineCategory.CORRUPT_ENCODING,
+                val diagnostic =
                     "Unexpected projection failure: ${failure::class.java.simpleName}: ${failure.message ?: "no diagnostic"}"
+                quarantined += CorruptOrEmptyRecordQuarantine.quarantine(
+                    trace, LegacyQuarantineCategory.CORRUPT_ENCODING, diagnostic
                 )
+                quarantineExactCopies(trace, LegacyQuarantineCategory.CORRUPT_ENCODING, diagnostic)
                 results += LegacyTraceComparativeResult(
                     trace.traceId, trace.rowId, false, null, 0, emptyList()
                 )
@@ -224,11 +240,13 @@ public class LegacyVaultComparativeEvaluator(
                 LegacySourceAssessment.UNVERIFIED_LEGACY_REFERENCE -> unverifiedSources++
             }
 
+            var rowAnomaly: LegacyQuarantineCategory? = null
+            var rowAnomalyDiagnostic = ""
             if (trace.contenu.isBlank()) {
+                rowAnomaly = LegacyQuarantineCategory.EMPTY_CONTENT
+                rowAnomalyDiagnostic = "Legacy contenu is blank; no CognitiveClaim can be projected."
                 quarantined += CorruptOrEmptyRecordQuarantine.quarantine(
-                    trace,
-                    LegacyQuarantineCategory.EMPTY_CONTENT,
-                    "Legacy contenu is blank; no CognitiveClaim can be projected."
+                    trace, rowAnomaly, rowAnomalyDiagnostic
                 )
             }
 
@@ -289,10 +307,11 @@ public class LegacyVaultComparativeEvaluator(
                     }
                 }
             } catch (failure: RuntimeException) {
-                quarantined += CorruptOrEmptyRecordQuarantine.quarantine(
-                    trace,
-                    LegacyQuarantineCategory.CORRUPT_ENCODING,
+                rowAnomaly = LegacyQuarantineCategory.CORRUPT_ENCODING
+                rowAnomalyDiagnostic =
                     "Canonical encoding or integrity verification failed: ${failure::class.java.simpleName}: ${failure.message ?: "no diagnostic"}"
+                quarantined += CorruptOrEmptyRecordQuarantine.quarantine(
+                    trace, rowAnomaly, rowAnomalyDiagnostic
                 )
                 // A partially checked row is not counted as a valid projection.
                 claimsProjected -= if (rowVerifications.any { it.objectType == "cognitive-claim" }) 1 else 0
@@ -300,6 +319,7 @@ public class LegacyVaultComparativeEvaluator(
             }
 
             verifications += rowVerifications
+            quarantineExactCopies(trace, rowAnomaly, rowAnomalyDiagnostic)
             results += LegacyTraceComparativeResult(
                 legacyTraceId = trace.traceId,
                 legacyRowId = trace.rowId,
