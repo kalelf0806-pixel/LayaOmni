@@ -13,6 +13,17 @@ internal object RomeDraftCompetencyFactory {
     private const val VALIDATION_EXPECTED_RESULT =
         "Validation humaine explicite et vérification indépendante des contraintes de sûreté."
 
+    fun enforceDraft(competency: CognitiveCompetency): CognitiveCompetency =
+        competency.copy(
+            approvalStatus = CompetencyApprovalStatus.DRAFT,
+            validationTests = competency.validationTests.map { test ->
+                test.copy(outcome = CompetencyTestOutcome.NOT_RUN, lastRunAt = null)
+            }
+        )
+
+    fun enforceDraft(occupation: RomeImportedOccupation): RomeImportedOccupation =
+        occupation.copy(competencies = occupation.competencies.map(::enforceDraft))
+
     fun create(
         id: CognitiveId,
         name: String,
