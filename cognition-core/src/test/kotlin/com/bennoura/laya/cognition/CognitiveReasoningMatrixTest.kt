@@ -24,10 +24,48 @@ class CognitiveReasoningMatrixTest {
         val result = CognitiveInquiryEvaluator.assess(frame)
 
         assertEquals(3, result.populatedAxes.size)
+        assertEquals(InquiryAxisStatus.UNKNOWN, result.axisStatuses[InquiryAxis.WHO])
+        assertEquals(InquiryAxisStatus.POPULATED, result.axisStatuses[InquiryAxis.WHAT])
         assertEquals(13, result.missingAxes.size)
         assertEquals(setOf(InquiryAxis.WITH_WHAT_MEANS), result.blockingAxes)
         assertFalse(result.readyForDecision)
         assertEquals(16, InquiryAxis.entries.size)
+    }
+
+
+    @Test
+    fun quantityAxisRequiresARealMeasurementWithUnit() {
+        val frame = CognitiveInquiryFrame(
+            answers = mapOf(InquiryAxis.QUANTITY_MEASURE to InquiryAnswer("Temperature is high")),
+            criticalAxes = setOf(InquiryAxis.QUANTITY_MEASURE)
+        )
+        val result = CognitiveInquiryEvaluator.assess(frame)
+        assertEquals(InquiryAxisStatus.UNKNOWN, result.axisStatuses[InquiryAxis.QUANTITY_MEASURE])
+        assertEquals(setOf(InquiryAxis.QUANTITY_MEASURE), result.blockingAxes)
+    }
+
+    @Test
+    fun aggregateMatrixKeepsAllSixTypedDomainsTogetherWithoutImplicitEvaluation() {
+        val frame = CognitiveInquiryFrame(answers = mapOf(InquiryAxis.WHAT to InquiryAnswer("Inspect actuator")))
+        val matrix = CognitiveReasoningMatrix(
+            inquiryFrame = frame,
+            logicalGates = mapOf("safe-to-inspect" to LogicalGateExpression.literal(BelnapTruthValue.TRUE)),
+            spatialConstraints = listOf(SpatialConstraint("tool", SpatialRelationKind.NEXT_TO, "actuator", "world", 0.01)),
+            mathComparisons = mapOf("temperature" to MathComparisonRequest(
+                "temperature", MathComparisonOperator.LTE, 40.0, 50.0
+            )),
+            sensorSeries = mapOf("temperature" to listOf(
+                SensorSeriesPoint(Instant.parse("2026-01-01T00:00:00Z"), 40.0)
+            )),
+            diagnosticMatrices = mapOf("thermistor" to DiagnosticConfusionMatrix(8, 9, 1, 2, "thermistor")),
+            lexicalEtymologies = listOf(LexicalEtymologyRecord("mesure", "fr", LexicalRootKind.LATIN))
+        )
+        assertEquals(1, matrix.logicalGates.size)
+        assertEquals(1, matrix.spatialConstraints.size)
+        assertEquals("temperature", matrix.mathComparisons.getValue("temperature").requestId)
+        assertEquals(1, matrix.sensorSeries.getValue("temperature").size)
+        assertEquals(1, matrix.diagnosticMatrices.size)
+        assertEquals("mesure", matrix.lexicalEtymologies.single().lemma)
     }
 
     @Test
