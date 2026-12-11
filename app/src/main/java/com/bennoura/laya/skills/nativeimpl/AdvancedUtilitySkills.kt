@@ -370,7 +370,7 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
                     val q = opIntent.query.ifBlank { opIntent.path }.trim().lowercase()
                     val tokens = q.split(Regex("\\s+")).filter { it.length >= 2 }
                     val matches = root.walkTopDown()
-                        .filter { it.isFile && !it.parentFile.name.equals("Temp", true) }
+                        .filter { it.isFile && it.parentFile?.name?.equals("Temp", true) != true }
                         .filter { opIntent.includeChat || !it.relativeTo(root).path.startsWith("Chat" + File.separator) }
                         .mapNotNull { f ->
                             val rel = f.relativeTo(root).path.lowercase()
