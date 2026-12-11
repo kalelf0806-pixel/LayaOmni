@@ -5,6 +5,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -21,6 +22,17 @@ class ConversationalPrefilterAndResolverTest {
         )
         assertFalse(result.lemmas.any { it in LexicalTokenPolicy.intentionWords })
         assertTrue(result.spatialAndQuantitativeConstraints.any { it.primitiveId == "ABOVE" })
+    }
+
+    @Test
+    fun prefilterRejectsOversizedInputBeforeTokenization() {
+        val engine = ConversationalPrefilterEngine(
+            SqliteLexiconRepository(SqliteReadOnlyDatabase(FixturePort())),
+            PrefilterConfig(maximumInputCharacters = 4)
+        )
+        assertFailsWith<IllegalArgumentException> {
+            engine.analyze("agriculture", emptySet(), evaluatedAt)
+        }
     }
 
     @Test
