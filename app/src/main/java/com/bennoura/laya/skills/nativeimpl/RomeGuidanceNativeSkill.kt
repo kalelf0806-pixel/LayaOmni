@@ -14,17 +14,28 @@ class RomeGuidanceNativeSkill(
 ) : NativeSkill {
     override val id: String = "rome_guidance"
 
+    @Volatile
+    var lastLoadError: String? = null
+        private set
+
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult = executeQuery(input)
 
     /** Query entry point kept independent of Android app services for deterministic tests. */
     suspend fun executeQuery(input: String): SkillResult = withContext(Dispatchers.IO) {
         if (input.isBlank()) return@withContext SkillResult.Error("Précise le métier, la compétence ou l'objectif à documenter.")
-        val resolver = knowledge.knowledgeResolver()
-            ?: return@withContext SkillResult.Markdown(
+        var resolver = knowledge.knowledgeResolver()
+        if (resolver == null) {
+            knowledge.ensureLoaded()
+            resolver = knowledge.knowledgeResolver()
+        }
+        if (resolver == null) {
+            lastLoadError = knowledge.lastLoadError ?: "Cause de chargement des bases Lexique/ROME inconnue."
+            return@withContext SkillResult.Markdown(
                 "Guidage ROME indisponible",
-                "Les bases lexicon_fr.db et annuaire_rom.db ne sont pas toutes deux disponibles dans " +
-                    "Download/LayaOmni/Memoire/. Copie les deux fichiers puis réessaie. Aucune action n'a été exécutée."
+                "Chargement des bases Lexique/ROME impossible : $lastLoadError Aucune action n'a été exécutée."
             )
+        }
+        lastLoadError = null
         runCatching {
             val result = resolver.resolve(input, emptySet(), Instant.now())
             val plan = result.plan
@@ -78,7 +89,7 @@ class RomeGuidanceNativeSkill(
             }
         }.fold(
             onSuccess = { SkillResult.Markdown("Guidage ROME — documentaire uniquement", it) },
-            onFailure = { SkillResult.Error("Consultation ROME/Lexique impossible : ${it.message ?: "erreur inconnue"}") }
+            onFailure = { SkillResult.Error("Consultation ROME/Lexique impossible : \${it.message ?: "erreur inconnue"}") }
         )
     }
 }
