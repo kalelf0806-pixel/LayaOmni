@@ -60,7 +60,7 @@ class LegacyMemoryTraceMapperTest {
 
         assertEquals(first.claim?.id, second.claim?.id)
         assertEquals(first.source?.id, second.source?.id)
-        assertEquals(first.temporal.subjectId, second.temporal.subjectId)
+        assertEquals(first.temporal?.subjectId, second.temporal?.subjectId)
         assertEquals(first.concepts.map { it.concept.id }, second.concepts.map { it.concept.id })
         assertTrue(first.claim?.id?.value?.let { it.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")) } == true)
     }
@@ -90,11 +90,12 @@ class LegacyMemoryTraceMapperTest {
     fun legacyLocalTimestampUsesInjectedZoneAndDoesNotInventEventOrVerificationTimes() {
         val result = mapper.map(trace(createdAt = "2026-01-15 11:30"))
 
-        assertEquals(Instant.parse("2026-01-15T10:30:00Z"), result.temporal.recordedAt)
-        assertNull(result.temporal.occurredAt)
-        assertNull(result.temporal.acquiredAt)
-        assertNull(result.temporal.lastVerifiedAt)
-        assertEquals(result.temporal.recordedAt, result.claim?.recordedAt)
+        val temporal = assertNotNull(result.temporal)
+        assertEquals(Instant.parse("2026-01-15T10:30:00Z"), temporal.recordedAt)
+        assertNull(temporal.occurredAt)
+        assertNull(temporal.acquiredAt)
+        assertNull(temporal.lastVerifiedAt)
+        assertEquals(temporal.recordedAt, result.claim?.recordedAt)
     }
 
     @Test
@@ -123,6 +124,15 @@ class LegacyMemoryTraceMapperTest {
         assertNull(result.claim)
         assertEquals(LegacyFieldKnowledge.ABSENT_OR_UNRECOVERABLE, result.metadata.fieldKnowledge["occurredAt"])
         assertTrue(result.metadata.warnings.any { it.contains("no CognitiveClaim") })
+    }
+
+    @Test
+    fun blankContentDoesNotCreateAnOrphanTemporalRecord() {
+        val result = mapper.map(trace(contenu = " ", sourceRef = "source://legacy/42"))
+
+        assertNull(result.claim)
+        assertNotNull(result.source)
+        assertNull(result.temporal)
     }
 
     @Test
