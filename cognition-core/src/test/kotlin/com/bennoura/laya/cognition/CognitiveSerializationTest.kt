@@ -17,6 +17,53 @@ public class CognitiveSerializationTest {
     private val now: Instant = Instant.parse("2026-12-11T00:00:00.123456789Z")
 
     @Test
+    public fun typedCanonicalCodecsCoverEveryPersistableDomainRecord(): Unit {
+        val objectTypes = setOf(
+            CanonicalCognitiveCodecs.forSource().objectType,
+            CanonicalCognitiveCodecs.forEvidence().objectType,
+            CanonicalCognitiveCodecs.forClaim().objectType,
+            CanonicalCognitiveCodecs.forInference().objectType,
+            CanonicalCognitiveCodecs.forMemoryEpisode().objectType,
+            CanonicalCognitiveCodecs.forConcept().objectType,
+            CanonicalCognitiveCodecs.forRelation().objectType,
+            CanonicalCognitiveCodecs.forRevision().objectType,
+            CanonicalCognitiveCodecs.forCompetency().objectType,
+            CanonicalCognitiveCodecs.forObjective().objectType,
+            CanonicalCognitiveCodecs.forIntention().objectType,
+            CanonicalCognitiveCodecs.forTemporalRecord().objectType
+        )
+        assertEquals(
+            setOf(
+                "cognitive-source",
+                "cognitive-evidence",
+                "cognitive-claim",
+                "cognitive-inference",
+                "memory-episode",
+                "cognitive-concept",
+                "cognitive-relation",
+                "cognitive-revision",
+                "cognitive-competency",
+                "cognitive-objective",
+                "cognitive-intention",
+                "cognitive-temporal-record"
+            ),
+            objectTypes
+        )
+
+        val claim = CognitiveClaim(
+            statement = "Version selector must be derived",
+            domain = "serialization",
+            status = EpistemicStatus.HYPOTHESIS,
+            evidence = emptyList(),
+            schemaVersion = 2,
+            recordedAt = now
+        )
+        assertFailsWith<UnsupportedSchemaVersionException> {
+            CanonicalCognitiveCodecs.forClaim().encode(claim)
+        }
+    }
+
+    @Test
     public fun cognitiveClaimRoundTripsWithNullsAndNanosecondPrecision(): Unit {
         val claim = CognitiveClaim(
             id = CognitiveId.parse("11111111-1111-4111-8111-111111111111"),
