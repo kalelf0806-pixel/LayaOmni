@@ -180,7 +180,9 @@ public object CognitiveContentFingerprint {
  * mode the documented order is cosine, then lexical, then conceptual, then stable subject ID.
  * In degraded mode the order is lexical, conceptual, then stable subject ID.
  */
-public class CognitiveHybridRetriever {
+public class CognitiveHybridRetriever(
+    private val config: CognitiveHybridRetrieverConfig = CognitiveHybridRetrieverConfig()
+) {
     public fun retrieve(
         query: String,
         documents: List<CognitiveRetrievalDocument>,
@@ -188,10 +190,12 @@ public class CognitiveHybridRetriever {
         encoderPolicy: VectorEncoderPolicy,
         embedder: CognitiveQueryEmbedder?,
         queryConceptIds: Set<CognitiveId> = emptySet(),
-        limit: Int = 20
+        limit: Int = config.defaultLimit
     ): CognitiveHybridRetrievalReport {
         require(query.isNotBlank()) { "Retrieval query must not be blank" }
-        require(limit > 0) { "Retrieval limit must be positive" }
+        require(limit in 1..config.maximumLimit) {
+            "Retrieval limit exceeds the configured maximum of " + config.maximumLimit
+        }
         require(documents.map { it.subjectId }.distinct().size == documents.size) {
             "Current retrieval documents must have unique subject IDs"
         }
