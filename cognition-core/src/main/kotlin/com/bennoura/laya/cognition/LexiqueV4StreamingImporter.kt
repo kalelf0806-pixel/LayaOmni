@@ -106,8 +106,6 @@ public class LexiqueV4StreamingImporter(
         }
     }
 
-    private fun normalizeHeader(value: String): String = DelimitedTextParser.normalizeHeader(value)
-
     private fun normalize(raw: String): String = LexicalTokenPolicy.normalize(raw)
 
     private fun rootKind(type: String, etymology: String?): LexicalRootKind {
