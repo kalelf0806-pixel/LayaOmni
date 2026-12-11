@@ -113,7 +113,7 @@ class LiveDuplexClient(
                 if (personaText.isNotBlank()) append(personaText).append("\n\n")
                 append("Date du jour : ${LocalDate.now()}.")
                 if (approvedSkills.isNotEmpty()) {
-                    append("\nTu disposes des outils LayaOmni déclarés via function calling (dont laya_files pour lire/modifier Download/LayaOmni/, weather_now, memory_save, memory_update, tiktok_studio, math_calc, etc.). Utilise-les dès que l'utilisateur demande une action réelle ou des données locales.")
+                    append("\nTu disposes des outils LayaOmni déclarés via function calling (dont laya_files pour lire/modifier Download/LayaOmni/, weather_now, memory_save, memory_update, math_calc, etc.). Utilise-les dès que l'utilisateur demande une action réelle ou des données locales.")
                 }
                 append(memBlock)
             }.trim()
