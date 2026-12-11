@@ -36,6 +36,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = true
+    }
     packaging {
         resources.excludes += setOf(
             "META-INF/LICENSE*",
@@ -83,5 +87,6 @@ dependencies {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+        allWarningsAsErrors.set(true)
     }
 }
