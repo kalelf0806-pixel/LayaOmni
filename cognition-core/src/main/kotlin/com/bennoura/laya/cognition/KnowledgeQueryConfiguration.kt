@@ -178,9 +178,3 @@ public data class RomeImportConfig(
     }
 }
 
-/** Upper bound for rows materialized by any one SQLite query. */
-public data class SqliteQueryConfig(
-    public val maximumRowsPerQuery: Int = 10_000
-) {
-    init { require(maximumRowsPerQuery > 0) }
-}
