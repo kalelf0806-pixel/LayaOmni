@@ -456,8 +456,11 @@ public class SqliteRomeRepository(
 
     private fun parseRomeJson(raw: String?, column: RomeJsonColumn): RomeJsonProjection {
         if (raw.isNullOrBlank()) return RomeJsonProjection()
-        val root = runCatching { Json.parseToJsonElement(raw) }.getOrNull()
-            ?: return RomeJsonProjection()
+        val root = try {
+            Json.parseToJsonElement(raw)
+        } catch (failure: RuntimeException) {
+            throw IllegalArgumentException("Invalid ROME " + column.name.lowercase(Locale.ROOT) + " JSON", failure)
+        }
         val linked = linkedSetOf<RomeLinkedItem>()
         val knowledgeIds = linkedSetOf<Long>()
         val contextIds = linkedSetOf<Long>()
