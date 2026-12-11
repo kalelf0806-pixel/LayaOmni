@@ -52,6 +52,7 @@ ksp {
 
 dependencies {
     testImplementation(kotlin("test"))
+    testImplementation("org.xerial:sqlite-jdbc:3.47.1.0")
     implementation(project(":cognition-core"))
     implementation(project(":safety-core"))
     implementation(libs.androidx.core.ktx)
