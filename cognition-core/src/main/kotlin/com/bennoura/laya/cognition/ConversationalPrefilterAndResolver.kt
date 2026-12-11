@@ -23,12 +23,17 @@ public class ConversationalPrefilterEngine(
         evaluatedAt: Instant
     ): ConversationalPrefilterResult {
         require(text.isNotBlank()) { "A conversational turn cannot be blank" }
+        // Preserve diacritics for exact indexed Lexique lookups; deaccent only for policy matching.
         val normalized = LexicalTokenPolicy.normalize(text)
-        val rawTokens = TOKEN.findAll(normalized).take(config.maximumAnalyzedTokens + 1)
+        val surfaceText = text.lowercase(java.util.Locale.ROOT).replace('’', '\'')
+            .replace(Regex("[^\\\\p{L}\\\\p{N}' -]+"), " ")
+            .replace(Regex("\\\\s+"), " ").trim()
+        val rawTokens = TOKEN.findAll(surfaceText).take(config.maximumAnalyzedTokens + 1)
             .map { it.value }.toList()
         require(rawTokens.size <= config.maximumAnalyzedTokens) {
             "Conversational turn exceeds the configured token limit of " + config.maximumAnalyzedTokens
         }
+        val policyTokens = rawTokens.map(LexicalTokenPolicy::normalize)
         val projections = LexicalPrimitiveVocabulary.projectAllInText(normalized)
         val retainedTokens = rawTokens.filter(config::shouldRetain)
         val lexicalEntries = retainedTokens.asSequence()
@@ -36,7 +41,7 @@ public class ConversationalPrefilterEngine(
             .distinct()
             .flatMap { lexicon.searchMorphology(it, config.morphologyLimit).asSequence() }
             .toList()
-        val lemmas = (lexicalEntries.map { LexicalTokenPolicy.normalize(it.lemma) } + retainedTokens)
+        val lemmas = (lexicalEntries.map { it.lemma.trim().lowercase(java.util.Locale.ROOT) } + retainedTokens)
             .filter(config::shouldRetain)
             .distinct()
             .sorted()
@@ -44,7 +49,7 @@ public class ConversationalPrefilterEngine(
             .distinctBy { it.word }.sortedBy { it.word }
         val keys = lemmas.map(::conceptKey).toSet()
         val recent = recentConceptKeys.map(::conceptKey).toSet()
-        val kind = classify(normalized, rawTokens)
+        val kind = classify(normalized, policyTokens)
         val gate = when (kind) {
             UtteranceKind.PHATIC_NOISE -> MemoryGateDecision.DISCARD_NOISE
             UtteranceKind.EMOTIONAL_STATE, UtteranceKind.WORKING_HYPOTHESIS ->
