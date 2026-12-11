@@ -1,7 +1,7 @@
 package com.bennoura.laya.ui
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -146,7 +146,7 @@ class MainActivity : ComponentActivity() {
                                 Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(stringResource(R.string.main_files_banner), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                     Button(onClick = {
-                                        runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }
+                                        runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, "package:${ctx.packageName}".toUri())) }
                                             .onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
                                     }) { Text(stringResource(R.string.main_files_enable)) }
                                 }
