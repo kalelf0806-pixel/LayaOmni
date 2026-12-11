@@ -116,9 +116,11 @@ class LoterreThesaurusImporterTest {
         val concept = result.concepts.single()
         val provenance = result.provenance.single()
 
-        assertEquals(2, provenance.labels.count { it.language == "fr" })
+        assertEquals(4, provenance.labels.count { it.language == "fr" })
         assertEquals(5, provenance.labels.size)
-        assertTrue(provenance.labels.any { it.language == "fr" && it.value == "Terme A bis" })\n        assertTrue(provenance.labels.any { it.kind == LoterreLiteralKind.ALTERNATIVE_LABEL && it.value == "Synonyme A" })\n        assertTrue(provenance.labels.any { it.kind == LoterreLiteralKind.HIDDEN_LABEL && it.value == "Terme obsolète" })
+        assertTrue(provenance.labels.any { it.language == "fr" && it.value == "Terme A bis" })
+        assertTrue(provenance.labels.any { it.kind == LoterreLiteralKind.ALTERNATIVE_LABEL && it.value == "Synonyme A" })
+        assertTrue(provenance.labels.any { it.kind == LoterreLiteralKind.HIDDEN_LABEL && it.value == "Terme obsolète" })
         assertEquals("Term A", concept.labels["en"])
     }
 
