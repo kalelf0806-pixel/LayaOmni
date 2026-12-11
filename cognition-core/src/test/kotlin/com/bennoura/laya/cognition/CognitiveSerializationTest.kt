@@ -206,7 +206,7 @@ public class CognitiveSerializationTest {
             limitations = listOf("Finite input domain"),
             resultSummary = "Derived result",
             uncertainty = 0.02,
-            cost = cost,
+            cost = InferenceCost(elapsedMillis = 12, energyJoules = 0.125),
             status = InferenceValidationStatus.REVIEWED,
             createdAt = now
         )
