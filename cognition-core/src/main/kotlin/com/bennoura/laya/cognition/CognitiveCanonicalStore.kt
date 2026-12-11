@@ -122,6 +122,14 @@ public class CanonicalBackup internal constructor(
     }
 }
 
+/** Operations that the platform trust boundary must authorize before storage access. */
+public enum class CanonicalStoreAction { READ, WRITE, ERASE, EXPORT_BACKUP, RESTORE_BACKUP, PURGE_PROJECTION }
+
+/** Mandatory authorization delegate supplied by the platform boundary. */
+public fun interface CanonicalStoreAccessController {
+    public fun requireAuthorized(action: CanonicalStoreAction): Unit
+}
+
 /** Operations available inside one all-or-nothing transaction. */
 public interface CognitiveCanonicalTransaction {
     public fun <T : Any> put(
@@ -179,7 +187,8 @@ public interface CognitiveCanonicalStore {
  * SQLite, coroutine, scheduler or background-worker dependency is used.
  */
 public class InMemoryTransactionalCognitiveCanonicalStore(
-    private val codecs: CanonicalCodecRegistry
+    private val codecs: CanonicalCodecRegistry,
+    private val accessController: CanonicalStoreAccessController
 ) : CognitiveCanonicalStore {
     private data class State(
         val records: LinkedHashMap<CanonicalRecordKey, String> = linkedMapOf(),
@@ -215,13 +224,12 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
 
     override fun <T : Any> read(id: CognitiveId, codec: CanonicalCognitiveCodec<T>): T? =
         synchronized(lock) {
+            accessController.requireAuthorized(CanonicalStoreAction.READ)
             val key = CanonicalRecordKey(codec.objectType, id)
             val json = state.records[key] ?: return@synchronized null
             try {
-                codec.decode(json).also { decoded ->
-                    codecs.verify(key, json)
-                    check(decoded != null)
-                }
+                codecs.verify(key, json)
+                codec.decode(json)
             } catch (failure: Throwable) {
                 throw CanonicalStoreIntegrityException(
                     "Canonical read failed for ${codec.objectType}/$id",
@@ -231,6 +239,7 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
         }
 
     override fun exportBackup(createdAt: Instant): CanonicalBackup = synchronized(lock) {
+        accessController.requireAuthorized(CanonicalStoreAction.EXPORT_BACKUP)
         val fingerprints = state.records.mapValues { (_, json) -> sha256(json) }
         val manifest = manifestFingerprint(createdAt, state.records, fingerprints, state.invalidations, state.auditEntries)
         CanonicalBackup(
@@ -244,6 +253,7 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
     }
 
     override fun restoreBackup(backup: CanonicalBackup): Unit = synchronized(lock) {
+        accessController.requireAuthorized(CanonicalStoreAction.RESTORE_BACKUP)
         validateBackup(backup)
         val replacement = State(
             LinkedHashMap(backup.records),
@@ -291,6 +301,7 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             codec: CanonicalCognitiveCodec<T>,
             value: T
         ): Unit {
+            accessController.requireAuthorized(CanonicalStoreAction.WRITE)
             require(codec.objectType != REVISION_OBJECT_TYPE) {
                 "CognitiveRevision records must be appended with appendRevision"
             }
@@ -305,6 +316,7 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             id: CognitiveId,
             codec: CanonicalCognitiveCodec<T>
         ): T? {
+            accessController.requireAuthorized(CanonicalStoreAction.READ)
             val key = CanonicalRecordKey(codec.objectType, id)
             val json = working.records[key] ?: return null
             return try {
@@ -315,8 +327,9 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             }
         }
 
-        override fun <T : Any> readAll(codec: CanonicalCognitiveCodec<T>): List<T> =
-            working.records.entries
+        override fun <T : Any> readAll(codec: CanonicalCognitiveCodec<T>): List<T> {
+            accessController.requireAuthorized(CanonicalStoreAction.READ)
+            return working.records.entries
                 .filter { it.key.objectType == codec.objectType }
                 .sortedBy { it.key.recordId.value }
                 .map { (key, json) ->
@@ -327,8 +340,10 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
                         throw CanonicalStoreIntegrityException("Canonical transaction read failed for $key", failure)
                     }
                 }
+        }
 
         override fun appendRevision(revision: CognitiveRevision): Unit {
+            accessController.requireAuthorized(CanonicalStoreAction.WRITE)
             val codec = CanonicalCognitiveCodecs.forRevision()
             val key = CanonicalRecordKey(codec.objectType, revision.id)
             require(key !in working.records) { "Revision IDs are append-only and cannot be reused" }
@@ -360,6 +375,7 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             erasedAt: Instant,
             reason: CanonicalErasureReason
         ): CanonicalErasureResult {
+            accessController.requireAuthorized(CanonicalStoreAction.ERASE)
             val idsToErase = ownedRecordIds + subjectId
             val revisionCodec = CanonicalCognitiveCodecs.forRevision()
             val revisionHistory = readAll(revisionCodec)
@@ -382,13 +398,18 @@ public class InMemoryTransactionalCognitiveCanonicalStore(
             )
         }
 
-        override fun pendingProjectionInvalidations(): Set<ProjectionInvalidation> =
-            working.invalidations.toSet()
+        override fun pendingProjectionInvalidations(): Set<ProjectionInvalidation> {
+            accessController.requireAuthorized(CanonicalStoreAction.READ)
+            return working.invalidations.toSet()
+        }
 
-        override fun auditEntries(): List<AnonymousErasureAuditEntry> =
-            working.auditEntries.toList()
+        override fun auditEntries(): List<AnonymousErasureAuditEntry> {
+            accessController.requireAuthorized(CanonicalStoreAction.READ)
+            return working.auditEntries.toList()
+        }
 
         override fun acknowledgeProjectionInvalidation(subjectId: CognitiveId): Unit {
+            accessController.requireAuthorized(CanonicalStoreAction.PURGE_PROJECTION)
             working.invalidations.removeIf { it.subjectId == subjectId }
         }
     }

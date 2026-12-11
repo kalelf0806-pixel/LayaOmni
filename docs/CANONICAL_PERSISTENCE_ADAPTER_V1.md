@@ -38,7 +38,7 @@ La référence en mémoire permet de tester l'altération et le refus de restaur
 
 ## 6. Confidentialité et gouvernance
 
-Cette API ne constitue pas à elle seule une authentification. L'adaptateur de plateforme devra exiger une identité et une autorisation explicites conformes au §9.1.8 avant d'exposer lecture, écriture, sauvegarde, restauration ou effacement. Aucun appel vocal, distant ou non authentifié ne doit contourner cette couche. L'arrêt d'urgence physique reste libre et indépendant de l'accès au stockage.
+Le store exige un CanonicalStoreAccessController non optionnel. Chaque lecture, écriture, effacement, export, restauration et purge de projection demande une autorisation distincte à ce contrôleur. L'adaptateur de plateforme doit y appliquer une identité racine locale authentifiée, des preuves cryptographiques protégées par matériel, le MFA hors ligne et les permissions déléguées/révocables conformes au §9.1.8. Les tests injectent un contrôleur permissif uniquement comme substitut synthétique ; ce contrôleur ne doit jamais être utilisé en production. Aucun appel vocal, distant ou non authentifié ne doit contourner cette couche. L'arrêt d'urgence physique reste libre et indépendant de l'accès au stockage.
 
 L'effacement doit être autorisé par la politique d'accès, mais une fois autorisé, il ne doit pas conserver de copie de contenu dans l'audit. Les sauvegardes contenant des données personnelles doivent être protégées comme le stockage canonique et incluses dans le périmètre des demandes d'effacement selon la politique de rétention.
 

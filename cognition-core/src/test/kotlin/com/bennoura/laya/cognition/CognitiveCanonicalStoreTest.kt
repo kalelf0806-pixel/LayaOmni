@@ -23,7 +23,8 @@ public class CognitiveCanonicalStoreTest {
                 .register(claimCodec) { it.id }
                 .register(revisionCodec) { it.id }
                 .register(evidenceCodec) { it.id }
-                .register(sourceCodec) { it.id }
+                .register(sourceCodec) { it.id },
+            CanonicalStoreAccessController { }
         )
 
     private fun claim(statement: String = "A synthetic proposition"): CognitiveClaim =
@@ -65,6 +66,19 @@ public class CognitiveCanonicalStoreTest {
         }
         assertEquals("Injected failure after two writes", failure.message)
         assertNull(store.read(claim.id, claimCodec))
+        assertTrue(store.exportBackup(now).records.isEmpty())
+    }
+
+    @Test
+    public fun deniedWriteAuthorizationRollsBackTheWholeTransaction(): Unit {
+        val store = InMemoryTransactionalCognitiveCanonicalStore(
+            CanonicalCodecRegistry().register(claimCodec) { it.id },
+            CanonicalStoreAccessController { action ->
+                if (action == CanonicalStoreAction.WRITE) throw SecurityException("Write not authorized")
+            }
+        )
+        val value = claim()
+        assertFailsWith<SecurityException> { store.transaction { put(value.id, claimCodec, value) } }
         assertTrue(store.exportBackup(now).records.isEmpty())
     }
 
@@ -185,7 +199,7 @@ public class CognitiveCanonicalStoreTest {
         val value = claim()
         store.transaction { put(value.id, claimCodec, value) }
         val backup = store.exportBackup(now)
-        val missingCodecStore = InMemoryTransactionalCognitiveCanonicalStore(CanonicalCodecRegistry())
+        val missingCodecStore = InMemoryTransactionalCognitiveCanonicalStore(CanonicalCodecRegistry(), CanonicalStoreAccessController { })
         assertFailsWith<CanonicalStoreIntegrityException> { missingCodecStore.restoreBackup(backup) }
         assertNotNull(backup.recordFingerprints[CanonicalRecordKey(claimCodec.objectType, value.id)])
     }
