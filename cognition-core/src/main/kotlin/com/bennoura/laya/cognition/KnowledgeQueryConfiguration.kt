@@ -209,24 +209,3 @@ public data class LexiqueImportConfig(
     }
 }
 
-public data class RomeImportConfig(
-    public val occupationBaseUri: String = "https://candidat.francetravail.fr/metierscope/fiche-metier/",
-    public val occupationCodePattern: Regex = RomeCodePolicy.defaultPattern,
-    public val maximumLineLength: Int = 1_048_576,
-    public val maximumJsonCharacters: Int = 67_108_864,
-    public val languageTag: String = "fr",
-    public val taxonomyVersion: String = "v463",
-    public val knowledgeMetadataPrefix: String = RomeKnowledgeMetadata.ASSOCIATED_KNOWLEDGE_PREFIX
-) {
-    init {
-        val uri = runCatching { java.net.URI.create(occupationBaseUri) }.getOrNull()
-        require(uri != null && uri.isAbsolute && uri.scheme != null) {
-            "ROME occupation base URI must be absolute"
-        }
-        require(maximumLineLength > 0)
-        require(maximumJsonCharacters > 0)
-        require(languageTag.isNotBlank())
-        require(taxonomyVersion.isNotBlank())
-        require(knowledgeMetadataPrefix.isNotBlank())
-    }
-}
