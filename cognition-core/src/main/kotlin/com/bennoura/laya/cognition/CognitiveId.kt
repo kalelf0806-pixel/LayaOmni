@@ -1,5 +1,7 @@
 package com.bennoura.laya.cognition
 
+import kotlinx.serialization.Serializable
+
 import java.util.Locale
 import java.util.UUID
 
@@ -9,6 +11,7 @@ import java.util.UUID
  * This identity is independent from database row IDs and platform storage.
  * Existing MemoryTrace identifiers are not converted implicitly.
  */
+@Serializable(with = CognitiveIdSerializer::class)
 @JvmInline
 public value class CognitiveId private constructor(public val value: String) {
     public companion object {
