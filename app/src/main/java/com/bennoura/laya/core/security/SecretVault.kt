@@ -1,6 +1,7 @@
 package com.bennoura.laya.core.security
 
 import android.content.Context
+import androidx.core.content.edit
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -110,12 +111,12 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     }
 
     fun putSecret(key: String, value: String) {
-        if (value.isBlank()) { runCatching { prefs.edit().remove(key).apply() }; return }
+        if (value.isBlank()) { runCatching { prefs.edit { remove(key) } }; return }
         runCatching {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, getOrCreateKey()) }
             val payload = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
                 Base64.encodeToString(cipher.doFinal(value.trim().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-            prefs.edit().putString(key, payload).apply()
+            prefs.edit { putString(key, payload) }
         }
     }
 
@@ -410,11 +411,11 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         val current = settingsStore.load()
         var next = current
         var changed = false
-        val editor = prefs.edit()
-        fun strPref(key: String, apply: (String) -> LayaSettings) {
-            val value = prefs.getString(key, null)?.takeIf { it.isNotBlank() } ?: return
-            next = apply(value); changed = true; editor.remove(key)
-        }
+        prefs.edit {
+            fun strPref(key: String, apply: (String) -> LayaSettings) {
+                val value = prefs.getString(key, null)?.takeIf { it.isNotBlank() } ?: return
+                next = apply(value); changed = true; remove(key)
+            }
         strPref("groq_base_url") { next.copy(groqBaseUrl = it) }
         strPref("openrouter_base_url") { next.copy(openRouterBaseUrl = it) }
         strPref("agnes_video_model") { next.copy(agnesVideoModel = it) }
@@ -433,38 +434,38 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         strPref("llm_backend") { next.copy(llmBackend = it) }
         if (prefs.contains("cognitive_memory_enabled")) {
             next = next.copy(memoryEnabled = prefs.getBoolean("cognitive_memory_enabled", false))
-            changed = true; editor.remove("cognitive_memory_enabled")
+            changed = true; remove("cognitive_memory_enabled")
         }
         if (prefs.contains("llm_max_tokens")) {
             next = next.copy(llmMaxTokens = prefs.getInt("llm_max_tokens", next.llmMaxTokens))
-            changed = true; editor.remove("llm_max_tokens")
+            changed = true; remove("llm_max_tokens")
         }
         if (prefs.contains("llm_max_prompt")) {
             next = next.copy(llmMaxPromptChars = prefs.getInt("llm_max_prompt", next.llmMaxPromptChars))
-            changed = true; editor.remove("llm_max_prompt")
+            changed = true; remove("llm_max_prompt")
         }
         if (prefs.contains("llm_temp")) {
             next = next.copy(llmTemperature = prefs.getFloat("llm_temp", next.llmTemperature))
-            changed = true; editor.remove("llm_temp")
+            changed = true; remove("llm_temp")
         }
         if (prefs.contains("llm_topk")) {
             next = next.copy(llmTopK = prefs.getInt("llm_topk", next.llmTopK))
-            changed = true; editor.remove("llm_topk")
+            changed = true; remove("llm_topk")
         }
         if (prefs.contains("llm_topp")) {
             next = next.copy(llmTopP = prefs.getFloat("llm_topp", next.llmTopP))
-            changed = true; editor.remove("llm_topp")
+            changed = true; remove("llm_topp")
         }
         if (prefs.contains("llm_unload_sec")) {
             next = next.copy(llmAutoUnloadSec = prefs.getInt("llm_unload_sec", next.llmAutoUnloadSec))
-            changed = true; editor.remove("llm_unload_sec")
+            changed = true; remove("llm_unload_sec")
         }
         // L'ancienne URL Agnès stockée comme secret migre vers les paramètres.
         getSecret("agnes_base_url")?.takeIf { it.isNotBlank() }?.let { url ->
             next = next.copy(agnesBaseUrl = url); changed = true
-            editor.remove("agnes_base_url")
+            remove("agnes_base_url")
         }
-        editor.apply()
+        }
         if (changed) settingsStore.save(next)
     }
 
@@ -708,7 +709,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun unzippedDir(): File = storageGuard.unzippedDir
 
     fun getLastProbeDay(): String = prefs.getString("last_probe_pt_day", "").orEmpty()
-    fun setLastProbeDay(day: String) { prefs.edit().putString("last_probe_pt_day", day).apply() }
+    fun setLastProbeDay(day: String) { prefs.edit { putString("last_probe_pt_day", day) } }
 
     fun getOrchestratorModelId(): String = settings().orchestratorModelId
     fun setOrchestratorModelId(id: String) {
