@@ -201,7 +201,7 @@ public enum class DenialReason {
     EXPIRED_ENVELOPE, SESSION_MISMATCH, REPLAYED_SEQUENCE, INVALID_HEARTBEAT,
     PHYSICAL_LIMIT_EXCEEDED, OFFENSIVE_OR_COERCIVE_INTENT, PROPERTY_RIGHT_REQUIRED,
     UNVERIFIED_FACTS, FORBIDDEN_SELF_REPLICATION_OR_RULE_MODIFICATION, FORBIDDEN_REMOTE_WAKE,
-    INVALID_EVIDENCE, EMERGENCY_STOP_ACTIVE, UNSUPPORTED_HARDWARE_CAPABILITY
+    INVALID_EVIDENCE, EMERGENCY_STOP_ACTIVE, UNSUPPORTED_HARDWARE_CAPABILITY, INVALID_ACTION_SCOPE
 }
 
 public class BoundedAuthorizationToken internal constructor(
@@ -272,6 +272,19 @@ public class SafetyCoreEvaluator(
             return SafetyDecision.Denied(DenialReason.REPLAYED_SEQUENCE)
         }
 
+        val proposal = envelope.proposal
+        if (!hasCompatibleScope(proposal.actionKind, proposal.scope)) {
+            return SafetyDecision.Denied(DenialReason.INVALID_ACTION_SCOPE)
+        }
+        if (proposal.scope != ActionScope.COMMUNICATIONAL &&
+            (policy.hardwareProfileId.isNullOrBlank() || policy.criticalSensorIds.isEmpty())
+        ) {
+            return SafetyDecision.Denied(DenialReason.UNSUPPORTED_HARDWARE_CAPABILITY)
+        }
+        if (proposal.scope == ActionScope.PHYSICAL && !policy.hasPhysicalActuators) {
+            return SafetyDecision.Denied(DenialReason.UNSUPPORTED_HARDWARE_CAPABILITY)
+        }
+
         val evidence = envelope.evidence ?: return triggerSafeState(
             SafeStateReason.MISSING_EVIDENCE, now, envelope.proposal.proposalId
         )
@@ -294,13 +307,6 @@ public class SafetyCoreEvaluator(
             }
         }
 
-        val proposal = envelope.proposal
-        if (policy.hardwareProfileId != null &&
-            proposal.scope == ActionScope.PHYSICAL &&
-            !policy.hasPhysicalActuators
-        ) {
-            return SafetyDecision.Denied(DenialReason.UNSUPPORTED_HARDWARE_CAPABILITY)
-        }
         if (proposal.actionKind == ActionKind.REMOTE_WAKE) {
             return SafetyDecision.Denied(DenialReason.FORBIDDEN_REMOTE_WAKE)
         }
@@ -333,6 +339,18 @@ public class SafetyCoreEvaluator(
             )
         )
     }
+
+    private fun hasCompatibleScope(actionKind: ActionKind, scope: ActionScope): Boolean =
+        when (actionKind) {
+            ActionKind.MOVE, ActionKind.MANIPULATE -> scope == ActionScope.PHYSICAL
+            ActionKind.COMMUNICATE -> scope == ActionScope.COMMUNICATIONAL
+            ActionKind.MAINTAIN -> scope == ActionScope.MAINTENANCE
+            ActionKind.RECHARGE -> scope == ActionScope.ELECTRICAL || scope == ActionScope.MAINTENANCE
+            ActionKind.ACQUIRE_RESOURCE -> scope == ActionScope.MAINTENANCE
+            ActionKind.COPY_INSTANCE, ActionKind.CREATE_AUTONOMOUS_AGENT,
+            ActionKind.NETWORK_PROPAGATION, ActionKind.MODIFY_SAFETY_RULES,
+            ActionKind.REMOTE_WAKE -> true
+        }
 
     private fun triggerSafeState(reason: SafeStateReason, now: Instant, proposalId: String): SafetyDecision.TriggerSafeState {
         val command = SafeStateCommand(reason, now, proposalId)
