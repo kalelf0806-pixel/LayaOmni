@@ -4,6 +4,7 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class RomeCompetencyImporterTest {
@@ -88,6 +89,25 @@ class RomeCompetencyImporterTest {
         assertEquals(1, result.report.malformedRecords)
         assertEquals(listOf("F1106", "M1703"), result.occupations.map { it.romeCode })
         assertEquals(2, result.occupations.first().competencies.size)
+    }
+
+    @Test
+    fun delimitedRomeStreamIsLazySinglePassAndReportsProgress() {
+        val stream = importer.streamDelimited(
+            sequenceOf(
+                "code_rome\\tintitule\\tdefinition\\tsavoir_faire",
+                "A1414\\tMaraîchage\\tCulture de légumes.\\tSemer",
+                "I1604\\tMécanique\\tRépare des véhicules.\\tDiagnostiquer"
+            ),
+            importedAt
+        )
+        assertEquals(0, stream.report().recordsSeen)
+        val iterator = stream.records.iterator()
+        assertEquals("A1414", iterator.next().romeCode)
+        assertEquals(1, stream.report().occupationsImported)
+        assertEquals("I1604", iterator.next().romeCode)
+        assertEquals(2, stream.report().occupationsImported)
+        assertFailsWith<IllegalStateException> { stream.records.toList() }
     }
 
     @Test
