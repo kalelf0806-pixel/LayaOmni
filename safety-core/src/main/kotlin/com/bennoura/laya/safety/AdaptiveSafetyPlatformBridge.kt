@@ -51,6 +51,12 @@ public class AdaptiveSafetyPlatformBridge(
                 else -> Unit
             }
         }
+        if (profile.hasBattery && profile.sensorRoles.values.none { it == HardwareSensorRole.BATTERY }) {
+            critical += REQUIRED_BATTERY_SENSOR_ID
+        }
+        if (profile.hasThermalSensor && profile.sensorRoles.values.none { it == HardwareSensorRole.THERMAL }) {
+            critical += REQUIRED_THERMAL_SENSOR_ID
+        }
         if (profile.hasPhysicalActuators) {
             val forceIds = profile.sensorRoles.filterValues { it == HardwareSensorRole.FORCE }.keys
             val collisionIds = profile.sensorRoles.filterValues { it == HardwareSensorRole.COLLISION }.keys
@@ -68,6 +74,8 @@ public class AdaptiveSafetyPlatformBridge(
         required.isNotEmpty() && profile.supportedAuthFamilies.containsAll(required) && profile.hasHardwareKeystore
 
     private companion object {
+        const val REQUIRED_BATTERY_SENSOR_ID: String = "required.battery"
+        const val REQUIRED_THERMAL_SENSOR_ID: String = "required.thermal"
         const val REQUIRED_FORCE_SENSOR_ID: String = "required.force"
         const val REQUIRED_COLLISION_SENSOR_ID: String = "required.collision"
     }
