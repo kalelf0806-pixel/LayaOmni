@@ -35,8 +35,8 @@ class RomeGuidanceNativeSkill(
                         append(occupation.concept.labels["fr"] ?: occupation.romeCode).append("\n")
                         occupation.competencies.forEach { competency ->
                             append("  - ").append(competency.name)
-                                .append(" [").append(competency.status.name)
-                                .append(" / ").append(competency.testStatus.name).append("]\n")
+                                .append(" [").append(competency.approvalStatus.name)
+                                .append(" / ").append(competency.validationTests.joinToString { it.outcome.name }).append("]\n")
                         }
                     }
                     append("\n")
