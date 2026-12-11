@@ -126,6 +126,7 @@ public class LegacyMemoryTraceMapper(
             "sourceRef" to if (trace.sourceRef.isBlank()) LegacyFieldKnowledge.EMPTY_UNKNOWN
                 else LegacyFieldKnowledge.PRESENT_UNSTRUCTURED,
             "occurredAt" to LegacyFieldKnowledge.ABSENT_OR_UNRECOVERABLE,
+            "acquiredAt" to LegacyFieldKnowledge.ABSENT_OR_UNRECOVERABLE,
             "lastVerifiedAt" to LegacyFieldKnowledge.ABSENT_OR_UNRECOVERABLE
         )
         val warnings = buildList {
@@ -214,7 +215,7 @@ public class LegacyMemoryTraceMapper(
     private fun deterministicId(kind: String, identity: String): CognitiveId {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(NAMESPACE)
-        digest.update(0)
+        digest.update(0.toByte())
         digest.update(kind.toByteArray(StandardCharsets.UTF_8))
         digest.update(0)
         digest.update(identity.toByteArray(StandardCharsets.UTF_8))
@@ -224,7 +225,7 @@ public class LegacyMemoryTraceMapper(
         bytes[6] = ((bytes[6].toInt() and 0x0f) or 0x50).toByte()
         bytes[8] = ((bytes[8].toInt() and 0x3f) or 0x80).toByte()
         val buffer = ByteBuffer.wrap(bytes)
-        return CognitiveId.parse(UUID(buffer.long, buffer.long).toString())
+        return CognitiveId.parse(UUID(buffer.getLong(), buffer.getLong()).toString())
     }
 
     private companion object {
