@@ -1,4 +1,4 @@
-name: Cognitive Core Tests
+name: Cognitive and Safety Core Tests
 
 on:
   push:
