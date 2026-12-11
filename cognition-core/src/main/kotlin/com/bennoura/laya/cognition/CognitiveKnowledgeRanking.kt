@@ -312,8 +312,8 @@ public object CognitiveKnowledgeRanker {
             ),
             compareEqualOrIncomparable(
                 KnowledgeRankingDimension.EVIDENCE_KIND_PROFILE,
-                first.supportingEvidenceKinds to first.contradictingEvidenceKinds,
-                second.supportingEvidenceKinds to second.contradictingEvidenceKinds,
+                first.supportingEvidenceKinds.keys to first.contradictingEvidenceKinds.keys,
+                second.supportingEvidenceKinds.keys to second.contradictingEvidenceKinds.keys,
                 "Evidence kinds are distributions; no universal quality order is assumed"
             ),
             compareEqualOrIncomparable(
