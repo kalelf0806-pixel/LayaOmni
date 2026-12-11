@@ -95,6 +95,14 @@ class SqliteKnowledgeRepositoriesTest {
     }
 
     @Test
+    fun ftsFallbackIsTolerantAndTermCountIsBounded() {
+        assertEquals(
+            listOf("\\"premier\\" AND \\"deuxieme\\"", "\\"premier\\" OR \\"deuxieme\\""),
+            SafeFts5Query.candidates("premier deuxieme troisieme", maximumTerms = 2)
+        )
+    }
+
+    @Test
     fun ftsQueryEscapingTreatsOperatorsAsOrdinaryTerms() {
         assertEquals("\"OR\" AND \"NOT\" AND \"x\" AND \"1\"", SafeFts5Query.fromUserText("OR NOT x' 1"))
         assertEquals("", SafeFts5Query.fromUserText(" * : () "))
