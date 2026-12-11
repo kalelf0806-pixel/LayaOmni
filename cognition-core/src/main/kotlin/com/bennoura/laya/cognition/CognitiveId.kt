@@ -12,9 +12,9 @@ import java.util.UUID
 @JvmInline
 public value class CognitiveId private constructor(val value: String) {
     public companion object {
-        fun generate(): CognitiveId = CognitiveId(UUID.randomUUID().toString())
+        public fun generate(): CognitiveId = CognitiveId(UUID.randomUUID().toString())
 
-        fun parse(raw: String): CognitiveId CognitiveId {
+        public fun parse(raw: String): CognitiveId CognitiveId {
             val normalized = raw.trim().lowercase(Locale.ROOT)
             require(normalized.isNotEmpty()) { "CognitiveId must not be blank" }
             val parsed = UUID.fromString(normalized)
@@ -23,5 +23,5 @@ public value class CognitiveId private constructor(val value: String) {
         }
     }
 
-    public public override fun toString(): String String = value
+    public override fun toString(): String = value
 }
