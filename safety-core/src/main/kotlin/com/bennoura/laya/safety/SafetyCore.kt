@@ -201,7 +201,7 @@ public enum class DenialReason {
     EXPIRED_ENVELOPE, SESSION_MISMATCH, REPLAYED_SEQUENCE, INVALID_HEARTBEAT,
     PHYSICAL_LIMIT_EXCEEDED, OFFENSIVE_OR_COERCIVE_INTENT, PROPERTY_RIGHT_REQUIRED,
     UNVERIFIED_FACTS, FORBIDDEN_SELF_REPLICATION_OR_RULE_MODIFICATION, FORBIDDEN_REMOTE_WAKE,
-    INVALID_EVIDENCE, EMERGENCY_STOP_ACTIVE
+    INVALID_EVIDENCE, EMERGENCY_STOP_ACTIVE, UNSUPPORTED_HARDWARE_CAPABILITY
 }
 
 public class BoundedAuthorizationToken internal constructor(
@@ -295,6 +295,12 @@ public class SafetyCoreEvaluator(
         }
 
         val proposal = envelope.proposal
+        if (policy.hardwareProfileId != null &&
+            proposal.scope == ActionScope.PHYSICAL &&
+            !policy.hasPhysicalActuators
+        ) {
+            return SafetyDecision.Denied(DenialReason.UNSUPPORTED_HARDWARE_CAPABILITY)
+        }
         if (proposal.actionKind == ActionKind.REMOTE_WAKE) {
             return SafetyDecision.Denied(DenialReason.FORBIDDEN_REMOTE_WAKE)
         }
