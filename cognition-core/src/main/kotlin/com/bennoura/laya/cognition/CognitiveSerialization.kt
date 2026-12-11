@@ -186,6 +186,8 @@ public class CanonicalCognitiveCodec<T>(
             "unresolvedEvidenceIds",
             "unresolvedSourceIds",
             "unassessedSourceIds",
+            "missingEvidenceIds",
+            "missingSourceIds",
             "independentSupportingSourceGroups",
             "independentContradictingSourceGroups"
         )
