@@ -14,10 +14,20 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 
+/** Semantic role of a preserved SKOS literal. */
+public enum class LoterreLiteralKind {
+    PREFERRED_LABEL,
+    ALTERNATIVE_LABEL,
+    HIDDEN_LABEL,
+    DEFINITION,
+    GENERIC_LABEL
+}
+
 /** A language-tagged literal retained exactly as supplied by the terminology source. */
 public data class LoterreLiteral(
     public val language: String,
-    public val value: String
+    public val value: String,
+    public val kind: LoterreLiteralKind = LoterreLiteralKind.PREFERRED_LABEL
 ) {
     init {
         require(language.isNotBlank()) { "Loterre literal language must not be blank" }
@@ -207,18 +217,18 @@ public class LoterreThesaurusImporter(
         is JsonArray -> element.flatMap(::flattenLiterals)
         is JsonPrimitive -> {
             if (element.isString && element.content.isNotBlank()) {
-                listOf(LoterreLiteral("und", element.content))
+                listOf(LoterreLiteral("und", element.content, kind))
             } else emptyList()
         }
         is JsonObject -> {
             val value = element["@value"] ?: element["value"]
             if (value is JsonPrimitive && value.isString && value.content.isNotBlank()) {
                 val language = firstString(element, LANGUAGE_KEYS) ?: "und"
-                listOf(LoterreLiteral(language, value.content))
+                listOf(LoterreLiteral(language, value.content, kind))
             } else {
                 element.entries.flatMap { (language, child) ->
                     if (language.startsWith("@")) emptyList()
-                    else flattenLanguageValue(language, child)
+                    else flattenLanguageValue(language, child, kind)
                 }
             }
         }
@@ -229,12 +239,12 @@ public class LoterreThesaurusImporter(
         when (element) {
             is JsonArray -> element.flatMap { flattenLanguageValue(language, it) }
             is JsonPrimitive -> if (element.isString && element.content.isNotBlank()) {
-                listOf(LoterreLiteral(language, element.content))
+                listOf(LoterreLiteral(language, element.content, kind))
             } else emptyList()
             is JsonObject -> {
                 val value = element["@value"] ?: element["value"]
                 if (value is JsonPrimitive && value.isString && value.content.isNotBlank()) {
-                    listOf(LoterreLiteral(firstString(element, LANGUAGE_KEYS) ?: language, value.content))
+                    listOf(LoterreLiteral(firstString(element, LANGUAGE_KEYS) ?: language, value.content, kind))
                 } else emptyList()
             }
             else -> emptyList()
