@@ -398,6 +398,7 @@ public class HumanAccessController(
         return true
     }
 
+    @Synchronized
     public fun recoverLimitedReenrollment(
         request: ShamirRecoveryRequest,
         at: Instant
