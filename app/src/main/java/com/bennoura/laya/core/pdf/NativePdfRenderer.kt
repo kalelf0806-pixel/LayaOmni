@@ -2,6 +2,7 @@ package com.bennoura.laya.core.pdf
 
 import android.content.Context
 import android.graphics.Color
+import androidx.core.graphics.withTranslation
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -186,6 +187,6 @@ class NativePdfRenderer(context: Context) {
         StaticLayout.Builder.obtain(text, 0, text.length, paint, width.coerceAtLeast(40)).setAlignment(align).setLineSpacing(1.5f, 1.12f).build()
 
     private fun drawLayout(canvas: android.graphics.Canvas, layout: StaticLayout, x: Float, y: Float) {
-        canvas.save(); canvas.translate(x, y); layout.draw(canvas); canvas.restore()
+        canvas.withTranslation(x, y) { layout.draw(this) }
     }
 }
