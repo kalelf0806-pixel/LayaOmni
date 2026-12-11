@@ -1,6 +1,7 @@
 package com.bennoura.laya.cognition
 
 import java.time.Instant
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.JsonObject
@@ -160,6 +161,220 @@ public class CognitiveSerializationTest {
         assertFailsWith<IllegalArgumentException> {
             CanonicalJson.instance.decodeFromString(CognitiveClaim.serializer(), corroboratedWithoutSupport)
         }
+    }
+
+    @Test
+    public fun everyCognitiveValueTypeRoundTripsThroughCanonicalEnvelope(): Unit {
+        val source = CognitiveSource(
+            kind = CognitiveSourceKind.DOCUMENT,
+            locator = "https://example.test/source",
+            acquiredAt = now
+        )
+        val evidence = CognitiveEvidence(
+            sourceId = source.id,
+            kind = EvidenceKind.OBSERVATION,
+            locator = "page/1",
+            content = "Observed value"
+        )
+        val claim = CognitiveClaim(
+            statement = "Observed proposition",
+            domain = "test-domain",
+            status = EpistemicStatus.HYPOTHESIS,
+            evidence = listOf(ClaimEvidenceLink(evidence.id, EvidenceRelation.SUPPORTS)),
+            recordedAt = now
+        )
+        val inference = CognitiveInference(
+            conclusionClaimId = claim.id,
+            premiseClaimIds = listOf(CognitiveId.generate()),
+            premiseEvidenceIds = listOf(evidence.id),
+            method = InferenceMethod.DEDUCTION,
+            resultSummary = "Derived result",
+            createdAt = now
+        )
+        val cost = InferenceCost(elapsedMillis = 12, energyJoules = 0.125)
+        val action = EpisodeAction("Inspect sample", "Completed")
+        val consequence = EpisodeConsequence("Sample recorded", evidence.id)
+        val calibration = CalibrationReference("instrument-1", "calibration-1", now, now.plusSeconds(60))
+        val episode = MemoryEpisode(
+            kind = "measurement",
+            occurredAt = now,
+            acquiredAt = now.plusNanos(1),
+            recordedAt = now.plusNanos(2),
+            evidenceIds = listOf(evidence.id),
+            actions = listOf(action),
+            consequences = listOf(consequence),
+            calibration = listOf(calibration)
+        )
+        val concept = CognitiveConcept(
+            labels = mapOf("en" to "Water"),
+            definitions = mapOf("en" to "A chemical substance"),
+            externalUris = mapOf("wikidata" to "https://www.wikidata.org/entity/Q283")
+        )
+        val provenance = RelationProvenance(source.id, evidence.id, "Source-backed", now)
+        val relation = CognitiveRelation(
+            fromId = source.id,
+            toId = evidence.id,
+            predicate = CognitiveRelationPredicate.SUPPORTS,
+            provenance = provenance
+        )
+        val revision = CognitiveRevision(
+            subjectId = claim.id,
+            revisionNumber = 1,
+            changeKind = RevisionChangeKind.CREATED,
+            reason = "Initial record",
+            createdAt = now
+        )
+        val validationTest = CompetencyValidationTest(
+            name = "basic-check",
+            description = "Checks the procedure",
+            expectedResult = "Pass"
+        )
+        val competency = CognitiveCompetency(
+            name = "Measure temperature",
+            domain = "physics",
+            description = "A temperature measurement method",
+            method = "Use a calibrated sensor",
+            preconditions = listOf("Sensor available"),
+            requiredResources = listOf("Thermometer"),
+            risks = listOf("Calibration drift"),
+            validationTests = listOf(validationTest),
+            createdAt = now
+        )
+        val criterion = ObjectiveCriterion("accuracy", "Meet the stated tolerance")
+        val objective = CognitiveObjective(
+            statement = "Measure the sample",
+            domain = "physics",
+            successCriteria = listOf(criterion),
+            createdAt = now
+        )
+        val intention = CognitiveIntention(
+            objectiveId = objective.id,
+            intendedAction = "Repeat the measurement",
+            createdAt = now
+        )
+        val temporal = CognitiveTemporalRecord(subjectId = claim.id, recordedAt = now)
+        val freshness = FreshnessAssessment(
+            subjectId = claim.id,
+            status = InformationFreshness.NOT_YET_VERIFIED,
+            assessedAt = now,
+            basisAt = null,
+            explanation = "No verification recorded"
+        )
+        val authority = SourceAuthorityAssessment(
+            sourceId = source.id,
+            domain = claim.domain,
+            role = SourceAuthorityRole.PRIMARY,
+            independenceGroupId = "group-a",
+            rationale = "Direct source",
+            assessedAt = now,
+            assessmentMethod = "Manual review"
+        )
+        val candidate = ClaimComparisonCandidate(claim, ClaimPosition.AFFIRMS)
+        val evaluation = ClaimEvidenceEvaluation(
+            claimId = claim.id,
+            supportingEvidenceCount = 1,
+            contradictingEvidenceCount = 0,
+            independentSupportingSourceGroups = setOf("group-a"),
+            independentContradictingSourceGroups = emptySet(),
+            applicableSourceAuthority = listOf(authority),
+            unassessedSourceIds = emptySet(),
+            missingEvidenceIds = emptySet(),
+            missingSourceIds = emptySet(),
+            freshness = freshness
+        )
+        val opposing = OpposingClaimPair(claim.id, CognitiveId.generate())
+        val comparison = ClaimComparisonReport(
+            comparisonKey = "same-proposition",
+            assessedAt = now,
+            candidates = listOf(evaluation),
+            opposingPairs = listOf(opposing),
+            notes = listOf("Review required")
+        )
+        val measurement = MeasurementEvidenceProfile(evidence.id, 12.5, 0.1, "°C")
+        val profile = CognitiveKnowledgeRankingProfile(
+            claimId = claim.id,
+            epistemicStatus = claim.status,
+            supportingEvidenceKinds = mapOf(EvidenceKind.OBSERVATION to 1),
+            contradictingEvidenceKinds = emptyMap(),
+            measurementEvidence = listOf(measurement),
+            sourceAuthorityRoles = setOf(SourceAuthorityRole.PRIMARY),
+            sourceAuthorityAssessments = listOf(authority),
+            independentSupportingSourceGroupCount = 1,
+            independentContradictingSourceGroupCount = 0,
+            unresolvedEvidenceIds = emptySet(),
+            unresolvedSourceIds = emptySet(),
+            unassessedSourceIds = emptySet(),
+            freshness = InformationFreshness.NOT_YET_VERIFIED,
+            revision = 1,
+            recordedAt = now,
+            validFrom = null,
+            validUntil = null
+        )
+        val secondClaimId = CognitiveId.generate()
+        val secondProfile = profile.copy(claimId = secondClaimId)
+        val dimensions = KnowledgeRankingDimension.entries.map {
+            RankingDimensionAssessment(it, RankingDimensionRelation.EQUIVALENT, "Equivalent")
+        }
+        val pairwise = PairwiseKnowledgeRanking(
+            claim.id,
+            secondClaimId,
+            PairwiseKnowledgeRankingOutcome.EQUIVALENT,
+            dimensions
+        )
+        val rankingReport = CognitiveKnowledgeRankingReport(
+            comparisonKey = "same-proposition",
+            assessedAt = now,
+            profiles = listOf(profile, secondProfile),
+            pairwiseComparisons = listOf(pairwise),
+            nonDominatedClaimIds = listOf(claim.id, secondClaimId),
+            notes = listOf("Partial-order report")
+        )
+
+        assertRoundTrip("cognitive-id", CognitiveId.serializer(), source.id)
+        assertRoundTrip("cognitive-source", CognitiveSource.serializer(), source)
+        assertRoundTrip("cognitive-evidence", CognitiveEvidence.serializer(), evidence)
+        assertRoundTrip("claim-evidence-link", ClaimEvidenceLink.serializer(), claim.evidence.single())
+        assertRoundTrip("cognitive-claim", CognitiveClaim.serializer(), claim) { it.schemaVersion }
+        assertRoundTrip("inference-cost", InferenceCost.serializer(), cost)
+        assertRoundTrip("cognitive-inference", CognitiveInference.serializer(), inference) { it.schemaVersion }
+        assertRoundTrip("episode-action", EpisodeAction.serializer(), action)
+        assertRoundTrip("episode-consequence", EpisodeConsequence.serializer(), consequence)
+        assertRoundTrip("calibration-reference", CalibrationReference.serializer(), calibration)
+        assertRoundTrip("memory-episode", MemoryEpisode.serializer(), episode) { it.schemaVersion }
+        assertRoundTrip("cognitive-concept", CognitiveConcept.serializer(), concept) { it.schemaVersion }
+        assertRoundTrip("relation-provenance", RelationProvenance.serializer(), provenance)
+        assertRoundTrip("cognitive-relation", CognitiveRelation.serializer(), relation) { it.schemaVersion }
+        assertRoundTrip("cognitive-revision", CognitiveRevision.serializer(), revision) { it.schemaVersion }
+        assertRoundTrip("competency-validation-test", CompetencyValidationTest.serializer(), validationTest)
+        assertRoundTrip("cognitive-competency", CognitiveCompetency.serializer(), competency) { it.schemaVersion }
+        assertRoundTrip("objective-criterion", ObjectiveCriterion.serializer(), criterion)
+        assertRoundTrip("cognitive-objective", CognitiveObjective.serializer(), objective) { it.schemaVersion }
+        assertRoundTrip("cognitive-intention", CognitiveIntention.serializer(), intention) { it.schemaVersion }
+        assertRoundTrip("cognitive-temporal-record", CognitiveTemporalRecord.serializer(), temporal) { it.schemaVersion }
+        assertRoundTrip("freshness-assessment", FreshnessAssessment.serializer(), freshness)
+        assertRoundTrip("source-authority-assessment", SourceAuthorityAssessment.serializer(), authority)
+        assertRoundTrip("claim-comparison-candidate", ClaimComparisonCandidate.serializer(), candidate)
+        assertRoundTrip("claim-evidence-evaluation", ClaimEvidenceEvaluation.serializer(), evaluation)
+        assertRoundTrip("opposing-claim-pair", OpposingClaimPair.serializer(), opposing)
+        assertRoundTrip("claim-comparison-report", ClaimComparisonReport.serializer(), comparison)
+        assertRoundTrip("measurement-evidence-profile", MeasurementEvidenceProfile.serializer(), measurement)
+        assertRoundTrip("knowledge-ranking-profile", CognitiveKnowledgeRankingProfile.serializer(), profile)
+        assertRoundTrip("ranking-dimension-assessment", RankingDimensionAssessment.serializer(), dimensions.first())
+        assertRoundTrip("pairwise-knowledge-ranking", PairwiseKnowledgeRanking.serializer(), pairwise)
+        assertRoundTrip("knowledge-ranking-report", CognitiveKnowledgeRankingReport.serializer(), rankingReport)
+    }
+
+    private fun <T> assertRoundTrip(
+        type: String,
+        serializer: KSerializer<T>,
+        value: T,
+        schemaVersion: (T) -> Int = { 1 }
+    ): Unit {
+        val codec = CanonicalCognitiveCodec(type, serializer, schemaVersion)
+        val encoded = codec.encode(value)
+        assertEquals(value, codec.decode(encoded.json), "Round-trip failed for $type")
+        assertEquals(encoded.json, codec.encode(value).json, "Encoding is not deterministic for $type")
+        assertEquals(encoded.sha256, codec.encode(value).sha256, "Fingerprint is not deterministic for $type")
     }
 
     @Test
