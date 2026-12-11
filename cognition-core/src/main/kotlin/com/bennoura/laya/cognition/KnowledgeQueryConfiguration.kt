@@ -85,6 +85,14 @@ public object LexicalPrimitiveVocabulary {
     }
 }
 
+public object RomeCodePolicy {
+    public val defaultPattern: Regex = Regex("[A-Z][0-9]{4,5}")
+}
+
+public object RomeKnowledgeMetadata {
+    public const val ASSOCIATED_KNOWLEDGE_PREFIX: String = "Savoirs associés :"
+}
+
 public data class PrefilterConfig(
     public val morphologyLimit: Int = 50,
     public val maximumInputCharacters: Int = 16_384,
@@ -118,13 +126,17 @@ public data class ResolverConfig(
     public val maxIterations: Int = 5,
     public val romeSearchLimit: Int = 100,
     public val semanticAssociationLimit: Int = 50,
-    public val maximumDiscoveredTerms: Int = 2_000
+    public val maximumDiscoveredTerms: Int = 2_000,
+    public val languageTag: String = "fr",
+    public val knowledgeMetadataPrefix: String = RomeKnowledgeMetadata.ASSOCIATED_KNOWLEDGE_PREFIX
 ) {
     init {
         require(maxIterations > 0)
         require(romeSearchLimit > 0)
         require(semanticAssociationLimit > 0)
         require(maximumDiscoveredTerms > 0)
+        require(languageTag.isNotBlank())
+        require(knowledgeMetadataPrefix.isNotBlank())
     }
 }
 
@@ -158,7 +170,8 @@ public data class RomeRepositoryConfig(
     public val inClauseChunkSize: Int = 500,
     public val maximumFtsTerms: Int = 32,
     public val languageTag: String = "fr",
-    public val occupationCodePattern: Regex = Regex("[A-Z][0-9]{4,5}")
+    public val occupationCodePattern: Regex = RomeCodePolicy.defaultPattern,
+    public val taxonomyVersion: String = "v463"
 ) {
     init {
         require(defaultSearchLimit > 0)
@@ -166,6 +179,7 @@ public data class RomeRepositoryConfig(
         require(inClauseChunkSize in 1..900)
         require(maximumFtsTerms > 0)
         require(languageTag.isNotBlank())
+        require(taxonomyVersion.isNotBlank())
     }
 }
 
@@ -193,9 +207,12 @@ public data class LexiqueImportConfig(
 
 public data class RomeImportConfig(
     public val occupationBaseUri: String = "https://candidat.francetravail.fr/metierscope/fiche-metier/",
-    public val occupationCodePattern: Regex = Regex("[A-Z][0-9]{4,5}"),
+    public val occupationCodePattern: Regex = RomeCodePolicy.defaultPattern,
     public val maximumLineLength: Int = 1_048_576,
-    public val maximumJsonCharacters: Int = 67_108_864
+    public val maximumJsonCharacters: Int = 67_108_864,
+    public val languageTag: String = "fr",
+    public val taxonomyVersion: String = "v463",
+    public val knowledgeMetadataPrefix: String = RomeKnowledgeMetadata.ASSOCIATED_KNOWLEDGE_PREFIX
 ) {
     init {
         val uri = runCatching { java.net.URI.create(occupationBaseUri) }.getOrNull()
@@ -204,5 +221,8 @@ public data class RomeImportConfig(
         }
         require(maximumLineLength > 0)
         require(maximumJsonCharacters > 0)
+        require(languageTag.isNotBlank())
+        require(taxonomyVersion.isNotBlank())
+        require(knowledgeMetadataPrefix.isNotBlank())
     }
 }
