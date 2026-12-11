@@ -8,7 +8,8 @@ import java.time.Instant
  * (UTC-based); null means unknown, not "now" and not zero.
  *
  * These timestamps describe different events and must never be substituted
- * for one another.
+ * for one another. supersededAt records when replacement became effective;
+ * a future value is treated as a temporal anomaly, not as a scheduled change.
  */
 data class CognitiveTemporalRecord(
     val subjectId: CognitiveId,
@@ -56,7 +57,7 @@ data class FreshnessAssessment(
     val assessedAt: Instant,
     val basisAt: Instant?,
     val explanation: String,
-    /** Timestamp fields later than assessedAt; likely clock skew or invalid source metadata. */
+    /** Event timestamp fields later than assessedAt beyond the caller's clock-skew tolerance. */
     val futureTimestampFields: List<String> = emptyList()
 ) {
     init {
@@ -71,15 +72,23 @@ data class FreshnessAssessment(
  * Evaluates temporal freshness only. It does not estimate truth, source
  * authority or epistemic confidence. maxVerificationAge is supplied by the
  * caller/domain policy; there is deliberately no universal hard-coded TTL.
+ *
+ * clockSkewTolerance is also supplied by the caller and defaults to strict
+ * comparison. Event timestamps ahead of asOf by no more than this tolerance
+ * are not classified as anomalies; their stored values are never changed.
  */
 object CognitiveFreshnessEvaluator {
     fun assess(
         record: CognitiveTemporalRecord,
         asOf: Instant,
-        maxVerificationAge: Duration? = null
+        maxVerificationAge: Duration? = null,
+        clockSkewTolerance: Duration = Duration.ZERO
     ): FreshnessAssessment {
         require(maxVerificationAge == null || !maxVerificationAge.isNegative) {
             "Maximum verification age must not be negative"
+        }
+        require(!clockSkewTolerance.isNegative) {
+            "Clock skew tolerance must not be negative"
         }
 
         fun result(
@@ -92,29 +101,33 @@ object CognitiveFreshnessEvaluator {
         )
 
         // These timestamps describe events already said to have happened.
-        // A value later than the evaluation clock is not silently trusted.
-        val futureFields = buildList {
-            if (record.occurredAt?.isAfter(asOf) == true) add("occurredAt")
-            if (record.sourcePublishedAt?.isAfter(asOf) == true) add("sourcePublishedAt")
-            if (record.sourceModifiedAt?.isAfter(asOf) == true) add("sourceModifiedAt")
-            if (record.acquiredAt?.isAfter(asOf) == true) add("acquiredAt")
-            if (record.recordedAt.isAfter(asOf)) add("recordedAt")
-            if (record.lastVerifiedAt?.isAfter(asOf) == true) add("lastVerifiedAt")
+        // supersededAt is included because it records an effective replacement,
+        // not a planned validity boundary. Keep names and values in one source
+        // of truth so the diagnostic fields cannot drift apart.
+        val eventTimestamps = listOf(
+            "occurredAt" to record.occurredAt,
+            "sourcePublishedAt" to record.sourcePublishedAt,
+            "sourceModifiedAt" to record.sourceModifiedAt,
+            "acquiredAt" to record.acquiredAt,
+            "recordedAt" to record.recordedAt,
+            "lastVerifiedAt" to record.lastVerifiedAt,
+            "supersededAt" to record.supersededAt
+        )
+        val futureEvents = eventTimestamps.mapNotNull { (field, instant) ->
+            instant
+                ?.takeIf {
+                    it.isAfter(asOf) &&
+                        Duration.between(asOf, it) > clockSkewTolerance
+                }
+                ?.let { field to it }
         }
-        if (futureFields.isNotEmpty()) {
-            val futureInstants = buildList {
-                record.occurredAt?.takeIf { it.isAfter(asOf) }?.let(::add)
-                record.sourcePublishedAt?.takeIf { it.isAfter(asOf) }?.let(::add)
-                record.sourceModifiedAt?.takeIf { it.isAfter(asOf) }?.let(::add)
-                record.acquiredAt?.takeIf { it.isAfter(asOf) }?.let(::add)
-                record.recordedAt.takeIf { it.isAfter(asOf) }?.let(::add)
-                record.lastVerifiedAt?.takeIf { it.isAfter(asOf) }?.let(::add)
-            }
+
+        if (futureEvents.isNotEmpty()) {
             return result(
                 InformationFreshness.FRESHNESS_UNKNOWN,
-                futureInstants.minOrNull(),
-                "One or more event timestamps are later than the assessment time; clock skew or inconsistent source metadata must be investigated.",
-                futureFields
+                futureEvents.minOf { it.second },
+                "One or more event timestamps exceed the assessment time by more than the permitted clock-skew tolerance; clock skew or inconsistent source metadata must be investigated.",
+                futureEvents.map { it.first }
             )
         }
 
