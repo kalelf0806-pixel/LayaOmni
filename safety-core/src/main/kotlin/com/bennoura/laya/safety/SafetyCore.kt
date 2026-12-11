@@ -232,8 +232,8 @@ public class SafetyCoreEvaluator(
     }
 
     @Synchronized
-    public fun rearmAfterEmergencyStop(proof: LocalAuthenticationProof): Boolean {
-        if (!emergencyStopped || !humanAccessController.rearm(proof)) return false
+    public fun rearmAfterEmergencyStop(proof: LocalAuthenticationProof, at: Instant): Boolean {
+        if (!emergencyStopped || !humanAccessController.rearm(proof, at)) return false
         emergencyStopped = false
         return true
     }
@@ -341,7 +341,7 @@ public data class ShamirRecoveryRequest(
     val proofReference: String
 ) {
     init {
-        require(shareIndexes.all { it >= 0 }) { "Protocol indexes must be >= 0" }
+        require(shareIndexes.all { it in 0..2 }) { "Shamir 2-of-3 share indexes must be in the protocol range 0..2" }
         require(proofReference.isNotBlank())
     }
 }
@@ -353,7 +353,7 @@ public class LimitedReenrollmentAuthority internal constructor(
 
 public fun interface HumanAuthorityVerifier {
     /** Verifies root/delegate identity, factor independence and operation permissions locally. */
-    public fun verify(proof: LocalAuthenticationProof, operation: HumanProtectedOperation): Boolean
+    public fun verify(proof: LocalAuthenticationProof, operation: HumanProtectedOperation, at: Instant): Boolean
 }
 
 public fun interface OfflineShamirRecoveryVerifier {
@@ -382,17 +382,18 @@ public class HumanAccessController(
     @Synchronized
     public fun authorizeProtectedOperation(
         operation: HumanProtectedOperation,
-        proof: LocalAuthenticationProof
+        proof: LocalAuthenticationProof,
+        at: Instant
     ): Boolean {
-        if (!proof.localPresenceConfirmed || proof.factorFamilies.size < 3) return false
+        if (!proof.localPresenceConfirmed || proof.factorFamilies.size < 3 || proof.authenticatedAt.isAfter(at)) return false
         if (operation == HumanProtectedOperation.REARM && state != HumanAccessState.EMERGENCY_STOPPED) return false
-        return authorityVerifier.verify(proof, operation)
+        return authorityVerifier.verify(proof, operation, at)
     }
 
     @Synchronized
-    public fun rearm(proof: LocalAuthenticationProof): Boolean {
+    public fun rearm(proof: LocalAuthenticationProof, at: Instant): Boolean {
         if (state != HumanAccessState.EMERGENCY_STOPPED) return false
-        if (!authorizeProtectedOperation(HumanProtectedOperation.REARM, proof)) return false
+        if (!authorizeProtectedOperation(HumanProtectedOperation.REARM, proof, at)) return false
         state = HumanAccessState.ACTIVE
         return true
     }
