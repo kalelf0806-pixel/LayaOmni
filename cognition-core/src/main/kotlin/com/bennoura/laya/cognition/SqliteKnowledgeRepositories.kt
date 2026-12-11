@@ -258,12 +258,7 @@ public data class RomeSearchHit(
     public val content: String
 )
 
-private data class RomeLinkedItem(
-    val referenceId: Long?,
-    val label: String?,
-    val description: String?,
-    val path: String
-)
+private data class RomeLinkedItem(val referenceId: Long?, val label: String?, val description: String?)
 
 /** Read-only ROME v463 repository. Every hydrated competency is forcibly DRAFT/NOT_RUN. */
 public class SqliteRomeRepository(
@@ -321,9 +316,7 @@ public class SqliteRomeRepository(
         val dbSkills = loadCompetencies(ids)
         val dbKnowledge = loadKnowledge(ids)
         val inlineSkills = linked.filter { it.label != null }.map {
-            RomeCompetencyRow(
-                it.referenceId ?: stableLong(it.label!!), it.label!!, null, null, null, it.description, null, null
-            )
+            RomeCompetencyRow(it.referenceId ?: stableLong(it.label!!), it.label!!, null, null, it.description)
         }
         val skills = (dbSkills + inlineSkills).distinctBy { it.id }.sortedBy { it.id }
 
@@ -408,15 +401,14 @@ public class SqliteRomeRepository(
         ") ORDER BY code_ogr"
     ) {
         RomeCompetencyRow(
-            requireNotNull(long("code_ogr")), requireNotNull(string("libelle")), string("categorie"),
-            string("sous_categorie"), string("nature"), string("definition"),
-            string("transition_eco"), string("transition_num")
+            requireNotNull(long("code_ogr")), requireNotNull(string("libelle")),
+            string("categorie"), string("sous_categorie"), string("definition")
         )
     }
 
     private fun loadKnowledge(ids: List<Long>): List<RomeKnowledgeRow> = loadRows(
         ids, "SELECT code_ogr, libelle FROM savoirs WHERE code_ogr IN (", ") ORDER BY code_ogr"
-    ) { RomeKnowledgeRow(requireNotNull(long("code_ogr")), requireNotNull(string("libelle"))) }
+    ) { RomeKnowledgeRow(requireNotNull(string("libelle"))) }
 
     private fun <T> loadRows(
         ids: List<Long>, prefix: String, suffix: String, read: SqliteRow.() -> T
@@ -496,7 +488,7 @@ public class SqliteRomeRepository(
                         it.key in setOf("definition", "description", "detail")
                     }?.value?.let { element[it]?.jsonText() }
                     if (target == "competency" && (id != null || label != null)) {
-                        linked += RomeLinkedItem(id, label, description, path)
+                        linked += RomeLinkedItem(id, label, description)
                     } else if (label != null) {
                         addValue(target, label)
                     }
@@ -510,7 +502,7 @@ public class SqliteRomeRepository(
                 is JsonPrimitive -> {
                     if (element.isString) addValue(target, element.content)
                     else if (target == "competency") {
-                        element.contentOrNull?.toLongOrNull()?.let { linked += RomeLinkedItem(it, null, null, path) }
+                        element.contentOrNull?.toLongOrNull()?.let { linked += RomeLinkedItem(it, null, null) }
                     }
                 }
             }
@@ -522,9 +514,6 @@ public class SqliteRomeRepository(
             sectors.toList(), mobilities.toList(), risks.toList()
         )
     }
-
-    private fun isCompetencyPath(path: String): Boolean =
-        "compet" in path || "savoir_faire" in path || "savoir-faire" in path
 
     private fun stableLong(value: String): Long =
         UUID.nameUUIDFromBytes(value.toByteArray(StandardCharsets.UTF_8)).mostSignificantBits and Long.MAX_VALUE
@@ -539,10 +528,9 @@ public class SqliteRomeRepository(
         val sectorsJson: String?, val mobilityJson: String?
     )
     private data class RomeCompetencyRow(
-        val id: Long, val label: String, val category: String?, val subCategory: String?,
-        val nature: String?, val definition: String?, val eco: String?, val digital: String?
+        val id: Long, val label: String, val category: String?, val subCategory: String?, val definition: String?
     )
-    private data class RomeKnowledgeRow(val id: Long, val label: String)
+    private data class RomeKnowledgeRow(val label: String)
 }
 
 private fun JsonElement.jsonText(): String? =
