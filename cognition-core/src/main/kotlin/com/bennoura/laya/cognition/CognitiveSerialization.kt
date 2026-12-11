@@ -3,7 +3,6 @@ package com.bennoura.laya.cognition
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.time.Instant
-import java.util.HexFormat
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -187,7 +186,7 @@ public class CanonicalCognitiveCodec<T>(
     }
 
     private fun sha256(value: String): String =
-        HexFormat.of().formatHex(
+        
             MessageDigest.getInstance("SHA-256")
                 .digest(value.toByteArray(StandardCharsets.UTF_8))
         )
