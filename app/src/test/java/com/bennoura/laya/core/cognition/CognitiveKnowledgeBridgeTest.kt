@@ -32,11 +32,13 @@ class CognitiveKnowledgeBridgeTest {
         )
         try {
             assertFalse(bridge.refresh(), "ROME absent: bridge must remain unavailable without throwing")
+            assertTrue(bridge.lastLoadError?.contains(CognitiveKnowledgeBridge.ROME_FILE) == true)
             assertNotNull(bridge.lexiconRepository())
             assertNull(bridge.knowledgeResolver())
 
             createRomeDatabase(romeFile)
-            assertTrue(bridge.refresh(), "bridge must retry when the missing ROME file is copied")
+            assertTrue(bridge.ensureLoaded(), "bridge must retry when the missing ROME file is copied")
+            assertNull(bridge.lastLoadError)
             val resolver = assertNotNull(bridge.knowledgeResolver())
             val resolved = resolver.resolve("développeur informatique", emptySet(), java.time.Instant.parse("2026-12-11T12:00:00Z"))
             assertTrue(resolved.occupations.isNotEmpty())
@@ -70,7 +72,13 @@ class CognitiveKnowledgeBridgeTest {
             databaseOpener = { file -> SqliteReadOnlyDatabase.openReadOnly(file.toPath()) }
         )
         try {
-            assertFalse(bridge.refresh())
+            assertFalse(bridge.ensureLoaded())
+            assertTrue(bridge.lastLoadError?.contains(CognitiveKnowledgeBridge.ROME_FILE) == true)
+            val unavailable = runBlocking {
+                RomeGuidanceNativeSkill(bridge).executeQuery("développeur informatique")
+            }
+            assertTrue(unavailable is SkillResult.Markdown)
+            assertTrue((unavailable as SkillResult.Markdown).content.contains(CognitiveKnowledgeBridge.ROME_FILE))
             assertNull(bridge.prefilterEngine())
             assertNull(bridge.knowledgeResolver())
         } finally {
