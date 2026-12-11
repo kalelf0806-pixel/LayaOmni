@@ -105,9 +105,10 @@ Cet audit est statique et porte sur le code contenu dans l'archive et le commit 
 
 ## 6. Ordre de réalisation recommandé
 
-1. Créer un jeu de données synthétique reproduisant les opérations add, recall, update, archive, delete, backup et restore.
-2. Ajouter des tests de caractérisation du coffre actuel sans changer sa logique.
-3. Définir le modèle de domaine pur, les identifiants et la politique de suppression.
-4. Construire un adaptateur de lecture qui transforme les traces existantes en objets candidats sans inventer les champs absents.
-5. Implémenter les projections versionnées et leur reconstruction.
-6. Concevoir seulement ensuite une migration additive et réversible.
+1. Créer un jeu de données synthétique reproduisant les opérations add, recall, update, archive, delete, backup, restore et migration.
+2. Ajouter des tests de caractérisation du coffre actuel sans changer sa logique. La suite doit injecter un échec au milieu de la migration, vérifier qu'une nouvelle tentative dans la même instance reprend correctement sans déclarer prématurément la migration terminée, puis prouver qu'une seconde exécution est idempotente.
+3. Vérifier par SHA-256 que la destination est strictement identique à la source avant toute suppression du fichier historique. Un hash absent, impossible à calculer ou différent doit bloquer la suppression ; le test doit vérifier que la source reste intacte et que la reprise reste possible.
+4. Définir le modèle de domaine pur, les identifiants et la politique de suppression.
+5. Construire un adaptateur de lecture qui transforme les traces existantes en objets candidats sans inventer les champs absents.
+6. Implémenter les projections versionnées et leur reconstruction.
+7. Concevoir seulement ensuite une migration additive et réversible.
