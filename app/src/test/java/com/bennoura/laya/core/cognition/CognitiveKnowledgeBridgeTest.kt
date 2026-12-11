@@ -51,7 +51,7 @@ class CognitiveKnowledgeBridgeTest {
 
             val skillResult = RomeGuidanceNativeSkill(bridge).executeQuery("développeur informatique")
             assertTrue(skillResult is SkillResult.Markdown)
-            val markdown = (skillResult as SkillResult.Markdown).content
+            val markdown = skillResult.content
             assertTrue(markdown.contains("GUIDANCE_ONLY_UNAPPROVED"))
             assertTrue(markdown.contains("DRAFT"))
             assertTrue(markdown.contains("NOT_RUN"))
@@ -79,7 +79,7 @@ class CognitiveKnowledgeBridgeTest {
                 RomeGuidanceNativeSkill(bridge).executeQuery("développeur informatique")
             }
             assertTrue(unavailable is SkillResult.Markdown)
-            assertTrue((unavailable as SkillResult.Markdown).content.contains(CognitiveKnowledgeBridge.ROME_FILE))
+            assertTrue(unavailable.content.contains(CognitiveKnowledgeBridge.ROME_FILE))
             assertNull(bridge.prefilterEngine())
             assertNull(bridge.knowledgeResolver())
         } finally {
