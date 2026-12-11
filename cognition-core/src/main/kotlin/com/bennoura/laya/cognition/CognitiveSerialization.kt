@@ -88,12 +88,12 @@ public class CanonicalCognitiveCodec<T>(
         if (payloadVersion != null && payloadVersion != schemaVersion) {
             throw IllegalArgumentException("Envelope and payload schema versions differ")
         }
-        val unsignedEnvelope = buildJsonObject {
+        val unsignedEnvelope = canonicalize(buildJsonObject {
             put("formatVersion", JsonPrimitive(FORMAT_VERSION))
             put("objectType", JsonPrimitive(objectType))
             put("schemaVersion", JsonPrimitive(schemaVersion))
             put("payload", payload)
-        }
+        })
         val fingerprint = sha256(unsignedEnvelope.toString())
         val completeEnvelope = canonicalize(buildJsonObject {
             unsignedEnvelope.forEach { (key, element) -> put(key, element) }
@@ -130,12 +130,12 @@ public class CanonicalCognitiveCodec<T>(
         if (payloadVersion != null && payloadVersion != schemaVersion) {
             throw SerializationException("Envelope and payload schema versions differ")
         }
-        val unsignedEnvelope = buildJsonObject {
+        val unsignedEnvelope = canonicalize(buildJsonObject {
             put("formatVersion", JsonPrimitive(formatVersion))
             put("objectType", JsonPrimitive(actualType))
             put("schemaVersion", JsonPrimitive(schemaVersion))
             put("payload", payload)
-        }
+        })
         val expectedFingerprint = sha256(unsignedEnvelope.toString())
         val suppliedFingerprint = envelope.getValue("sha256").jsonPrimitive.content
         if (!constantTimeEquals(expectedFingerprint, suppliedFingerprint)) {
