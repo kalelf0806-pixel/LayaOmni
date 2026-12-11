@@ -33,7 +33,7 @@ class CognitiveClaimComparatorTest {
     )
 
     @Test
-    fun mirroredSourcesCountAsOneIndependentGroup() {
+    fun mirroredSourcesCountAsOneIndependentGroupAndRetainAuthorityAssessment() {
         val claim = CognitiveClaim(
             statement = "The measured condition is present.",
             domain = "environment",
@@ -57,6 +57,8 @@ class CognitiveClaimComparatorTest {
         val result = report.candidates.single()
         assertEquals(2, result.supportingEvidenceCount)
         assertEquals(setOf("publisher-record-42"), result.independentSupportingSourceGroups)
+        assertEquals(2, result.applicableSourceAuthority.size)
+        assertTrue(result.applicableSourceAuthority.all { it.role == SourceAuthorityRole.PRIMARY })
     }
 
     @Test
