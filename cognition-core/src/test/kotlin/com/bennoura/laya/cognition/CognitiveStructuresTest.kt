@@ -19,7 +19,8 @@ class CognitiveStructuresTest {
                 premiseClaimIds = emptyList(),
                 premiseEvidenceIds = emptyList(),
                 method = InferenceMethod.DEDUCTION,
-                resultSummary = "Result"
+                resultSummary = "Result",
+                createdAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
         assertFailsWith<IllegalArgumentException> {
@@ -28,7 +29,8 @@ class CognitiveStructuresTest {
                 premiseClaimIds = listOf(premiseId),
                 premiseEvidenceIds = emptyList(),
                 method = InferenceMethod.DEDUCTION,
-                resultSummary = " "
+                resultSummary = " ",
+                createdAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
     }
@@ -41,7 +43,8 @@ class CognitiveStructuresTest {
                 premiseClaimIds = listOf(premiseId),
                 premiseEvidenceIds = emptyList(),
                 method = InferenceMethod.STATISTICAL_MODEL,
-                resultSummary = "Estimated result"
+                resultSummary = "Estimated result",
+                createdAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
     }
@@ -54,7 +57,8 @@ class CognitiveStructuresTest {
                 premiseClaimIds = listOf(conclusionId),
                 premiseEvidenceIds = emptyList(),
                 method = InferenceMethod.DEDUCTION,
-                resultSummary = "Result"
+                resultSummary = "Result",
+                createdAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
         assertFailsWith<IllegalArgumentException> {
@@ -64,7 +68,8 @@ class CognitiveStructuresTest {
                 premiseEvidenceIds = emptyList(),
                 method = InferenceMethod.DEDUCTION,
                 resultSummary = "Result",
-                uncertainty = -0.1
+                uncertainty = -0.1,
+                createdAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
     }
@@ -79,7 +84,8 @@ class CognitiveStructuresTest {
             acquiredAt = acquired,
             evidenceIds = listOf(evidenceId),
             actions = listOf(EpisodeAction("Read sensor", "Reading recorded")),
-            consequences = listOf(EpisodeConsequence("Observation available", evidenceId))
+            consequences = listOf(EpisodeConsequence("Observation available", evidenceId)),
+            recordedAt = Instant.parse("2026-12-11T00:00:00Z")
         )
 
         assertEquals(occurred, episode.occurredAt)
@@ -93,7 +99,8 @@ class CognitiveStructuresTest {
             MemoryEpisode(
                 kind = "test",
                 occurredAt = Instant.EPOCH,
-                evidenceIds = listOf(evidenceId, evidenceId)
+                evidenceIds = listOf(evidenceId, evidenceId),
+                recordedAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
         assertFailsWith<IllegalArgumentException> {
@@ -123,14 +130,18 @@ class CognitiveStructuresTest {
                 fromId = premiseId,
                 toId = premiseId,
                 predicate = CognitiveRelationPredicate.RELATED_TO,
-                provenance = RelationProvenance(sourceId)
+                provenance = RelationProvenance(sourceId,
+                    recordedAt = Instant.parse("2026-12-11T00:00:00Z")
+                )
             )
         }
         val relation = CognitiveRelation(
             fromId = premiseId,
             toId = conclusionId,
             predicate = CognitiveRelationPredicate.DERIVED_FROM,
-            provenance = RelationProvenance(sourceId, evidenceId, "Supported by source excerpt")
+            provenance = RelationProvenance(sourceId, evidenceId, "Supported by source excerpt",
+                recordedAt = Instant.parse("2026-12-11T00:00:00Z")
+            )
         )
         assertEquals(CognitiveRelationPredicate.DERIVED_FROM, relation.predicate)
         assertEquals(evidenceId, relation.provenance.evidenceId)
