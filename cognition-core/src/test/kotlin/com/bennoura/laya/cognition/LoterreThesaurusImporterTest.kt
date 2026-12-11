@@ -159,6 +159,66 @@ class LoterreThesaurusImporterTest {
         }
     }
 
+
+    @Test
+    fun imports1511ConceptScaleGraphWith9716RelationsDeterministically() {
+        val conceptCount = 1_511
+        val expectedByPredicate = linkedMapOf(
+            "broader" to 1_540,
+            "narrower" to 1_540,
+            "related" to 5_186,
+            "exactMatch" to 1_450
+        )
+        val targets = Array(conceptCount) { linkedMapOf<String, MutableList<String>>() }
+        expectedByPredicate.forEach { (predicate, edgeCount) ->
+            repeat(edgeCount) { edgeIndex ->
+                val from = edgeIndex % conceptCount
+                val offset = edgeIndex / conceptCount + 1
+                val to = (from + offset) % conceptCount
+                targets[from].getOrPut(predicate) { mutableListOf() }
+                    .add("https://scale.example/concept/$to")
+            }
+        }
+        val graphJson = buildString {
+            append("{\"noeuds\":[")
+            repeat(conceptCount) { index ->
+                if (index > 0) append(',')
+                append("{\"@id\":\"https://scale.example/concept/$index\",")
+                append("\"prefLabel\":{\"fr\":\"Concept $index\"}")
+                targets[index].forEach { (predicate, uris) ->
+                    append(",\"$predicate\":[")
+                    append(uris.joinToString(",") { "\"$it\"" })
+                    append(']')
+                }
+                append('}')
+            }
+            append("]}")
+        }
+
+        val startedAt = System.nanoTime()
+        val first = importer.importGraph(graphJson, recordedAt)
+        val second = importer.importGraph(graphJson, recordedAt)
+        val elapsedNanos = System.nanoTime() - startedAt
+
+        assertEquals(conceptCount, first.concepts.size)
+        assertEquals(9_716, first.relations.size)
+        assertEquals(expectedByPredicate.getValue("broader"), first.relations.count {
+            it.predicate == CognitiveRelationPredicate.BROADER_THAN
+        })
+        assertEquals(expectedByPredicate.getValue("narrower"), first.relations.count {
+            it.predicate == CognitiveRelationPredicate.NARROWER_THAN
+        })
+        assertEquals(expectedByPredicate.getValue("related"), first.relations.count {
+            it.predicate == CognitiveRelationPredicate.RELATED_TO
+        })
+        assertEquals(expectedByPredicate.getValue("exactMatch"), first.relations.count {
+            it.predicate == CognitiveRelationPredicate.EQUIVALENT_TO
+        })
+        assertEquals(first.concepts, second.concepts)
+        assertEquals(first.relations, second.relations)
+        assertTrue(elapsedNanos < 30_000_000_000L, "Scale import took longer than 30 seconds")
+    }
+
     @Test
     fun ignoresDescriptiveRelationMetadataAndRetainsOnlyExplicitUriTargets() {
         val json = """
