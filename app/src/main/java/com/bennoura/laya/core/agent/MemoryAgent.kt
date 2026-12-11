@@ -91,8 +91,10 @@ class MemoryAgent(
      * d'abord ; une trace de synthèse est ajoutée quand au moins une
      * trace a été archivée et que le modèle fournit un résumé.
      */
-    suspend fun consolidate(maxChars: Int): ConsolidationReport {
-        val traces = vault.listAll(200)
+    suspend fun consolidate(maxChars: Int): ConsolidationReport =
+        consolidate(vault.listAll(200), maxChars)
+
+    private suspend fun consolidate(traces: List<MemoryTrace>, maxChars: Int): ConsolidationReport {
         val totalChars = traces.sumOf { it.contenu.length + it.domaine.length + it.entites.length }
         if (totalChars <= maxChars) {
             return ConsolidationReport(0, false, totalChars, totalChars)
@@ -147,7 +149,7 @@ class MemoryAgent(
         val traces = vault.listAll(200)
         val totalChars = traces.sumOf { it.contenu.length + it.domaine.length + it.entites.length }
         val budget = (totalChars / 2).coerceAtLeast(1000)
-        return consolidate(budget)
+        return consolidate(traces, budget)
     }
 
     private suspend fun summarizeArchived(traces: List<MemoryTrace>): String? {
