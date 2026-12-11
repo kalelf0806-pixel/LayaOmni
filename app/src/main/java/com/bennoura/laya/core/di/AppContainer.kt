@@ -155,7 +155,6 @@ class AppContainer(context: Context) {
         MemoryConsolidateNativeSkill(memoryAgent),
         MemorySaveNativeSkill(memoryAgent),
         FileVaultNativeSkill(pdfRenderer),
-        TikTokStudioNativeSkill(),
         AgentChainNativeSkill({ skillRegistry }, pdfRenderer),
         zipArchiveSkill,
         AgriFarmNativeSkill(agriChrono),
