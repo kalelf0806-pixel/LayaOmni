@@ -125,7 +125,7 @@ class ConversationalPrefilterAndResolverTest {
             }
             if (sql.contains("FROM concepts WHERE mot")) {
                 val term = parameters.firstOrNull()?.toString().orEmpty()
-                return if (term == "agriculture") listOf(profileRow()) else emptyList()
+                return if (term == "agriculture") listOf(profileRow(if (noSemanticAssociations) "" else "irrigation|pompe d'irrigation")) else emptyList()
             }
             if (sql.contains("FROM fts_concepts")) {
                 if (noSemanticAssociations || parameters.firstOrNull()?.toString()?.contains("agriculture") != true) {
