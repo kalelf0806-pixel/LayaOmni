@@ -19,8 +19,8 @@ import java.io.ByteArrayOutputStream
  * replacement before accept() returns true. Corrupt state fails closed.
  */
 public data class SequenceReplayGuardConfig(
-    public val maximumPayloadBytes: Int = 128 * 1024 * 1024,
-    public val maximumSessions: Int = 1_000_000
+    public val maximumPayloadBytes: Int = 16 * 1024 * 1024,
+    public val maximumSessions: Int = 100_000
 ) {
     init {
         require(maximumPayloadBytes > 0)
@@ -105,6 +105,9 @@ public class FileBackedSequenceReplayGuard(
                 body.flush()
             }
             buffer.toByteArray()
+        }
+        require(payloadBytes.size <= config.maximumPayloadBytes) {
+            "Anti-replay payload exceeds configured maximum size"
         }
         val digest = MessageDigest.getInstance("SHA-256").digest(payloadBytes)
         require(values.size <= config.maximumSessions) { "Anti-replay session count exceeds configured maximum" }
