@@ -60,7 +60,8 @@ class CognitiveKnowledgeTest {
                 statement = "Water boils at a lower temperature at high altitude.",
                 domain = "physics",
                 status = EpistemicStatus.CORROBORATED,
-                evidence = emptyList()
+                evidence = emptyList(),
+                recordedAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
     }
@@ -74,27 +75,46 @@ class CognitiveKnowledgeTest {
                 status = EpistemicStatus.CONTESTED,
                 evidence = listOf(
                     ClaimEvidenceLink(evidenceId, EvidenceRelation.SUPPORTS)
-                )
+                ),
+                recordedAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
     }
 
     @Test
-    fun claimRetainsTypedSupportAndTemporalValidity() {
+    fun conceptRejectsMalformedOrRelativeExternalUris() {
+        assertFailsWith<IllegalArgumentException> {
+            CognitiveConcept(labels = mapOf("fr" to "Concept"), externalUris = mapOf("bad" to "not a URI"))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            CognitiveConcept(labels = mapOf("fr" to "Concept"), externalUris = mapOf("relative" to "/entity/42"))
+        }
+    }
+
+    @Test
+    fun claimRetainsLinkedConceptsScopeExceptionsAndTemporalValidity() {
         val start = Instant.parse("2026-01-01T00:00:00Z")
         val end = Instant.parse("2026-12-31T23:59:59Z")
+        val conceptId = CognitiveId.generate()
         val claim = CognitiveClaim(
             statement = "Example proposition with traceable support.",
             domain = "general",
             status = EpistemicStatus.CORROBORATED,
             evidence = listOf(ClaimEvidenceLink(evidenceId, EvidenceRelation.SUPPORTS)),
+            conceptIds = listOf(conceptId),
+            scope = "Conditions de laboratoire contrôlées",
+            exceptions = listOf("Ne s'applique pas aux mélanges"),
             validFrom = start,
-            validUntil = end
+            validUntil = end,
+            recordedAt = Instant.parse("2026-12-11T00:00:00Z")
         )
 
         assertEquals(EvidenceRelation.SUPPORTS, claim.evidence.single().relation)
         assertEquals(start, claim.validFrom)
         assertEquals(end, claim.validUntil)
+        assertEquals(listOf(conceptId), claim.conceptIds)
+        assertEquals("Conditions de laboratoire contrôlées", claim.scope)
+        assertEquals(listOf("Ne s'applique pas aux mélanges"), claim.exceptions)
     }
 
     @Test
@@ -107,7 +127,8 @@ class CognitiveKnowledgeTest {
                 evidence = listOf(
                     ClaimEvidenceLink(evidenceId, EvidenceRelation.SUPPORTS),
                     ClaimEvidenceLink(evidenceId, EvidenceRelation.CONTRADICTS)
-                )
+                ),
+                recordedAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
         assertFailsWith<IllegalArgumentException> {
@@ -117,7 +138,8 @@ class CognitiveKnowledgeTest {
                 status = EpistemicStatus.HYPOTHESIS,
                 evidence = emptyList(),
                 validFrom = Instant.parse("2026-02-01T00:00:00Z"),
-                validUntil = Instant.parse("2026-01-01T00:00:00Z")
+                validUntil = Instant.parse("2026-01-01T00:00:00Z"),
+                recordedAt = Instant.parse("2026-12-11T00:00:00Z")
             )
         }
     }
