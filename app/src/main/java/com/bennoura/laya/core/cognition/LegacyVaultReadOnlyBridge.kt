@@ -19,26 +19,15 @@ import java.time.ZoneId
  * ensureLegacyDbMigrated()/ensureSchema() paths. Journal and embedding files are
  * observed only through read-only fingerprints and are never opened for writing.
  */
-public class LegacyVaultReadOnlyBridge(
-    private val zoneId: ZoneId,
-    private val evaluator: LegacyVaultComparativeEvaluator = LegacyVaultComparativeEvaluator(
-        LegacyMemoryTraceMapper(zoneId)
-    )
-) {
+public fun interface LegacyMemoryFtsReadOnlyRowReader {
+    public fun read(databaseFile: File, limit: Int): List<LegacyMemoryTraceInput>
+}
+
+private class BundledLegacyMemoryFtsReadOnlyRowReader : LegacyMemoryFtsReadOnlyRowReader {
     private val driver: BundledSQLiteDriver = BundledSQLiteDriver()
 
-    public fun evaluate(
-        databaseFile: File,
-        journalFile: File,
-        embeddingsFile: File,
-        limit: Int = Int.MAX_VALUE
-    ): LegacyComparativeAuditReport {
-        require(limit > 0)
-        require(databaseFile.isFile && databaseFile.canRead()) {
-            "The existing legacy database must already exist and be readable"
-        }
-        val before = listOf(databaseFile, journalFile, embeddingsFile).associateWith(::fingerprint)
-        val rows = driver.open(databaseFile.absolutePath, SQLITE_OPEN_READONLY).use { connection ->
+    override fun read(databaseFile: File, limit: Int): List<LegacyMemoryTraceInput> =
+        driver.open(databaseFile.absolutePath, SQLITE_OPEN_READONLY).use { connection ->
             connection.prepare(
                 """SELECT rowid, COALESCE(trace_id, ''), COALESCE(created_at, ''),
                     COALESCE(domaine, ''), COALESCE(entites, ''), COALESCE(mots_cles, ''),
@@ -68,6 +57,28 @@ public class LegacyVaultReadOnlyBridge(
                 }
             }
         }
+}
+
+public class LegacyVaultReadOnlyBridge(
+    private val zoneId: ZoneId,
+    private val evaluator: LegacyVaultComparativeEvaluator = LegacyVaultComparativeEvaluator(
+        LegacyMemoryTraceMapper(zoneId)
+    ),
+    private val rowReader: LegacyMemoryFtsReadOnlyRowReader = BundledLegacyMemoryFtsReadOnlyRowReader()
+) {
+
+    public fun evaluate(
+        databaseFile: File,
+        journalFile: File,
+        embeddingsFile: File,
+        limit: Int = Int.MAX_VALUE
+    ): LegacyComparativeAuditReport {
+        require(limit > 0)
+        require(databaseFile.isFile && databaseFile.canRead()) {
+            "The existing legacy database must already exist and be readable"
+        }
+        val before = listOf(databaseFile, journalFile, embeddingsFile).associateWith(::fingerprint)
+        val rows = rowReader.read(databaseFile, limit)
         val report = evaluator.evaluate(rows)
         val after = listOf(databaseFile, journalFile, embeddingsFile).associateWith(::fingerprint)
         check(before == after) {
