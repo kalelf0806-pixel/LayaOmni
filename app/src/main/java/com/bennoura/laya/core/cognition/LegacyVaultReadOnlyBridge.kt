@@ -10,7 +10,6 @@ import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.time.ZoneId
-import java.util.HexFormat
 
 /**
  * Strictly read-only comparative adapter for the historical memory_fts table.
@@ -89,6 +88,10 @@ public class LegacyVaultReadOnlyBridge(
                 digest.update(buffer, 0, count)
             }
         }
-        return HexFormat.of().formatHex(digest.digest())
+        return digest.digest().joinToString("") { byte ->\n            val value = byte.toInt() and 0xff\n            HEX_DIGITS[value ushr 4].toString() + HEX_DIGITS[value and 0x0f]\n        }
+    }
+
+    private companion object {
+        const val HEX_DIGITS: String = "0123456789abcdef"
     }
 }
