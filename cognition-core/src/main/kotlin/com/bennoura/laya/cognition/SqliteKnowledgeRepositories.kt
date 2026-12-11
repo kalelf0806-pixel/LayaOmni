@@ -136,7 +136,8 @@ public object SafeFts5Query {
     /** Exact conjunction first, then a bounded OR fallback; all terms remain quoted literals. */
     public fun candidates(input: String, maximumTerms: Int = 32): List<String> {
         require(maximumTerms > 0)
-        val terms = tokenPattern.findAll(input).map { it.value }.distinct().take(maximumTerms).toList()
+        val terms = tokenPattern.findAll(input).map { it.value }.filter(LexicalTokenPolicy::shouldRetain)
+            .distinct().take(maximumTerms).toList()
         if (terms.isEmpty()) return emptyList()
         val quoted = terms.map { "\"" + it.replace("\"", "\"\"") + "\"" }
         val conjunction = quoted.joinToString(" AND ")
