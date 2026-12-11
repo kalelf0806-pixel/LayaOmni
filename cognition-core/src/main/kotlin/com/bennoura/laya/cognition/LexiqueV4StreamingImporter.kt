@@ -21,7 +21,9 @@ public class LexiqueV4ImportStream internal constructor(
 }
 
 /** Streaming TSV/CSV reader for Lexique v4-like exports. */
-public class LexiqueV4StreamingImporter {
+public class LexiqueV4StreamingImporter(
+    private val config: LexiqueImportConfig = LexiqueImportConfig()
+) {
     public fun importLines(lines: Sequence<String>): LexiqueV4ImportStream {
         var seen = 0L
         var imported = 0L
@@ -34,6 +36,9 @@ public class LexiqueV4StreamingImporter {
             val iterator = lines.iterator()
             if (!iterator.hasNext()) return@sequence
             val headerLine = iterator.next()
+            require(headerLine.length <= config.maximumLineLength) {
+                "Lexique header exceeds the configured maximum line length"
+            }
             val delimiter = detectDelimiter(headerLine)
             val headers = parseRow(headerLine, delimiter).map(::normalizeHeader)
             val formIndex = headers.indexOfFirst { it in FORM_HEADERS }
@@ -53,6 +58,10 @@ public class LexiqueV4StreamingImporter {
                     continue
                 }
                 seen++
+                if (line.length > config.maximumLineLength) {
+                    malformed++
+                    continue
+                }
                 val cells = runCatching { parseRow(line, delimiter) }.getOrNull()
                 val form = cells?.getOrNull(formIndex)?.trim()
                 val lemma = cells?.getOrNull(lemmaIndex)?.trim()
@@ -66,7 +75,7 @@ public class LexiqueV4StreamingImporter {
                 val etymology = cells.getOrNull(etymologyIndex)?.trim()?.takeIf(String::isNotBlank)
                 val rootType = cells.getOrNull(rootTypeIndex)?.trim().orEmpty()
                 val rootKind = rootKind(rootType, etymology)
-                val language = cells.getOrNull(languageIndex)?.trim()?.takeIf(String::isNotBlank) ?: "fr"
+                val language = cells.getOrNull(languageIndex)?.trim()?.takeIf(String::isNotBlank) ?: config.defaultLanguageTag
                 val projection = project(lemma) ?: project(form)
                 val rootForm = root ?: extractRoot(etymology)
                 val record = runCatching {
