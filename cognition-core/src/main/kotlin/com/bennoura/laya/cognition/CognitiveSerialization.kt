@@ -186,10 +186,9 @@ public class CanonicalCognitiveCodec<T>(
     }
 
     private fun sha256(value: String): String =
-        
-            MessageDigest.getInstance("SHA-256")
-                .digest(value.toByteArray(StandardCharsets.UTF_8))
-        )
+        MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(StandardCharsets.UTF_8))
+            .toLowercaseHex()
 
     private fun constantTimeEquals(first: String, second: String): Boolean =
         MessageDigest.isEqual(
