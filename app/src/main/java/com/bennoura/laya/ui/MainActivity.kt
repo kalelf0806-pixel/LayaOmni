@@ -104,21 +104,23 @@ class MainActivity : ComponentActivity() {
 
                 Scaffold(
                     topBar = {
-                        TopAppBar(
-                            title = { Text(stringResource(R.string.app_name)) },
-                            actions = {
-                                Button(
-                                    onClick = { vm.emergencyStopAll() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.padding(end = 8.dp)
-                                ) {
-                                    Icon(Icons.Default.Stop, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(if (busy) stringResource(R.string.main_stop_active) else stringResource(R.string.main_stop))
+                        if (tab != 0) {
+                            TopAppBar(
+                                title = { Text(stringResource(R.string.app_name)) },
+                                actions = {
+                                    Button(
+                                        onClick = { vm.emergencyStopAll() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(end = 8.dp)
+                                    ) {
+                                        Icon(Icons.Default.Stop, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (busy) stringResource(R.string.main_stop_active) else stringResource(R.string.main_stop))
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     },
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
@@ -135,6 +137,7 @@ class MainActivity : ComponentActivity() {
                     Column(
                         Modifier
                             .fillMaxSize()
+                            .then(if (tab == 0) Modifier.statusBarsPadding() else Modifier)
                             .padding(padding)
                             .consumeWindowInsets(padding)
                             .imePadding()
