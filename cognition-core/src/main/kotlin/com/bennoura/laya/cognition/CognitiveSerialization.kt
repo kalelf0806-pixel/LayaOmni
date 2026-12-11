@@ -3,6 +3,7 @@ package com.bennoura.laya.cognition
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.HexFormat
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
@@ -84,17 +86,17 @@ public class UnsupportedSchemaVersionException(
 public class CanonicalCognitiveCodec<T>(
     public val objectType: String,
     private val serializer: KSerializer<T>,
-    private val schemaVersionOf: (T) -> Int = { 1 }
+    private val schemaVersionOf: ((T) -> Int)? = null
 ) {
     init {
         require(objectType.isNotBlank()) { "Object type must not be blank" }
     }
 
     public fun encode(value: T): CanonicalEncodedRecord {
-        val schemaVersion = schemaVersionOf(value)
-        validateSchemaVersion(schemaVersion)
         val payload = canonicalize(CanonicalJson.instance.encodeToJsonElement(serializer, value))
-        val payloadVersion = (payload as? JsonObject)?.get("schemaVersion")?.jsonPrimitive?.content?.toIntOrNull()
+        val payloadVersion = readPayloadSchemaVersion(payload)
+        val schemaVersion = schemaVersionOf?.invoke(value) ?: payloadVersion ?: 1
+        validateSchemaVersion(schemaVersion)
         if (payloadVersion != null && payloadVersion != schemaVersion) {
             throw IllegalArgumentException("Envelope and payload schema versions differ")
         }
@@ -122,21 +124,19 @@ public class CanonicalCognitiveCodec<T>(
         if (envelope.keys != expectedKeys) {
             throw SerializationException("Canonical envelope fields do not match the required schema")
         }
-        val formatVersion = envelope.getValue("formatVersion").jsonPrimitive.content.toIntOrNull()
-            ?: throw SerializationException("formatVersion must be an integer")
+        val formatVersion = requiredJsonInteger(envelope, "formatVersion")
         if (formatVersion != FORMAT_VERSION) {
             throw UnsupportedSchemaVersionException("canonical-envelope", formatVersion)
         }
-        val actualType = envelope.getValue("objectType").jsonPrimitive.content
+        val actualType = requiredJsonString(envelope, "objectType")
         if (actualType != objectType) {
             throw SerializationException("Expected $objectType but received $actualType")
         }
-        val schemaVersion = envelope.getValue("schemaVersion").jsonPrimitive.content.toIntOrNull()
-            ?: throw SerializationException("schemaVersion must be an integer")
+        val schemaVersion = requiredJsonInteger(envelope, "schemaVersion")
         validateSchemaVersion(schemaVersion)
 
         val payload = canonicalize(envelope.getValue("payload"))
-        val payloadVersion = (payload as? JsonObject)?.get("schemaVersion")?.jsonPrimitive?.content?.toIntOrNull()
+        val payloadVersion = readPayloadSchemaVersion(payload)
         if (payloadVersion != null && payloadVersion != schemaVersion) {
             throw SerializationException("Envelope and payload schema versions differ")
         }
@@ -147,11 +147,37 @@ public class CanonicalCognitiveCodec<T>(
             put("payload", payload)
         })
         val expectedFingerprint = sha256(unsignedEnvelope.toString())
-        val suppliedFingerprint = envelope.getValue("sha256").jsonPrimitive.content
+        val suppliedFingerprint = requiredJsonString(envelope, "sha256")
         if (!constantTimeEquals(expectedFingerprint, suppliedFingerprint)) {
             throw SerializationException("Canonical record SHA-256 integrity check failed")
         }
         return CanonicalJson.instance.decodeFromJsonElement(serializer, payload)
+    }
+
+    private fun requiredJsonString(envelope: JsonObject, key: String): String {
+        val element = envelope[key]
+        if (element !is JsonPrimitive || !element.isString) {
+            throw SerializationException("$key must be a JSON string")
+        }
+        return element.content
+    }
+
+    private fun requiredJsonInteger(envelope: JsonObject, key: String): Int {
+        val element = envelope[key]
+        if (element !is JsonPrimitive || element.isString || element.intOrNull == null) {
+            throw SerializationException("$key must be a JSON integer")
+        }
+        return requireNotNull(element.intOrNull)
+    }
+
+    private fun readPayloadSchemaVersion(payload: JsonElement): Int? {
+        val objectPayload = payload as? JsonObject ?: return null
+        if ("schemaVersion" !in objectPayload) return null
+        val element = objectPayload.getValue("schemaVersion")
+        if (element !is JsonPrimitive || element.isString || element.intOrNull == null) {
+            throw SerializationException("payload.schemaVersion must be a JSON integer")
+        }
+        return requireNotNull(element.intOrNull)
     }
 
     private fun validateSchemaVersion(version: Int) {
@@ -161,9 +187,10 @@ public class CanonicalCognitiveCodec<T>(
     }
 
     private fun sha256(value: String): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray(StandardCharsets.UTF_8))
-            .joinToString("") { byte -> "%02x".format(byte) }
+        HexFormat.of().formatHex(
+            MessageDigest.getInstance("SHA-256")
+                .digest(value.toByteArray(StandardCharsets.UTF_8))
+        )
 
     private fun constantTimeEquals(first: String, second: String): Boolean =
         MessageDigest.isEqual(
@@ -202,6 +229,45 @@ public class CanonicalCognitiveCodec<T>(
             "independentContradictingSourceGroups"
         )
     }
+}
+
+/**
+ * Typed factories for every schema-versioned cognitive model.
+ *
+ * The codec also derives schemaVersion from the serialized payload when no
+ * selector is supplied; these factories make the supported versioned entry
+ * points explicit and prevent callers from accidentally omitting that selector.
+ */
+public object CanonicalCognitiveCodecs {
+    public fun forClaim(): CanonicalCognitiveCodec<CognitiveClaim> =
+        CanonicalCognitiveCodec("cognitive-claim", CognitiveClaim.serializer()) { it.schemaVersion }
+
+    public fun forInference(): CanonicalCognitiveCodec<CognitiveInference> =
+        CanonicalCognitiveCodec("cognitive-inference", CognitiveInference.serializer()) { it.schemaVersion }
+
+    public fun forMemoryEpisode(): CanonicalCognitiveCodec<MemoryEpisode> =
+        CanonicalCognitiveCodec("memory-episode", MemoryEpisode.serializer()) { it.schemaVersion }
+
+    public fun forConcept(): CanonicalCognitiveCodec<CognitiveConcept> =
+        CanonicalCognitiveCodec("cognitive-concept", CognitiveConcept.serializer()) { it.schemaVersion }
+
+    public fun forRelation(): CanonicalCognitiveCodec<CognitiveRelation> =
+        CanonicalCognitiveCodec("cognitive-relation", CognitiveRelation.serializer()) { it.schemaVersion }
+
+    public fun forRevision(): CanonicalCognitiveCodec<CognitiveRevision> =
+        CanonicalCognitiveCodec("cognitive-revision", CognitiveRevision.serializer()) { it.schemaVersion }
+
+    public fun forCompetency(): CanonicalCognitiveCodec<CognitiveCompetency> =
+        CanonicalCognitiveCodec("cognitive-competency", CognitiveCompetency.serializer()) { it.schemaVersion }
+
+    public fun forObjective(): CanonicalCognitiveCodec<CognitiveObjective> =
+        CanonicalCognitiveCodec("cognitive-objective", CognitiveObjective.serializer()) { it.schemaVersion }
+
+    public fun forIntention(): CanonicalCognitiveCodec<CognitiveIntention> =
+        CanonicalCognitiveCodec("cognitive-intention", CognitiveIntention.serializer()) { it.schemaVersion }
+
+    public fun forTemporalRecord(): CanonicalCognitiveCodec<CognitiveTemporalRecord> =
+        CanonicalCognitiveCodec("cognitive-temporal-record", CognitiveTemporalRecord.serializer()) { it.schemaVersion }
 }
 
 /** Exact canonical JSON and its SHA-256 content fingerprint. */
