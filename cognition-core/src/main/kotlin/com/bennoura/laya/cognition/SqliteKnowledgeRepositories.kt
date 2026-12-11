@@ -195,7 +195,7 @@ public class SqliteLexiconRepository(private val database: SqliteReadOnlyDatabas
                 grammaticalCategory = requireNotNull(row.string("cgram")),
                 gender = row.string("genre"), number = row.string("nombre"),
                 wordFrequency = row.double("freq_mot"), lemmaFrequency = row.double("freq_lemme"),
-                isLemma = row.long("is_lem") != 0L
+                isLemma = row.long("is_lem") == 1L
             )
         }
     }
