@@ -249,10 +249,8 @@ class StorageGuard(context: Context) {
             val refreshLegacyDefault = when (fileName) {
                 "router_cloud_decision.md" ->
                     current != null && !current.contains("§9.11") &&
-                        (current.contains("# §9.10 — prompt renforcé") ||
-                            current.contains("# §9.10 — prompt renforcé"))
+                        current.contains("# §9.10 — prompt renforcé")
                 "router_cloud_extract.md" ->
-                    current != null && !current.contains("§9.9") &&
                     current != null && !current.contains("§9.9") && current.contains("§9.8")
                 else -> false
             }
