@@ -13,8 +13,8 @@ public class CognitiveCanonicalStoreTest {
     private val now: Instant = Instant.parse("2026-12-11T00:00:00.123456789Z")
     private val claimCodec = CanonicalCognitiveCodecs.forClaim()
     private val revisionCodec = CanonicalCognitiveCodecs.forRevision()
-    private val evidenceCodec = CanonicalCognitiveCodec("cognitive-evidence", CognitiveEvidence.serializer()) { 1 }
-    private val sourceCodec = CanonicalCognitiveCodec("cognitive-source", CognitiveSource.serializer()) { 1 }
+    private val evidenceCodec = CanonicalCognitiveCodecs.forEvidence()
+    private val sourceCodec = CanonicalCognitiveCodecs.forSource()
 
     private fun newStore(): InMemoryTransactionalCognitiveCanonicalStore =
         InMemoryTransactionalCognitiveCanonicalStore(
@@ -22,7 +22,11 @@ public class CognitiveCanonicalStoreTest {
                 .register(claimCodec) { it.id }
                 .register(revisionCodec) { it.id }
                 .register(evidenceCodec) { it.id }
-                .register(sourceCodec) { it.id },
+                .register(sourceCodec) { it.id }
+                .register(CanonicalCognitiveCodecs.forConcept()) { it.id }
+                .register(CanonicalCognitiveCodecs.forCompetency()) { it.id }
+                .register(CanonicalCognitiveCodecs.forObjective()) { it.id }
+                .register(CanonicalCognitiveCodecs.forIntention()) { it.id },
             CanonicalStoreAccessController { }
         )
 
@@ -143,6 +147,7 @@ public class CognitiveCanonicalStoreTest {
             put(value.id, claimCodec, value)
             put(evidence.id, evidenceCodec, evidence)
             appendRevision(first)
+            appendRevision(revision(evidence.id, 1))
         }
 
         val erased = store.transaction {
@@ -154,7 +159,7 @@ public class CognitiveCanonicalStoreTest {
             )
         }
 
-        assertEquals(3, erased.erasedRecordCount)
+        assertEquals(4, erased.erasedRecordCount)
         assertNull(store.read(value.id, claimCodec))
         assertNull(store.read(evidence.id, evidenceCodec))
         val backup = store.exportBackup(now.plusSeconds(6))
@@ -244,6 +249,73 @@ public class CognitiveCanonicalStoreTest {
         }
         assertEquals(updated, store.read(original.id, claimCodec))
         assertEquals(listOf(first, second), store.readAllForTest(revisionCodec).sortedBy { it.revisionNumber })
+    }
+
+    @Test
+    public fun replaceWithRevisionRejectsMismatchBetweenObjectAndRevisionNumbers(): Unit {
+        val store = newStore()
+
+        fun <T : CognitiveRevisioned> assertMismatch(
+            codec: CanonicalCognitiveCodec<T>,
+            id: CognitiveId,
+            original: T,
+            mismatched: T
+        ): Unit {
+            val first = revision(id, 1)
+            store.transaction {
+                put(id, codec, original)
+                appendRevision(first)
+            }
+            assertFailsWith<IllegalArgumentException> {
+                store.transaction {
+                    replaceWithRevision(id, codec, mismatched, revision(id, 2, first.id))
+                }
+            }
+            assertEquals(original, store.read(id, codec))
+            assertEquals(
+                listOf(first),
+                store.readAllForTest(revisionCodec).filter { it.subjectId == id }.sortedBy { it.revisionNumber }
+            )
+        }
+
+        val claim = claim("Versioned claim")
+        assertMismatch(claimCodec, claim.id, claim, claim.copy(revision = 3))
+
+        val conceptCodec = CanonicalCognitiveCodecs.forConcept()
+        val concept = CognitiveConcept(labels = mapOf("en" to "Water"))
+        assertMismatch(conceptCodec, concept.id, concept, concept.copy(revision = 3))
+
+        val competencyCodec = CanonicalCognitiveCodecs.forCompetency()
+        val competency = CognitiveCompetency(
+            name = "Measure temperature",
+            domain = "physics",
+            description = "A synthetic measurement capability",
+            method = "Use a calibrated thermometer",
+            preconditions = listOf("Calibration is current"),
+            requiredResources = listOf("Thermometer"),
+            risks = listOf("Calibration drift"),
+            validationTests = listOf(
+                CompetencyValidationTest("basic", "Basic validation", "Expected result")
+            ),
+            createdAt = now
+        )
+        assertMismatch(competencyCodec, competency.id, competency, competency.copy(revision = 3))
+
+        val objectiveCodec = CanonicalCognitiveCodecs.forObjective()
+        val objective = CognitiveObjective(
+            statement = "Measure a sample",
+            domain = "physics",
+            successCriteria = listOf(ObjectiveCriterion("accuracy", "Within tolerance")),
+            createdAt = now
+        )
+        assertMismatch(objectiveCodec, objective.id, objective, objective.copy(revision = 3))
+
+        val intentionCodec = CanonicalCognitiveCodecs.forIntention()
+        val intention = CognitiveIntention(
+            intendedAction = "Review the measurement",
+            createdAt = now
+        )
+        assertMismatch(intentionCodec, intention.id, intention, intention.copy(revision = 3))
     }
 
     @Test
