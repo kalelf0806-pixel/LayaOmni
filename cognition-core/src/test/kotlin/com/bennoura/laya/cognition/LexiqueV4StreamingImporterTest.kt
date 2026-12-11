@@ -105,6 +105,20 @@ class LexiqueV4StreamingImporterTest {
     }
 
     @Test
+    fun overlongRowsAreCountedAsMalformedWithoutMaterializingThem() {
+        val boundedImporter = LexiqueV4StreamingImporter(
+            LexiqueImportConfig(maximumLineLength = 24)
+        )
+        val stream = boundedImporter.importLines(sequenceOf(
+            "forme\\tlemme\\tcgram",
+            "une_forme_beaucoup_trop_longue\\tune_forme_beaucoup_trop_longue\\tNOM"
+        ))
+        assertEquals(emptyList(), stream.records.toList())
+        assertEquals(1L, stream.report().dataLinesSeen)
+        assertEquals(1L, stream.report().malformedLinesIgnored)
+    }
+
+    @Test
     fun malformedHeaderIsRejectedAndEmptyStreamProducesAnEmptyReport() {
         assertFailsWith<IllegalArgumentException> {
             importer.importLines(sequenceOf("forme\tlemme", "mot\tmot")).records.toList()
