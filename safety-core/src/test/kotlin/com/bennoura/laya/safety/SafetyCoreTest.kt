@@ -25,6 +25,8 @@ class SafetyCoreTest {
             proof.sessionId == expected.sessionId && proof.challengeReference == expected.expectedHeartbeatChallenge &&
                 !at.isBefore(proof.issuedAt) && at.isBefore(proof.validUntil)
         },
+        SafetyEvidenceVerifier { snapshot, at -> snapshot.verified && snapshot.integrityValid && !snapshot.capturedAt.isAfter(at) },
+        ProposalFactsVerifier { proposal, _, _ -> proposal.factVerificationReference != null },
         SafeStateSink { safeCommands += it }
     )
 
@@ -39,7 +41,7 @@ class SafetyCoreTest {
         batteryPercent: Int? = null
     ): BrainToSafetyEnvelope = BrainToSafetyEnvelope(
         session.sessionId, sequence, now.minusSeconds(1), now.plusSeconds(3),
-        ActionProposal("proposal-$sequence", action, ActionScope.PHYSICAL, classification, bounds, factsVerified, ownership),
+        ActionProposal("proposal-$sequence", action, ActionScope.PHYSICAL, classification, bounds, if (factsVerified) "verified-facts-ref" else null, ownership),
         heartbeat, evidence, batteryPercent
     )
 
