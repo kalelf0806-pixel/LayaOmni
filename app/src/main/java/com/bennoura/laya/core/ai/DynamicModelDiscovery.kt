@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit
 @Serializable
 enum class ProviderKind { GEMINI, OPENAI_COMPAT, LOCAL_LITERT }
 @Serializable
-enum class ModelNature { DECISION, TEXT_CHAT, IMAGE_GEN, TTS_AUDIO, MUSIC_AUDIO, LIVE_BIDI, VIDEO_GEN, EMBEDDING, SPECIALIZED }
+enum class ModelNature { DECISION, TEXT_CHAT, TTS_AUDIO, MUSIC_AUDIO, LIVE_BIDI, EMBEDDING, SPECIALIZED }
 
 @Serializable
 data class DiscoveredModel(
@@ -500,8 +500,6 @@ class DynamicModelDiscovery(
             "createDecision" in methods -> ModelNature.DECISION
             "embedContent" in methods && "generateContent" !in methods -> ModelNature.EMBEDDING
             "bidiGenerateContent" in methods && "generateContent" !in methods -> ModelNature.LIVE_BIDI
-            "predictLongRunning" in methods -> ModelNature.VIDEO_GEN
-            "generateImages" in methods || "-image" in id.lowercase() || "imagen" in id.lowercase() || "nano-banana" in id.lowercase() -> ModelNature.IMAGE_GEN
             "-tts" in id.lowercase() || "text-to-speech" in low -> ModelNature.TTS_AUDIO
             "lyria" in id.lowercase() -> ModelNature.MUSIC_AUDIO
             "generateContent" in methods -> ModelNature.TEXT_CHAT
@@ -706,12 +704,11 @@ class DynamicModelDiscovery(
         val perKeyAll = discoverAllKeysParallel(apiKeys, forceRefresh = true)
         val perKeyDiscovered = apiKeys.mapIndexed { idx, k ->
             Triple(idx + 1, k, perKeyAll.getOrElse(idx) { emptyList() }.filter {
-                it.nature in setOf(ModelNature.DECISION, ModelNature.TEXT_CHAT, ModelNature.IMAGE_GEN, ModelNature.TTS_AUDIO, ModelNature.SPECIALIZED)
+                it.nature in setOf(ModelNature.DECISION, ModelNature.TEXT_CHAT, ModelNature.TTS_AUDIO, ModelNature.SPECIALIZED)
             })
         }
 
         val payloadText = """{"contents":[{"role":"user","parts":[{"text":"ok"}]}],"generationConfig":{"maxOutputTokens":4}}"""
-        val payloadImg = """{"contents":[{"role":"user","parts":[{"text":"tiny dot"}]}],"generationConfig":{"responseModalities":["IMAGE","TEXT"]}}"""
         val payloadTts = """{"contents":[{"role":"user","parts":[{"text":"Read aloud: Bonjour."}]}],"generationConfig":{"responseModalities":["AUDIO"]}}"""
 
         val matrix = linkedMapOf<Triple<String, ModelNature, Int>, MutableMap<Int, String>>()
@@ -724,7 +721,6 @@ class DynamicModelDiscovery(
                         val (url, pl) = when (spec.nature) {
                             ModelNature.DECISION -> decisionUrlFor(spec.apiVersion) to
                                 """{"model":"${spec.id}","input":"ok","questions":{"c":{"type":"choice","instructions":"Pick","criteria":{"A":"Simple","B":"Complex"}}}}"""
-                            ModelNature.IMAGE_GEN -> modelMethodUrl(spec.apiVersion, "generateContent", spec.id) to payloadImg
                             ModelNature.TTS_AUDIO -> modelMethodUrl(spec.apiVersion, "generateContent", spec.id) to payloadTts
                             else -> modelMethodUrl(spec.apiVersion, "generateContent", spec.id) to payloadText
                         }
@@ -774,7 +770,7 @@ class DynamicModelDiscovery(
         }
 
         val sb = StringBuilder("Versions API actives : ${activeApiVersions.joinToString(", ")}\n\n")
-        for (nat in listOf(ModelNature.DECISION, ModelNature.TEXT_CHAT, ModelNature.IMAGE_GEN, ModelNature.TTS_AUDIO, ModelNature.SPECIALIZED)) {
+        for (nat in listOf(ModelNature.DECISION, ModelNature.TEXT_CHAT, ModelNature.TTS_AUDIO, ModelNature.SPECIALIZED)) {
             val rows = matrix.entries.filter { it.key.second == nat }
                 .sortedByDescending { e -> e.value.values.count { it.startsWith("✅") } * 100 - e.value.values.count { it.startsWith("❌") } }
             if (rows.isEmpty()) continue
@@ -788,7 +784,7 @@ class DynamicModelDiscovery(
             sb.append("\n")
         }
         val fullFirst = perKeyAll.firstOrNull().orEmpty()
-        for (nat in listOf(ModelNature.LIVE_BIDI, ModelNature.MUSIC_AUDIO, ModelNature.VIDEO_GEN, ModelNature.EMBEDDING)) {
+        for (nat in listOf(ModelNature.LIVE_BIDI, ModelNature.MUSIC_AUDIO, ModelNature.EMBEDDING)) {
             val list = fullFirst.filter { it.nature == nat }
             if (list.isNotEmpty()) {
                 sb.append("### ${nat.name} (${list.size} découverts)\n")
