@@ -5,6 +5,7 @@ import com.bennoura.laya.core.agent.CognitiveEventStream
 import com.bennoura.laya.core.agent.MemoryAgent
 import com.bennoura.laya.core.agent.SelfCorrectionLoop
 import com.bennoura.laya.core.agent.SuccessCapitalizer
+import com.bennoura.laya.core.cognition.CognitiveKnowledgeBridge
 import com.bennoura.laya.core.ai.*
 import com.bennoura.laya.core.db.*
 import com.bennoura.laya.core.robot.RobotBody
@@ -48,6 +49,8 @@ class AppContainer(context: Context) {
         .build()
 
     val storageGuard = StorageGuard(appContext)
+    // Référentiels Lexique + ROME : ouverture SQLite paresseuse et strictement en lecture seule.
+    val cognitiveKnowledge = CognitiveKnowledgeBridge(storageGuard)
     val logger = LayaLogger(storageGuard)
     // Agent autonome — bus d'événements cognitifs unifié (OpenHands) :
     // créé tôt, il consigne perceptions, décisions, actions et
@@ -158,7 +161,8 @@ class AppContainer(context: Context) {
         AgentChainNativeSkill({ skillRegistry }, pdfRenderer),
         zipArchiveSkill,
         AgriFarmNativeSkill(agriChrono),
-        HereNavigationSkill(appContext)
+        HereNavigationSkill(appContext),
+        RomeGuidanceNativeSkill(cognitiveKnowledge)
     )
 
     val skillRegistry: SkillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills, storageGuard, ssrfValidator)
