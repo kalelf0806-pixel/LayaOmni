@@ -1,0 +1,209 @@
+package com.bennoura.laya.cognition
+
+import java.time.Instant
+import kotlinx.serialization.SerializationException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+public class CognitiveCanonicalStoreTest {
+    private val now: Instant = Instant.parse("2026-12-11T00:00:00.123456789Z")
+    private val claimCodec = CanonicalCognitiveCodecs.forClaim()
+    private val revisionCodec = CanonicalCognitiveCodecs.forRevision()
+    private val evidenceCodec = CanonicalCognitiveCodec("cognitive-evidence", CognitiveEvidence.serializer()) { 1 }
+    private val sourceCodec = CanonicalCognitiveCodec("cognitive-source", CognitiveSource.serializer()) { 1 }
+
+    private fun newStore(): InMemoryTransactionalCognitiveCanonicalStore =
+        InMemoryTransactionalCognitiveCanonicalStore(
+            CanonicalCodecRegistry()
+                .register(claimCodec) { it.id }
+                .register(revisionCodec) { it.id }
+                .register(evidenceCodec) { it.id }
+                .register(sourceCodec) { it.id }
+        )
+
+    private fun claim(statement: String = "A synthetic proposition"): CognitiveClaim =
+        CognitiveClaim(
+            statement = statement,
+            domain = "test",
+            status = EpistemicStatus.HYPOTHESIS,
+            evidence = emptyList(),
+            recordedAt = now
+        )
+
+    private fun revision(
+        subjectId: CognitiveId,
+        number: Int,
+        predecessor: CognitiveId? = null
+    ): CognitiveRevision = CognitiveRevision(
+        subjectId = subjectId,
+        revisionNumber = number,
+        predecessorRevisionId = predecessor,
+        changeKind = if (number == 1) RevisionChangeKind.CREATED else RevisionChangeKind.UPDATED,
+        reason = if (number == 1) "Initial synthetic record" else "Synthetic update",
+        createdAt = now.plusSeconds(number.toLong())
+    )
+
+    @Test
+    public fun transactionRollsBackEveryWriteWhenFailureOccursMidTransaction(): Unit {
+        val store = newStore()
+        val claim = claim()
+        val source = CognitiveSource(
+            kind = CognitiveSourceKind.DOCUMENT,
+            locator = "synthetic://source/1"
+        )
+        val failure = assertFailsWith<IllegalStateException> {
+            store.transaction {
+                put(claim.id, claimCodec, claim)
+                put(source.id, sourceCodec, source)
+                error("Injected failure after two writes")
+            }
+        }
+        assertEquals("Injected failure after two writes", failure.message)
+        assertNull(store.read(claim.id, claimCodec))
+        assertTrue(store.exportBackup(now).records.isEmpty())
+    }
+
+    @Test
+    public fun canonicalReadsDetectInMemoryPayloadCorruption(): Unit {
+        val store = newStore()
+        val value = claim()
+        store.transaction { put(value.id, claimCodec, value) }
+        store.corruptRecordForTesting(
+            CanonicalRecordKey(claimCodec.objectType, value.id),
+            """{"formatVersion":1,"objectType":"cognitive-claim","schemaVersion":1,"payload":{},"sha256":"${"0".repeat(64)}"}"""
+        )
+        assertFailsWith<CanonicalStoreIntegrityException> {
+            store.read(value.id, claimCodec)
+        }
+    }
+
+    @Test
+    public fun revisionsMustBeAppendOnlyAndExactlySequential(): Unit {
+        val store = newStore()
+        val value = claim()
+        val first = revision(value.id, 1)
+        store.transaction {
+            put(value.id, claimCodec, value)
+            appendRevision(first)
+        }
+
+        assertFailsWith<IllegalArgumentException> {
+            store.transaction { appendRevision(revision(value.id, 3, first.id)) }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            store.transaction { appendRevision(revision(value.id, 2, CognitiveId.generate())) }
+        }
+
+        val second = revision(value.id, 2, first.id)
+        store.transaction { appendRevision(second) }
+        assertEquals(listOf(first, second), store.readAllForTest(revisionCodec))
+        assertFailsWith<IllegalArgumentException> {
+            store.transaction { appendRevision(second) }
+        }
+    }
+
+    @Test
+    public fun erasureRemovesCanonicalPayloadsAndLeavesContentFreeAudit(): Unit {
+        val store = newStore()
+        val value = claim("SENSITIVE SYNTHETIC CONTENT MUST NOT SURVIVE")
+        val evidence = CognitiveEvidence(
+            sourceId = CognitiveId.generate(),
+            kind = EvidenceKind.EXCERPT,
+            locator = "synthetic://evidence/1",
+            content = "SENSITIVE EVIDENCE BODY"
+        )
+        val first = revision(value.id, 1)
+        store.transaction {
+            put(value.id, claimCodec, value)
+            put(evidence.id, evidenceCodec, evidence)
+            appendRevision(first)
+        }
+
+        val erased = store.transaction {
+            erase(
+                subjectId = value.id,
+                ownedRecordIds = setOf(evidence.id),
+                erasedAt = now.plusSeconds(5),
+                reason = CanonicalErasureReason.USER_REQUEST
+            )
+        }
+
+        assertEquals(3, erased.erasedRecordCount)
+        assertNull(store.read(value.id, claimCodec))
+        assertNull(store.read(evidence.id, evidenceCodec))
+        val backup = store.exportBackup(now.plusSeconds(6))
+        assertTrue(backup.records.isEmpty())
+        assertTrue(backup.invalidations.any { it.subjectId == value.id })
+        assertEquals(1, backup.auditEntries.size)
+        val audit = backup.auditEntries.single()
+        assertEquals(erased.auditId, audit.auditId)
+        assertEquals(CanonicalErasureReason.USER_REQUEST, audit.reason)
+        assertFalse(audit.toString().contains("SENSITIVE"))
+        assertFalse(backup.toString().contains("SENSITIVE"))
+    }
+
+    @Test
+    public fun validBackupRestoresAtomicallyAndCorruptBackupIsRejectedWithoutReplacingState(): Unit {
+        val sourceStore = newStore()
+        val original = claim("Backup source")
+        val source = CognitiveSource(kind = CognitiveSourceKind.DOCUMENT, locator = "synthetic://backup")
+        sourceStore.transaction {
+            put(original.id, claimCodec, original)
+            put(source.id, sourceCodec, source)
+        }
+        val backup = sourceStore.exportBackup(now)
+
+        val targetStore = newStore()
+        val existing = claim("Must remain after failed restore")
+        targetStore.transaction { put(existing.id, claimCodec, existing) }
+
+        val corrupt = backup.corruptedCopy(
+            CanonicalRecordKey(claimCodec.objectType, original.id),
+            backup.records.getValue(CanonicalRecordKey(claimCodec.objectType, original.id)).replace(
+                "Backup source",
+                "Tampered backup"
+            )
+        )
+        assertFailsWith<CanonicalStoreIntegrityException> { targetStore.restoreBackup(corrupt) }
+        assertEquals(existing, targetStore.read(existing.id, claimCodec))
+        assertNull(targetStore.read(original.id, claimCodec))
+
+        targetStore.restoreBackup(backup)
+        assertEquals(original, targetStore.read(original.id, claimCodec))
+        assertEquals(source, targetStore.read(source.id, sourceCodec))
+        assertNull(targetStore.read(existing.id, claimCodec))
+    }
+
+    @Test
+    public fun backupRejectsMissingManifestEntryAndUnknownCanonicalCodec(): Unit {
+        val store = newStore()
+        val value = claim()
+        store.transaction { put(value.id, claimCodec, value) }
+        val backup = store.exportBackup(now)
+        val missingCodecStore = InMemoryTransactionalCognitiveCanonicalStore(CanonicalCodecRegistry())
+        assertFailsWith<CanonicalStoreIntegrityException> { missingCodecStore.restoreBackup(backup) }
+        assertNotNull(backup.recordFingerprints[CanonicalRecordKey(claimCodec.objectType, value.id)])
+    }
+
+    @Test
+    public fun projectionInvalidationCanBeAcknowledgedOnlyInItsOwnTransaction(): Unit {
+        val store = newStore()
+        val value = claim()
+        store.transaction { put(value.id, claimCodec, value) }
+        store.transaction {
+            erase(value.id, emptySet(), now, CanonicalErasureReason.OTHER)
+        }
+        assertTrue(store.exportBackup(now).invalidations.any { it.subjectId == value.id })
+        store.transaction { acknowledgeProjectionInvalidation(value.id) }
+        assertFalse(store.exportBackup(now).invalidations.any { it.subjectId == value.id })
+    }
+
+    private fun <T : Any> InMemoryTransactionalCognitiveCanonicalStore.readAllForTest(
+        codec: CanonicalCognitiveCodec<T>
+    ): List<T> = transaction { readAll(codec) }
+}
