@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsWalk
@@ -207,8 +209,8 @@ fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier) {
                 robot.visionAvailable
             )
             SensorChip(Icons.Default.Mic, stringResource(R.string.cockpit_sensor_audio), robot.audioAvailable)
-            SensorChip(Icons.Default.VolumeUp, stringResource(R.string.cockpit_sensor_speech), robot.speechAvailable)
-            SensorChip(Icons.Default.DirectionsWalk, stringResource(R.string.cockpit_sensor_mobility), robot.mobilityAvailable)
+            SensorChip(Icons.AutoMirrored.Filled.VolumeUp, stringResource(R.string.cockpit_sensor_speech), robot.speechAvailable)
+            SensorChip(Icons.AutoMirrored.Filled.DirectionsWalk, stringResource(R.string.cockpit_sensor_mobility), robot.mobilityAvailable)
         }
         Spacer(Modifier.height(4.dp))
         Text(
