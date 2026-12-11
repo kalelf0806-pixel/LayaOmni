@@ -87,6 +87,7 @@ public object LexicalPrimitiveVocabulary {
 
 public data class PrefilterConfig(
     public val morphologyLimit: Int = 50,
+    public val maximumInputCharacters: Int = 16_384,
     public val maximumAnalyzedTokens: Int = 256,
     public val stopWords: Set<String> = LexicalTokenPolicy.stopWords,
     public val intentionWords: Set<String> = LexicalTokenPolicy.intentionWords,
@@ -106,7 +107,8 @@ public data class PrefilterConfig(
 ) {
     init {
         require(morphologyLimit > 0)
-        require(maximumAnalyzedTokens > 0)
+        require(maximumInputCharacters > 0)
+        require(maximumAnalyzedTokens in 1 until Int.MAX_VALUE)
     }
     public fun shouldRetain(token: String): Boolean =
         LexicalTokenPolicy.shouldRetain(token, stopWords, intentionWords)
