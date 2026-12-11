@@ -118,6 +118,31 @@ class CognitiveKnowledgeTest {
     }
 
     @Test
+    fun claimRejectsBlankScopeExceptionsAndDuplicateConceptReferences() {
+        val conceptId = CognitiveId.generate()
+        fun claimWith(
+            conceptIds: List<CognitiveId> = emptyList(),
+            scope: String? = null,
+            exceptions: List<String> = emptyList()
+        ) = CognitiveClaim(
+            statement = "A proposition with validated metadata.",
+            domain = "general",
+            status = EpistemicStatus.HYPOTHESIS,
+            evidence = emptyList(),
+            conceptIds = conceptIds,
+            scope = scope,
+            exceptions = exceptions,
+            recordedAt = Instant.parse("2026-12-11T00:00:00Z")
+        )
+
+        assertFailsWith<IllegalArgumentException> { claimWith(scope = "   ") }
+        assertFailsWith<IllegalArgumentException> { claimWith(exceptions = listOf("valid", "  ")) }
+        assertFailsWith<IllegalArgumentException> {
+            claimWith(conceptIds = listOf(conceptId, conceptId))
+        }
+    }
+
+    @Test
     fun claimRejectsDuplicateEvidenceLinksAndInvertedValidity() {
         assertFailsWith<IllegalArgumentException> {
             CognitiveClaim(
