@@ -212,7 +212,7 @@ fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            "${hw.modelName} • ${hw.capacity.maxTokens} tok • ${hw.capacity.maxImages} img",
+            "${hw.modelName} • ${hw.capacity.maxTokens} tok",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onPrimaryContainer
         )
