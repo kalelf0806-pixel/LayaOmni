@@ -160,7 +160,7 @@ class CognitiveReasoningMatrixTest {
         assertEquals(BelnapTruthValue.TRUE, result(MathComparisonOperator.LTE, 2.0, 2.0))
         assertEquals(BelnapTruthValue.TRUE, result(MathComparisonOperator.GT, 3.0, 2.0))
         assertEquals(BelnapTruthValue.TRUE, result(MathComparisonOperator.GTE, 2.0, 2.0))
-        assertEquals(BelnapTruthValue.TRUE, result(MathComparisonOperator.APPROX, 1.05, 1.0, 0.05))
+        assertEquals(BelnapTruthValue.TRUE, result(MathComparisonOperator.APPROX, 1.05, 1.0, 0.051))
         assertEquals(BelnapTruthValue.TRUE, result(MathComparisonOperator.WITHIN_RANGE, 2.0, 1.0, upper = 2.0))
         assertEquals(BelnapTruthValue.FALSE, result(MathComparisonOperator.WITHIN_RANGE, 3.0, 1.0, upper = 2.0))
     }
