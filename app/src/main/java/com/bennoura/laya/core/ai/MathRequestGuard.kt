@@ -21,5 +21,5 @@ internal fun isExplicitMathRequest(query: String): Boolean {
     )
     if (binaryExpression.containsMatchIn(normalized)) return true
 
-    return Regex("""√\s*\d+(?:[.,]\d+)?""").containsMatchIn(normalized)
+    return Regex("""√\s*\(?\s*\d+(?:[.,]\d+)?\s*\)?""").containsMatchIn(normalized)
 }
