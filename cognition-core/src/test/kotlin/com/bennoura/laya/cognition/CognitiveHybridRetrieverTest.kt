@@ -51,6 +51,24 @@ class CognitiveHybridRetrieverTest {
     }
 
     @Test
+    fun canonicalEncodedRecordFactoryReusesCodecSha256WithoutRehashingEnvelopeJson() {
+        val concept = CognitiveConcept(
+            labels = mapOf("fr" to "Mémoire", "en" to "Memory"),
+            externalUris = mapOf("loterre" to "https://loterre.example/concept/memory")
+        )
+        val encoded = CanonicalCognitiveCodecs.forConcept().encode(concept)
+        val document = CognitiveRetrievalDocument.fromCanonicalEncodedRecord(
+            subjectId = concept.id,
+            encodedRecord = encoded,
+            lexicalText = "mémoire memory"
+        )
+
+        assertEquals(encoded.json, document.canonicalEncodedContent)
+        assertEquals(encoded.sha256, document.contentFingerprint)
+        assertTrue(document.contentFingerprint.matches(Regex("[0-9a-f]{64}")))
+    }
+
+    @Test
     fun vectorSearchIsGlobalAndFindsSemanticMatchesOutsideLexicalCandidates() {
         val lexicalCandidate = document(CognitiveId.generate(), lexical = "apple fruit")
         val semanticCandidate = document(CognitiveId.generate(), lexical = "unrelated material")
