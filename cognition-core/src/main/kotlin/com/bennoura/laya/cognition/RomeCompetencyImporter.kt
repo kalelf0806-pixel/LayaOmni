@@ -81,32 +81,54 @@ public class RomeCompetencyImporter(
         importedAt: Instant,
         delimiter: Char? = null
     ): RomeImportResult {
-        val iterator = lines.iterator()
-        if (!iterator.hasNext()) return RomeImportResult(emptyList(), RomeImportReport(0, 0, 0))
-        val headerLine = iterator.next()
-        val separator = delimiter ?: if ('\t' in headerLine) '\t' else ','
-        val headers = parseDelimitedRow(headerLine, separator).map(::normalizeHeader)
-        require("code_rome" in headers && ("intitule" in headers || "titre" in headers)) {
-            "ROME export header requires code_rome and intitule"
-        }
-        val rows = mutableListOf<RomeImportedOccupation>()
+        val stream = streamDelimited(lines, importedAt, delimiter)
+        val occupations = stream.records.toList().sortedBy { it.romeCode }
+        return RomeImportResult(occupations, stream.report())
+    }
+
+    /** Lazy single-pass CSV/TSV import; each occupation is emitted before the next row is parsed. */
+    public fun streamDelimited(
+        lines: Sequence<String>,
+        importedAt: Instant,
+        delimiter: Char? = null
+    ): RomeImportStream {
         var seen = 0
+        var imported = 0
         var malformed = 0
-        while (iterator.hasNext()) {
-            val line = iterator.next()
-            if (line.isBlank()) continue
-            seen++
-            val cells = runCatching { parseDelimitedRow(line, separator) }.getOrNull()
-            val values = cells?.let { headers.indices.associate { index ->
-                headers[index] to it.getOrElse(index) { "" }
-            } }
-            val occupation = values?.let { runCatching { parseDelimitedOccupation(it, importedAt) }.getOrNull() }
-            if (occupation == null) malformed++ else rows += occupation
+        var started = false
+        val records = sequence {
+            check(!started) { "A ROME import stream can only be consumed once" }
+            started = true
+            val iterator = lines.iterator()
+            if (!iterator.hasNext()) return@sequence
+            val headerLine = iterator.next()
+            val separator = delimiter ?: if ('\\t' in headerLine) '\\t' else ','
+            val headers = parseDelimitedRow(headerLine, separator).map(::normalizeHeader)
+            require("code_rome" in headers && ("intitule" in headers || "titre" in headers)) {
+                "ROME export header requires code_rome and intitule"
+            }
+            while (iterator.hasNext()) {
+                val line = iterator.next()
+                if (line.isBlank()) continue
+                seen++
+                val cells = runCatching { parseDelimitedRow(line, separator) }.getOrNull()
+                val values = cells?.let { headers.indices.associate { index ->
+                    headers[index] to it.getOrElse(index) { "" }
+                } }
+                val occupation = values?.let { runCatching {
+                    parseDelimitedOccupation(it, importedAt)
+                }.getOrNull() }
+                if (occupation == null) {
+                    malformed++
+                } else {
+                    imported++
+                    yield(occupation)
+                }
+            }
         }
-        return RomeImportResult(
-            rows.sortedBy { it.romeCode },
-            RomeImportReport(seen, rows.size, malformed)
-        )
+        return RomeImportStream(records) {
+            RomeImportReport(seen, imported, malformed)
+        }
     }
 
     private fun parseJsonOccupation(element: JsonElement, importedAt: Instant): RomeImportedOccupation {
