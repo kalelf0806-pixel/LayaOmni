@@ -16,6 +16,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // sqlite-android publishes its Android AAR through JitPack.
+        maven { url = uri("https://jitpack.io") }
     }
 }
 rootProject.name = "LayaOmni"
