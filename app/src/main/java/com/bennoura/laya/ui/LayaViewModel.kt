@@ -290,6 +290,13 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     init {
         c.vault.setMemoryEnabled(true)
         _memoryEnabled.value = true
+        // Archive at the ViewModel lifecycle level, not from a visible screen:
+        // completed turns are saved even if the Assistant composable is not active.
+        viewModelScope.launch {
+            _busy.drop(1).collect { isBusy ->
+                if (!isBusy) archiveCurrentConversation()
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) { _folderStats.value = c.storageGuard.inspectSubfolders() }
         if (c.vault.getExecutionMode() != ExecutionMode.LOCAL_ONLY && c.vault.getGeminiApiKeys().isNotEmpty()) {
             refreshQuotaDashboard(forceDiscover = false)
