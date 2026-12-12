@@ -1,17 +1,15 @@
 package com.bennoura.laya.core.cognition
 
-import android.database.Cursor
-import android.database.sqlite.SQLiteDatabase
 import com.bennoura.laya.cognition.SqliteQueryPortConfig
 import com.bennoura.laya.cognition.SqliteReadOnlyQueryPort
 import com.bennoura.laya.cognition.SqliteRow
 
 /**
- * Android-native adapter for the pure-JVM cognitive SQLite repositories.
- * The file must already exist in app-private or external runtime storage.
+ * Read-only adapter for the pure-JVM cognitive repositories.
+ * Bundled requery SQLite (FTS5/BM25) is preferred over Android's system SQLite.
  */
 public class AndroidSqliteReadOnlyQueryPort private constructor(
-    private val database: SQLiteDatabase,
+    private val database: ReadOnlySqliteHandle,
     private val config: SqliteQueryPortConfig
 ) : SqliteReadOnlyQueryPort {
     init {
@@ -19,20 +17,11 @@ public class AndroidSqliteReadOnlyQueryPort private constructor(
     }
 
     override fun query(sql: String, parameters: List<Any?>): List<SqliteRow> {
-        val arguments = parameters.map { it?.toString() }.toTypedArray()
-        val cursor = database.rawQuery(sql, arguments)
-        return try {
-            buildList {
-                while (cursor.moveToNext()) {
-                    check(size < config.maximumRows) {
-                        "SQLite query exceeded the configured row limit of " + config.maximumRows
-                    }
-                    add(cursor.toSqliteRow())
-                }
-            }
-        } finally {
-            cursor.close()
+        val rows = database.query(sql, parameters.map { it?.toString() })
+        check(rows.size <= config.maximumRows) {
+            "SQLite query exceeded the configured row limit of " + config.maximumRows
         }
+        return rows.map(::SqliteRow)
     }
 
     override fun close() {
@@ -40,15 +29,14 @@ public class AndroidSqliteReadOnlyQueryPort private constructor(
     }
 
     public companion object {
-        /** Opens a database file without write access; no copy or background work is performed. */
+        /** Opens a database without write access; no copy or background work is performed. */
         public fun openReadOnly(
             path: String,
             config: SqliteQueryPortConfig = SqliteQueryPortConfig()
         ): AndroidSqliteReadOnlyQueryPort {
             require(path.isNotBlank()) { "SQLite path must not be blank" }
-            val database = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY)
+            val database = AndroidSqliteAccess.open(path)
             return try {
-                // OPEN_READONLY enforces the native write barrier; no writable handle is exposed.
                 AndroidSqliteReadOnlyQueryPort(database, config)
             } catch (failure: Throwable) {
                 database.close()
@@ -56,19 +44,4 @@ public class AndroidSqliteReadOnlyQueryPort private constructor(
             }
         }
     }
-}
-
-private fun Cursor.toSqliteRow(): SqliteRow {
-    val values = LinkedHashMap<String, Any?>(columnCount)
-    for (index in 0 until columnCount) {
-        values[getColumnName(index)] = when (getType(index)) {
-            Cursor.FIELD_TYPE_NULL -> null
-            Cursor.FIELD_TYPE_INTEGER -> getLong(index)
-            Cursor.FIELD_TYPE_FLOAT -> getDouble(index)
-            Cursor.FIELD_TYPE_STRING -> getString(index)
-            Cursor.FIELD_TYPE_BLOB -> getBlob(index)
-            else -> null
-        }
-    }
-    return SqliteRow(values)
 }
