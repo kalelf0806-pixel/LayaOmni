@@ -648,7 +648,7 @@ $transcript"""
     }
 
     fun attachUri(uri: Uri) = attachUris(listOf(uri))
-    private fun sanitizeFileName(raw: String) = raw.replace(Regex("[/\\\\:*?\"<>|\\r\n]+"), "_").trim().ifBlank { "fichier" }
+    private fun sanitizeFileName(raw: String) = raw.replace(Regex("[/\\\\:*?\"<>|\\r\\n]+"), "_").trim().ifBlank { "fichier" }
     private fun ephemeralFileFor(originalName: String) = File(File(c.storageGuard.tempDir, "slot_${System.nanoTime()}").apply { mkdirs() }, sanitizeFileName(originalName))
 
     private fun compressImageToTemp(cr: ContentResolver, uri: Uri, originalName: String): File? {
@@ -907,31 +907,31 @@ $transcript"""
                     resolved.occupations.isNotEmpty() || resolved.plan.spatialAndQuantitativeConstraints.isNotEmpty()
                 }?.let { resolved ->
                     buildString {
-                        append("## Contexte documentaire ROME / Lexique\n")
-                        append("Objectif : ").append(resolved.plan.goalSummary.take(500)).append("\n")
+                        append("## Contexte documentaire ROME / Lexique\\n")
+                        append("Objectif : ").append(resolved.plan.goalSummary.take(500)).append("\\n")
                         if (resolved.occupations.isNotEmpty()) {
-                            append("Métiers et compétences ROME (toutes DRAFT / NOT_RUN) :\n")
+                            append("Métiers et compétences ROME (toutes DRAFT / NOT_RUN) :\\n")
                             resolved.occupations.take(6).forEach { occupation ->
                                 append("- ").append(occupation.romeCode).append(" — ")
-                                    .append(occupation.concept.labels["fr"] ?: occupation.romeCode).append("\n")
+                                    .append(occupation.concept.labels["fr"] ?: occupation.romeCode).append("\\n")
                                 occupation.competencies.take(8).forEach { competency ->
                                     append("  - ").append(competency.name).append(" [")
                                         .append(competency.approvalStatus.name).append(" / ")
-                                        .append(competency.validationTests.joinToString { it.outcome.name }).append("]\n")
+                                        .append(competency.validationTests.joinToString { it.outcome.name }).append("]\\n")
                                 }
                             }
                         }
                         if (resolved.plan.steps.isNotEmpty()) {
-                            append("Étapes ordonnées :\n")
+                            append("Étapes ordonnées :\\n")
                             resolved.plan.steps.take(8).forEach { step ->
                                 append(step.order).append(". ").append(step.title).append(" — ")
-                                    .append(step.description.take(260)).append("\n")
+                                    .append(step.description.take(260)).append("\\n")
                             }
                         }
-                        if (resolved.plan.requiredToolsAndResources.isNotEmpty()) append("Ressources / outils : ").append(resolved.plan.requiredToolsAndResources.take(12).joinToString("; ")).append("\n")
-                        if (resolved.plan.requiredKnowledge.isNotEmpty()) append("Savoirs théoriques : ").append(resolved.plan.requiredKnowledge.take(12).joinToString("; ")).append("\n")
-                        if (resolved.plan.spatialAndQuantitativeConstraints.isNotEmpty()) append("Primitives spatiales / quantitatives : ").append(resolved.plan.spatialAndQuantitativeConstraints.take(12).joinToString("; ")).append("\n")
-                        if (resolved.plan.safetyRisksAndPrecautions.isNotEmpty()) append("Risques / précautions : ").append(resolved.plan.safetyRisksAndPrecautions.take(12).joinToString("; ")).append("\n")
+                        if (resolved.plan.requiredToolsAndResources.isNotEmpty()) append("Ressources / outils : ").append(resolved.plan.requiredToolsAndResources.take(12).joinToString("; ")).append("\\n")
+                        if (resolved.plan.requiredKnowledge.isNotEmpty()) append("Savoirs théoriques : ").append(resolved.plan.requiredKnowledge.take(12).joinToString("; ")).append("\\n")
+                        if (resolved.plan.spatialAndQuantitativeConstraints.isNotEmpty()) append("Primitives spatiales / quantitatives : ").append(resolved.plan.spatialAndQuantitativeConstraints.take(12).joinToString("; ")).append("\\n")
+                        if (resolved.plan.safetyRisksAndPrecautions.isNotEmpty()) append("Risques / précautions : ").append(resolved.plan.safetyRisksAndPrecautions.take(12).joinToString("; ")).append("\\n")
                         append("GUIDANCE_ONLY_UNAPPROVED — compétences DRAFT / NOT_RUN. Aucune exécution physique autorisée.")
                     }.take(8_000)
                 }.orEmpty()
