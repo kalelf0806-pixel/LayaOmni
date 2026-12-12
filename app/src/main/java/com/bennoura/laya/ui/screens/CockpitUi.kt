@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
@@ -26,6 +27,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
@@ -177,7 +179,7 @@ private fun SensorChip(icon: ImageVector, label: String, available: Boolean) {
 }
 
 @Composable
-fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier) {
+fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier, onMenuClick: (() -> Unit)? = null, traceCount: Int? = null, onTracesClick: (() -> Unit)? = null) {
     val hw by vm.hwReport.collectAsState()
     val robot by vm.robotStatus.collectAsState()
     CockpitCard(
@@ -204,11 +206,22 @@ fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier) {
             SensorChip(Icons.AutoMirrored.Filled.DirectionsWalk, stringResource(R.string.cockpit_sensor_mobility), robot.mobilityAvailable)
         }
         Spacer(Modifier.height(4.dp))
-        Text(
-            "${hw.modelName} • ${hw.capacity.maxTokens} tok",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer
-        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${hw.modelName} • ${hw.capacity.maxTokens} tok",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.weight(1f)
+            )
+            if (traceCount != null && onTracesClick != null) {
+                AssistChip(onClick = onTracesClick, label = { Text("Traces ($traceCount)") })
+            }
+            if (onMenuClick != null) {
+                IconButton(onClick = onMenuClick, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Menu, "Ouvrir le menu", Modifier.size(19.dp))
+                }
+            }
+        }
     }
 }
 
