@@ -1,6 +1,8 @@
 package com.bennoura.laya.skills.nativeimpl
 
-import java.util.Locale
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
 import kotlin.math.*
 
 /** Évaluateur MATLAB-like déterministe, Kotlin pur et hors ligne. */
@@ -42,7 +44,13 @@ object MatlabExpressionEngine {
             v.rows.forEach{append("| ").append(it.joinToString(" | "){fmt(it)}).append(" |\n")}
         }.trimEnd()
     }
-    private fun fmt(x:Double)=if(abs(x)<1e-12)"0" else String.format(Locale.US,"%.8g",x)
+    private fun fmt(x:Double):String {
+        if (abs(x) < 1e-12) return "0"
+        return BigDecimal.valueOf(x)
+            .round(MathContext(8, RoundingMode.HALF_UP))
+            .stripTrailingZeros()
+            .toPlainString()
+    }
 
     private fun splitStatements(s:String):List<String>{
         val out=mutableListOf<String>();var p=0;var b=0;var start=0
