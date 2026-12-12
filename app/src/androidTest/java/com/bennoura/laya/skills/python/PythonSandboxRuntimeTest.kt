@@ -28,6 +28,7 @@ class PythonSandboxRuntimeTest {
     @Test
     fun timeoutKillsOnlySandboxAndAllowsRestart() = runBlocking {
         val sandbox = client()
+        assertEquals("ready", sandbox.execute("print('ready')").trim())
         val startedAt = SystemClock.elapsedRealtime()
         val failure = runCatching { sandbox.execute("while True: pass") }.exceptionOrNull()
         val elapsed = SystemClock.elapsedRealtime() - startedAt
