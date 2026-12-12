@@ -367,22 +367,23 @@ fun AssistantScreen(vm: LayaViewModel) {
                                     )
                                     is MsgPart.Code -> {
                                         var collapsed by remember { mutableStateOf(false) }
-                                        CockpitCard(
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                            containerColor = MaterialTheme.colorScheme.surface
-                                        ) {
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                Text("<> ${part.lang}", style = MaterialTheme.typography.labelMedium)
+                                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(part.lang.ifBlank { "Code" }.uppercase(), style = MaterialTheme.typography.labelMedium)
                                                 Row {
-                                                    IconButton(onClick = { vm.saveCodeBlock(part.lang, part.code) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Download, stringResource(R.string.assistant_code_save), Modifier.size(18.dp)) }
-                                                    IconButton(onClick = { vm.copyText(ctx, part.lang, part.code) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.ContentCopy, stringResource(R.string.assistant_code_copy), Modifier.size(18.dp)) }
-                                                    IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(32.dp)) { Icon(if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp)) }
+                                                    IconButton(onClick = { vm.saveCodeBlock(part.lang, part.code) }, modifier = Modifier.size(32.dp)) {
+                                                        Icon(Icons.Default.Download, stringResource(R.string.assistant_code_save), Modifier.size(18.dp))
+                                                    }
+                                                    IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(32.dp)) {
+                                                        Icon(if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp))
+                                                    }
                                                 }
                                             }
-                                            if (!collapsed) {
-                                                HorizontalDivider()
-                                                SelectionContainer { Text(part.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp)) }
-                                            }
+                                            if (!collapsed) MarkdownCodeCard(part.lang, part.code)
                                         }
                                     }
                                 }
