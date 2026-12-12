@@ -610,13 +610,43 @@ $transcript"""
         return outFile
     }
 
+    /**
+     * Budget documentaire calculé à partir de la fenêtre d'entrée du modèle
+     * actif (Cloud) ou de la capacité calculée du modèle local. Une réserve
+     * de contexte est conservée pour le système, l'historique et la question.
+     */
+    private fun currentAttachmentTextBudgetChars(): Int {
+        val cfg = c.vault.getLocalLlmConfig()
+        val localMode = _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
+        val maxContextTokens = if (localMode) {
+            c.hardwareProfiler.computeCapacity(
+                c.vault.getLocalModelPath().takeIf { it.isNotBlank() },
+                cfg.backend,
+                cfg
+            ).maxTokens
+        } else {
+            val textModels = _orchestratorOptions.value.filter {
+                it.nature == ModelNature.TEXT_CHAT && it.inputLimit > 0
+            }
+            val configuredId = c.vault.getOrchestratorModelId()
+            textModels.firstOrNull { it.id.equals(configuredId, ignoreCase = true) }?.inputLimit
+                ?: textModels.minOfOrNull { it.inputLimit }
+                ?: cfg.maxNumTokens
+        }
+        val reservedTokens = (maxContextTokens * 0.40).toInt()
+        val attachmentTokens = (maxContextTokens - reservedTokens).coerceAtLeast(256)
+        return (attachmentTokens * 2).coerceAtLeast(512)
+    }
+
     fun attachUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             val cr = appContext.contentResolver; val added = mutableListOf<PendingAttachment>()
             var totalBytes = _pendingAttachments.value.sumOf { it.file?.length() ?: (it.extractedText?.length?.toLong() ?: 0L) }
+            var remainingTextBudget = (currentAttachmentTextBudgetChars() - _pendingAttachments.value.sumOf { it.extractedText?.length ?: 0 }).coerceAtLeast(0)
             val slotsLeft = (40 - _pendingAttachments.value.size).coerceAtLeast(0)
             for (uri in uris.take(slotsLeft)) {
+                val textBudgetBefore = remainingTextBudget
                 val mime = cr.getType(uri) ?: "application/octet-stream"
                 val name = cr.query(uri, null, null, null, null)?.use { cur -> val idx = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (cur.moveToFirst() && idx >= 0) cur.getString(idx) else "fichier" } ?: "fichier"
                 if (mime == "application/zip" || mime == "application/x-zip-compressed" || name.endsWith(".zip", true)) {
@@ -625,8 +655,16 @@ $transcript"""
                 }
                 runCatching {
                     val att = when {
-                        mime == "application/pdf" || name.endsWith(".pdf", true) -> PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = cr.openInputStream(uri)?.use { c.pdfRenderer.extractTextFromPdfStream(it) }.orEmpty().take(3_500_000))
-                        mime.startsWith("text/") || listOf(".txt", ".md", ".json", ".py", ".kt", ".c", ".h", ".cpp", ".sh", ".csv", ".sql", ".xml", ".yaml", ".yml").any { name.endsWith(it, true) } -> PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = cr.openInputStream(uri)?.bufferedReader()?.readText().orEmpty().take(3_500_000))
+                        mime == "application/pdf" || name.endsWith(".pdf", true) -> {
+                            val extracted = cr.openInputStream(uri)?.use { c.pdfRenderer.extractTextFromPdfStream(it) }.orEmpty().take(remainingTextBudget)
+                            remainingTextBudget = (remainingTextBudget - extracted.length).coerceAtLeast(0)
+                            PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = extracted)
+                        }
+                        mime.startsWith("text/") || listOf(".txt", ".md", ".json", ".py", ".kt", ".c", ".h", ".cpp", ".sh", ".csv", ".sql", ".xml", ".yaml", ".yml").any { name.endsWith(it, true) } -> {
+                            val extracted = cr.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty().take(remainingTextBudget)
+                            remainingTextBudget = (remainingTextBudget - extracted.length).coerceAtLeast(0)
+                            PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = extracted)
+                        }
                         mime.startsWith("image/") -> { val jpg = compressImageToTemp(cr, uri, name); if (jpg != null) PendingAttachment(displayName = name, file = jpg, mimeType = "image/jpeg") else { val tmp = ephemeralFileFor(name); cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmp).use { inp.copyTo(it) } }; PendingAttachment(displayName = name, file = tmp, mimeType = mime) } }
                         mime.startsWith("video/") -> {
                             val tmpVid = ephemeralFileFor(name); cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmpVid).use { inp.copyTo(it) } }
@@ -640,7 +678,7 @@ $transcript"""
                         else -> { val tmp = ephemeralFileFor(name); cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmp).use { inp.copyTo(it) } }; PendingAttachment(displayName = name, file = tmp, mimeType = mime) }
                     }
                     val size = att.file?.length() ?: (att.extractedText?.length?.toLong() ?: 0L)
-                    if (totalBytes + size <= 14_000_000L) { totalBytes += size; added += att } else att.file?.delete()
+                    if (totalBytes + size <= 14_000_000L) { totalBytes += size; added += att } else { remainingTextBudget = textBudgetBefore; att.file?.delete() }
                 }
             }
             if (added.isNotEmpty()) _pendingAttachments.update { (it + added).take(40) }
@@ -840,7 +878,7 @@ $transcript"""
                 } else {
                     _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Décision sémantique..."
                     val routable = if (atts.isEmpty()) {
-                        val catalogTools = allSkills.value.filter { it.isNative || it.isDynamic }
+                        val catalogTools = allSkills.value.filter { (it.isNative || it.isDynamic) && (!isLocalRun || it.offlineCapable) }
                             .map { RoutableToolSpec(it.id, it.name, it.description) }
                         // Always expose the optional offline CogMemo corpus to semantic routing;
                         // the model selects it only when the request concerns cognitive science,
