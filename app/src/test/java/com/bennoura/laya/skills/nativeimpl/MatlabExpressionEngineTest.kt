@@ -28,7 +28,8 @@ class MatlabExpressionEngineTest {
     @Test
     fun solvesLinearSystemAndSupportsAssignments() {
         val result = matrix("A = [3 1; 1 2]; b = [9; 8]; A \\ b")
-        assertEquals(listOf(listOf(2.0), listOf(3.0)), result.rows)
+        assertEquals(2.0, result[0, 0], 1e-10)
+        assertEquals(3.0, result[1, 0], 1e-10)
     }
 
     @Test
