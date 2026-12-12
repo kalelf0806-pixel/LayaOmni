@@ -14,8 +14,8 @@ import kotlin.math.*
 /**
  * 1. Calculateur Scientifique & Ingenieur deterministe (0 token, 0 RAM)
  */
-class MathCalcNativeSkill : NativeSkill {
-    override val id = "math_calc"
+class MatlabCalcNativeSkill : NativeSkill {
+    override val id = "matlab_calc"
 
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult {
         val raw = input.trim()

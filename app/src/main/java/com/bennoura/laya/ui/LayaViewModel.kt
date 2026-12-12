@@ -29,7 +29,7 @@ import com.bennoura.laya.skills.core.FunnelQuestion
 import com.bennoura.laya.skills.core.SkillFunnelStepResult
 import com.bennoura.laya.skills.core.SkillResult
 import com.bennoura.laya.skills.core.SkillStagingStore
-import com.bennoura.laya.skills.nativeimpl.MathCalcNativeSkill
+import com.bennoura.laya.skills.nativeimpl.MatlabCalcNativeSkill
 import com.bennoura.laya.skills.core.StagedSkill
 import com.bennoura.laya.skills.science.*
 import kotlinx.coroutines.*
@@ -475,8 +475,8 @@ $transcript"""
         if (q.isBlank()) return null
         val isPureExpr = Regex("""^[-+*/^()0-9.,\s×÷]+$""").matches(q) &&
             q.any { it in "+-*/^×÷" } && q.any { it.isDigit() }
-        val isConversion = MathCalcNativeSkill.isSupportedConversion(q)
-        return if (isPureExpr || isConversion) LocalDecisionResult("math_calc", q, false) else null
+        val isConversion = MatlabCalcNativeSkill.isSupportedConversion(q)
+        return if (isPureExpr || isConversion) LocalDecisionResult("matlab_calc", q, false) else null
     }
 
     fun togglePinSkill(skillId: String) { _pinnedSkillIds.value = c.vault.togglePinnedSkill(skillId) }

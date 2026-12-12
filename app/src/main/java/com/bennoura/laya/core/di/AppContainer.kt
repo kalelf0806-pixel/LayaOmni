@@ -153,7 +153,7 @@ class AppContainer(context: Context) {
         DeviceHealthNativeSkill(appContext),
         DeviceSensorsNativeSkill(hardwareProfiler),
         GeminiQuotaDiagNativeSkill(vault, discovery),
-        MathCalcNativeSkill(),
+        MatlabCalcNativeSkill(),
         MemoryUpdateNativeSkill(memoryAgent),
         MemoryConsolidateNativeSkill(memoryAgent),
         MemorySaveNativeSkill(memoryAgent),

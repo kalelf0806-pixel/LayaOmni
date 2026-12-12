@@ -207,7 +207,7 @@ class UnifiedAiRouter(
         // Never dispatch a math skill merely because the model copied a prompt example.
         // Apply the same guard to supplied decisions and decisions produced locally or in Cloud.
         val dec = modelDecision?.let { candidate ->
-            if (candidate.skillId == "math_calc" && !isExplicitMathRequest(hintQ)) {
+            if (candidate.skillId == "matlab_calc" && !isExplicitMatlabRequest(hintQ)) {
                 candidate.copy(nature = ModelNature.TEXT_CHAT, skillId = null, cleanArg = null, preSkillId = null)
             } else candidate
         }
