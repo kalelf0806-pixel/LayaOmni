@@ -40,6 +40,9 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Test CPython sandbox policy
+        run: PYTHONPATH=app/src/main/python python -m unittest discover -s app/src/test/python -p "test_*.py"
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:

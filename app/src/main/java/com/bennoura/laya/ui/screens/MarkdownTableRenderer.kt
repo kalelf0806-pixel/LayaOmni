@@ -111,11 +111,16 @@ fun MarkdownMessageContent(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 val uriHandler = LocalUriHandler.current
+                val clipboard = LocalClipboardManager.current
                 sources.forEach { source ->
                     AssistChip(
-                        onClick = { source.url?.let { runCatching { uriHandler.openUri(it) } } },
+                        onClick = {
+                            val url = source.url
+                            if (url != null) runCatching { uriHandler.openUri(url) }
+                            else clipboard.setText(AnnotatedString(source.label.removePrefix("DOC: ").trim()))
+                        },
                         label = { Text(source.label, maxLines = 1) },
-                        enabled = source.url != null || source.label.isNotBlank()
+                        enabled = source.label.isNotBlank()
                     )
                 }
             }
@@ -301,17 +306,29 @@ private fun TableCells(
     }
 }
 
-private data class MarkdownSource(val label: String, val url: String?)
+internal data class MarkdownSource(val label: String, val url: String?)
 
-private fun extractMarkdownSources(markdown: String): List<MarkdownSource> {
+internal fun extractMarkdownSources(markdown: String): List<MarkdownSource> {
     val found = linkedMapOf<String, MarkdownSource>()
+    val linkedUrls = mutableSetOf<String>()
     Regex("""\[([^\]]+)\]\((https?://[^)]+)\)""").findAll(markdown).forEach { match ->
         val label = match.groupValues[1].trim().ifBlank { match.groupValues[2] }
-        found.putIfAbsent(label, MarkdownSource(label, match.groupValues[2]))
+        val url = match.groupValues[2]
+        linkedUrls += url
+        found.putIfAbsent("url:$url", MarkdownSource(label, url))
+    }
+    Regex("""https?://[^\s<>()\]]+""", RegexOption.IGNORE_CASE).findAll(markdown).forEach { match ->
+        val url = match.value.trimEnd('.', ',', ';', ':')
+        if (url.isNotBlank() && url !in linkedUrls) {
+            val label = runCatching { java.net.URI(url).host?.removePrefix("www.") }.getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: url
+            found.putIfAbsent("url:$url", MarkdownSource(label, url))
+        }
     }
     Regex("""\[DOC:([^\]]+)]""", RegexOption.IGNORE_CASE).findAll(markdown).forEach { match ->
-        val label = "DOC: " + match.groupValues[1].trim()
-        found.putIfAbsent(label, MarkdownSource(label, null))
+        val id = match.groupValues[1].trim()
+        val label = "DOC: $id"
+        found.putIfAbsent("doc:$id", MarkdownSource(label, null))
     }
     return found.values.toList()
 }

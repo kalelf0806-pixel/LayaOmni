@@ -1059,14 +1059,22 @@ $transcript"""
                 if (latestReply != null && !latestReply.isUser && latestReply.body.isNotBlank()) {
                     c.voiceEngine.speakFrenchOffline(
                         latestReply.body.take(900),
-                        onComplete = { if (_isLocalHandsFreeVoice.value) startLocalHandsFreeListening() },
+                        onComplete = {
+                            if (_isLocalHandsFreeVoice.value) viewModelScope.launch {
+                                while (_busy.value && _isLocalHandsFreeVoice.value) delay(100)
+                                startLocalHandsFreeListening()
+                            }
+                        },
                         onUnavailable = {
                             _isLocalHandsFreeVoice.value = false
                             _statusMessage.value = "Aucune voix française hors-ligne disponible sur cet appareil."
                         }
                     )
                 } else {
-                    startLocalHandsFreeListening()
+                    viewModelScope.launch {
+                        while (_busy.value && _isLocalHandsFreeVoice.value) delay(100)
+                        startLocalHandsFreeListening()
+                    }
                 }
             }
             // Capitalisation (Voyager) : un tour réussi en plusieurs

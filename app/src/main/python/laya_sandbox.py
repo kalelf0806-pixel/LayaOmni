@@ -10,10 +10,12 @@ import importlib.abc
 import io
 import sys
 import traceback
+import os
 
 _BLOCKED_ROOTS = {
     "socket", "ssl", "urllib", "http", "requests", "httpx", "aiohttp",
     "ftplib", "smtplib", "telnetlib", "webbrowser", "subprocess", "ctypes",
+    "java", "javax", "android",
 }
 
 _real_import = builtins.__import__
@@ -31,6 +33,19 @@ class _NetworkImportBlocker(importlib.abc.MetaPathFinder):
         if fullname.split(".", 1)[0] in _BLOCKED_ROOTS:
             raise ImportError("Module interdit dans python_sandbox: " + fullname)
         return None
+
+
+def _blocked_os_operation(*args, **kwargs):
+    raise PermissionError("Opération système/réseau interdite dans python_sandbox")
+
+
+for _operation in (
+    "system", "popen", "execl", "execle", "execlp", "execlpe",
+    "execv", "execve", "execvp", "execvpe", "spawnl", "spawnle",
+    "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe",
+):
+    if hasattr(os, _operation):
+        setattr(os, _operation, _blocked_os_operation)
 
 
 if not getattr(builtins, "_laya_sandbox_guard_installed", False):
