@@ -4,7 +4,6 @@
 
     <!-- Cockpit partagé -->
     <string name="cockpit_telemetry_ram">RAM libre</string>
-    <string name="cockpit_telemetry_mode">Mode</string>
     <string name="cockpit_mode_cloud">Cloud</string>
     <string name="cockpit_mode_local">Local</string>
     <string name="cockpit_sensor_vision">Vision</string>
@@ -80,8 +79,6 @@
     <string name="assistant_funnel_free_note">Précision libre…</string>
     <string name="assistant_attachments_title">Pièces jointes (%1$d • %2$.1f Mo)</string>
     <string name="assistant_attachments_remove_all">Tout retirer</string>
-    <string name="assistant_open_video">Ouvrir Vidéo</string>
-    <string name="assistant_open_image">Ouvrir image</string>
     <string name="assistant_open_file">Ouvrir fichier</string>
     <string name="assistant_open_audio">Ouvrir Audio</string>
     <string name="assistant_web_sources_show">Voir sources Web envoyées</string>
@@ -164,16 +161,12 @@
     <string name="settings_gemma_label">Chemin Gemma 4 (.litertlm)</string>
     <string name="settings_meddb_label">Chemin medical_fts.db</string>
     <string name="settings_save_all">Tout Sauver (coffre chiffré)</string>
-    <string name="settings_test_keys">Test Clés (0-Token)</string>
     <string name="settings_purge_ram">Purger RAM</string>
     <string name="settings_logs_title">Logs de Débogage (laya_debug.log)</string>
     <string name="settings_logs_refresh">Actualiser</string>
-    <string name="settings_logs_copy">Copier</string>
-    <string name="settings_logs_clear">Vider</string>
     <string name="settings_local_model_use">Utiliser %1$s (%2$d Mo)</string>
     <string name="settings_context_tokens" tools:ignore="PluralsCandidate">Contexte max (Base 2) : %1$d tokens</string>
     <string name="settings_prompt_chars" tools:ignore="PluralsCandidate">Entrée max (Base 2) : %1$d car.</string>
-    <string name="settings_temp_unload">Température : %1$.2f | Déchargement : %2$ds</string>
     <string name="settings_save_hyperparams">Enregistrer Hyperparamètres</string>
     <string name="settings_npu_download">Télécharger QNN (%1$s)</string>
     <string name="settings_github_pat_label">PAT GitHub (noria-npu-bins)</string>
