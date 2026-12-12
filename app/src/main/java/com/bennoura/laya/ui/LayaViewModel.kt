@@ -624,24 +624,26 @@ $transcript"""
     private fun currentAttachmentTextBudgetChars(): Int {
         val cfg = c.vault.getLocalLlmConfig()
         val localMode = _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
-        val maxContextTokens = if (localMode) {
+        val maxPromptChars = if (localMode) {
             c.hardwareProfiler.computeCapacity(
                 c.vault.getLocalModelPath().takeIf { it.isNotBlank() },
                 cfg.backend,
                 cfg
-            ).maxTokens
+            ).maxPromptChars
         } else {
             val textModels = _orchestratorOptions.value.filter {
                 it.nature == ModelNature.TEXT_CHAT && it.inputLimit > 0
             }
             val configuredId = c.vault.getOrchestratorModelId()
-            textModels.firstOrNull { it.id.equals(configuredId, ignoreCase = true) }?.inputLimit
+            val inputTokens = textModels.firstOrNull { it.id.equals(configuredId, ignoreCase = true) }?.inputLimit
                 ?: textModels.minOfOrNull { it.inputLimit }
                 ?: cfg.maxNumTokens
+            inputTokens.coerceAtMost(Int.MAX_VALUE / 2) * 2
         }
-        val reservedTokens = (maxContextTokens * 0.40).toInt()
-        val attachmentTokens = (maxContextTokens - reservedTokens).coerceAtLeast(256)
-        return (attachmentTokens * 2).coerceAtLeast(512)
+        val personaChars = runCatching { c.storageGuard.personaFile.takeIf { it.isFile }?.readText(Charsets.UTF_8)?.length ?: 0 }.getOrDefault(0)
+        val toolsChars = runCatching { c.storageGuard.readToolsDirectory().length }.getOrDefault(0)
+        val historyChars = _chat.value.sumOf { it.title.length + it.body.length + it.meta.length }
+        return (maxPromptChars - personaChars - toolsChars - historyChars).coerceAtLeast(0)
     }
 
     fun attachUris(uris: List<Uri>) {
