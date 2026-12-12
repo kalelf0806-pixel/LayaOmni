@@ -1,6 +1,7 @@
 package com.bennoura.laya.core.cognition
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.driver.bundled.SQLITE_OPEN_READONLY
 
 /**
  * Read-only SQLite adapter shared by cognition and offline medical search.
@@ -22,9 +23,8 @@ internal object AndroidSqliteAccess {
     fun open(path: String): ReadOnlySqliteHandle {
         require(path.isNotBlank()) { "SQLite path must not be blank" }
         return try {
-            val flags = 1 or 65_536 // SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
-            BundledReadOnlyHandle(BundledSQLiteDriver().open(path, flags))
-        } catch (unavailable: LinkageError) {
+            BundledReadOnlyHandle(BundledSQLiteDriver().open(path, SQLITE_OPEN_READONLY))
+        } catch (_: Throwable) {
             openPlatform(path)
         }
     }
