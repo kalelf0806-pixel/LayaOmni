@@ -1259,6 +1259,7 @@ $transcript"""
                     },
                     onTurnComplete = {
                         liveAssistantBubbleOpen = false
+                        archiveCurrentConversation()
                     },
                     onUserTranscript = { chunk ->
                         _chat.update { list ->
