@@ -43,8 +43,6 @@
     <string name="assistant_save_db">Sauver BDD</string>
     <string name="assistant_archives">Archives (%1$d)</string>
     <string name="assistant_read">Lire</string>
-    <string name="assistant_speak">Parler</string>
-    <string name="assistant_speak_send">Envoyer Vocal</string>
     <string name="assistant_dictation">Dictée</string>
     <string name="assistant_live_start">● Live</string>
     <string name="assistant_live_stop">■ Stop Live</string>
