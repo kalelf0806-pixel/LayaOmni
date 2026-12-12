@@ -23,7 +23,7 @@ internal object SavedChatArchiveCodec {
             val header = (if (newline >= 0) block.substring(0, newline) else block)
                 .removePrefix("### ")
                 .trim()
-            val rawBody = if (newline >= 0) block.substring(newline + 1).removePrefix("\n") else ""
+            val rawBody = if (newline >= 0) block.substring(newline + 1) else ""
             // Only non-final blocks carry the two-newline message separator.
             val body = if (index < blocks.lastIndex) rawBody.removeSuffix("\n\n") else rawBody
             ChatEntry(
