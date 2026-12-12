@@ -21,6 +21,7 @@ import com.bennoura.laya.skills.agri.AgriChronoEngine
 import com.bennoura.laya.skills.coder.PolyglotCoderEngine
 import com.bennoura.laya.skills.core.*
 import com.bennoura.laya.skills.nativeimpl.*
+import com.bennoura.laya.skills.python.PythonSandboxNativeSkill
 import com.bennoura.laya.skills.science.MedicalAkinatorEngine
 import com.bennoura.laya.skills.science.SciencePipelineEngine
 import kotlinx.coroutines.*
