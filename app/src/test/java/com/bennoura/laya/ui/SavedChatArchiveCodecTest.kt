@@ -12,9 +12,10 @@ class SavedChatArchiveCodecTest {
                 title = "Toi",
                 body = "Première ligne\n### Un titre écrit par l'utilisateur\nChemin : C:\\temp\\laya\n"
             ),
+            ChatEntry(isUser = false, title = "Laya", body = ""),
             ChatEntry(
                 isUser = false,
-                title = "Laya",
+                title = "Laya (Live)",
                 body = "Réponse avec **Markdown** et une dernière ligne.\n\n"
             )
         )
