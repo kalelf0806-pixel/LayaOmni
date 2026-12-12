@@ -12,7 +12,10 @@ plugins {
 chaquopy {
     defaultConfig {
         version = "3.13"
-        pip { install("numpy==2.3.2") }
+        pip {
+            options("--extra-index-url", "https://chaquo.com/pypi-upstream")
+            install("numpy==2.3.2")
+        }
     }
 }
 
