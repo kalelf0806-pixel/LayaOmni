@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.bennoura.laya.R
@@ -83,6 +84,7 @@ fun SettingsScreen(vm: LayaViewModel) {
     val ctx = LocalContext.current
 
     var geminiKeys by remember { mutableStateOf(v.getGeminiKeysRaw()) }
+    var tavilyApiKey by remember { mutableStateOf(v.getTavilyApiKey()) }
     var githubPat by remember { mutableStateOf(v.getGithubPat()) }
     var gemmaPath by remember { mutableStateOf(v.getLocalModelPath()) }
     var medDb by remember { mutableStateOf(v.getMedicalDbPath()) }
@@ -300,10 +302,19 @@ fun SettingsScreen(vm: LayaViewModel) {
         CockpitCard {
             Text(stringResource(R.string.settings_keys_title), style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(geminiKeys, { geminiKeys = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_gemini_label)) }, minLines = 2, maxLines = 4)
+            OutlinedTextField(
+                value = tavilyApiKey,
+                onValueChange = { tavilyApiKey = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Clé API Tavily (facultative)") },
+                placeholder = { Text("1 000 recherches gratuites/mois") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation()
+            )
             OutlinedTextField(gemmaPath, { gemmaPath = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_gemma_label)) })
             OutlinedTextField(medDb, { medDb = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_meddb_label)) })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.saveConfig(geminiKeys, gemmaPath, medDb) }) { Text(stringResource(R.string.settings_save_all)) }
+                Button(onClick = { vm.saveConfig(geminiKeys, gemmaPath, medDb, tavilyApiKey) }) { Text(stringResource(R.string.settings_save_all)) }
                 OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text(stringResource(R.string.settings_purge_ram)) }
             }
             if (discoveredInfo.isNotBlank() || locals.isNotEmpty()) {

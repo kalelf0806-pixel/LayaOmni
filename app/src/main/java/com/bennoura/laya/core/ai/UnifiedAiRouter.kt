@@ -1,7 +1,6 @@
 package com.bennoura.laya.core.ai
 
 import android.util.Base64
-import android.util.Xml
 import com.bennoura.laya.core.db.AiModelStateEntity
 import com.bennoura.laya.core.db.AiQuotaDao
 import com.bennoura.laya.core.security.ExecutionMode
@@ -18,12 +17,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.jsoup.Jsoup
-import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.StringReader
-import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -1266,43 +1261,8 @@ class UnifiedAiRouter(
         return null
     }
 
-    internal fun fetchFreeWebContext(query: String): String = runCatching {
-        val cleanQ = query.replace(Regex("\\s+"), " ").trim().take(120)
-        val enc = URLEncoder.encode(cleanQ, "UTF-8")
-        val ua = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
-        val out = mutableListOf<String>()
-        runCatching {
-            val html = webClient.newCall(Request.Builder().url("https://lite.duckduckgo.com/lite/?q=$enc").header("User-Agent", ua).build()).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
-            if (html.isNotBlank()) {
-                val doc = Jsoup.parse(html)
-                val links = doc.select("a.result-link").map { it.text().trim() }
-                val snips = doc.select("td.result-snippet").map { it.text().trim() }
-                for (i in 0 until minOf(6, maxOf(links.size, snips.size))) {
-                    val t = links.getOrNull(i).orEmpty(); val s = snips.getOrNull(i).orEmpty()
-                    if (t.isNotBlank() || s.isNotBlank()) out += "• [Web] $t : $s"
-                }
-            }
-        }
-        runCatching {
-            val xml = webClient.newCall(Request.Builder().url("https://news.google.com/rss/search?q=$enc&hl=fr&gl=FR&ceid=FR:fr").header("User-Agent", ua).build()).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
-            if (xml.isNotBlank()) {
-                val parser = Xml.newPullParser().apply { setInput(StringReader(xml)) }
-                var inItem = false; var tag = ""; var title = ""; var pub = ""
-                var ev = parser.eventType; var count = 0
-                while (ev != XmlPullParser.END_DOCUMENT && count < 3) {
-                    when (ev) {
-                        XmlPullParser.START_TAG -> { tag = parser.name; if (tag == "item") { inItem = true; title = ""; pub = "" } }
-                        XmlPullParser.TEXT -> if (inItem) when (tag) { "title" -> title += parser.text; "pubDate" -> pub += parser.text }
-                        XmlPullParser.END_TAG -> if (parser.name == "item" && inItem) {
-                            inItem = false; if (title.isNotBlank()) { out += "• [Actu ${pub.take(16)}] ${title.trim()}"; count++ }
-                        }
-                    }
-                    ev = parser.next()
-                }
-            }
-        }
-        out.joinToString("\n").take(4000)
-    }.getOrDefault("")
+    internal fun fetchFreeWebContext(query: String): String =
+        WebSearchEngine.search(webClient, query, vault.getTavilyApiKey())
 
     private suspend fun runLocal(sys: String, prompt: String, keepConv: Boolean, media: List<MultimodalMedia>): Result<RouterResponse> {
         val localAtts = media.mapNotNull { m ->

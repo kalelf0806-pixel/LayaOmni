@@ -145,7 +145,6 @@ fun AssistantScreen(vm: LayaViewModel) {
     val atts by vm.pendingAttachments.collectAsState()
     val activeSkill by vm.activeSkill.collectAsState()
     val skillFunnel by vm.skillFunnel.collectAsState()
-    val recVoice by vm.isRecordingVoice.collectAsState()
     val isDictating by vm.isDictating.collectAsState()
     val localHandsFree by vm.isLocalHandsFreeVoice.collectAsState()
     val isLive by vm.isLive.collectAsState()
@@ -176,11 +175,7 @@ fun AssistantScreen(vm: LayaViewModel) {
     val cameraPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.createCameraTempUri(ctx)?.let { cameraLauncher.launch(it) }
     }
-    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) vm.toggleVoicePushToTalk()
-    }
-    // Dictée : son propre lanceur — à l'octroi, il reprend la DICTÉE
-    // (l'ancien lanceur partagé `micPerm` relançait « Parler »).
+    // Dictée : lanceur dédié, indépendant des commandes vocales mains-libres.
     val dictationPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.toggleVoiceDictation { recognized -> input = if (input.isBlank()) recognized else "$input $recognized" }
     }
@@ -238,17 +233,6 @@ fun AssistantScreen(vm: LayaViewModel) {
             item { AssistChip(onClick = { vm.refreshMemoryTraces(); showMemory = true }, label = { Text(stringResource(R.string.assistant_traces, memTraces.size)) }) }
             item { AssistChip(onClick = { vm.saveConversationToDb() }, label = { Text(stringResource(R.string.assistant_save_db)) }) }
             item { AssistChip(onClick = { showSaved = true }, label = { Text(stringResource(R.string.assistant_archives, savedChats.size)) }) }
-            item {
-                FilterChip(
-                    selected = recVoice,
-                    onClick = {
-                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.toggleVoicePushToTalk()
-                        else micPerm.launch(Manifest.permission.RECORD_AUDIO)
-                    },
-                    leadingIcon = { Icon(Icons.Default.Mic, null, Modifier.size(16.dp)) },
-                    label = { Text(if (recVoice) stringResource(R.string.assistant_speak_send) else stringResource(R.string.assistant_speak)) }
-                )
-            }
         }
 
         // Statut Live visible : la raison d'un échec ne doit plus être invisible.

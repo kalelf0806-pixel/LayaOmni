@@ -147,6 +147,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         "groq.txt" to "groq_key",
         "openrouter.txt" to "openrouter_key",
         "here.txt" to "here_api_key",
+        "Tavily.txt" to "tavily_api_key",
     )
 
     private fun readKeyLinesFromDir(dir: File, fileName: String): List<String> = runCatching {
@@ -248,6 +249,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         "HERE_API_KEY" to "here_api_key",
         "GROQ_KEY" to "groq_key",
         "OPENROUTER_KEY" to "openrouter_key",
+        "TAVILY_API_KEY" to "tavily_api_key",
     )
 
     /**
@@ -497,6 +499,11 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
 
     fun getTogetherKey(): String = getSecret("together_key").orEmpty()
     fun setTogetherKey(v: String) { putSecret("together_key", v); persistNonSecretSettings() }
+    fun getTavilyApiKey(): String = getSecret("tavily_api_key").orEmpty()
+    fun setTavilyApiKey(v: String) {
+        if (v.isBlank()) deleteSecret("tavily_api_key") else putSecret("tavily_api_key", v.trim())
+        persistNonSecretSettings()
+    }
     // ------------------------------------------------------------------
     // Paramètres non secrets — lus dans LayaSettings (JSON, modifiable à chaud)
     // ------------------------------------------------------------------
