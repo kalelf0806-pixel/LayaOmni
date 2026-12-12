@@ -75,6 +75,7 @@ dependencies {
     androidTestImplementation(kotlin("test"))
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.core)
     implementation(project(":cognition-core"))
     implementation(project(":safety-core"))
     implementation(libs.androidx.core.ktx)
