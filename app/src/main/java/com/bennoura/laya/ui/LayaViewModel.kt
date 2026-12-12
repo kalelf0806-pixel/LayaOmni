@@ -468,11 +468,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     }
 
     fun loadSavedChatIntoChat(sc: SavedChatEntity) {
-        val blocks = sc.markdownBody.split(Regex("(?=^### )", RegexOption.MULTILINE)).map { it.trim() }.filter { it.isNotBlank() }
-        val entries = blocks.map { blk ->
-            val nl = blk.indexOf('\n'); val hdr = (if (nl >= 0) blk.substring(0, nl) else blk).removePrefix("### ").trim()
-            ChatEntry(isUser = hdr.startsWith("Toi"), title = hdr, body = if (nl >= 0) blk.substring(nl + 1).trim() else "")
-        }
+        val entries = SavedChatArchiveCodec.decode(sc.markdownBody)
         if (entries.isNotEmpty()) { activeArchiveId = sc.id; _chat.value = entries.takeLast(40); _activeSkill.value = null; _statusMessage.value = "Archive « ${sc.title} » rechargée." }
     }
 
@@ -577,7 +573,7 @@ $transcript"""
         if (msgs.isEmpty()) return
         val id = activeArchiveId ?: UUID.randomUUID().toString().take(12).also { activeArchiveId = it }
         val title = msgs.firstOrNull { it.isUser }?.body?.lineSequence()?.firstOrNull()?.take(50)?.ifBlank { "Discussion" } ?: "Discussion"
-        val md = msgs.joinToString("\n\n") { "### ${it.title}\n${it.body}" }
+        val md = SavedChatArchiveCodec.encode(msgs)
         viewModelScope.launch(Dispatchers.IO) {
             archiveMutex.withLock {
                 if (id in deletedArchiveIds) return@withLock
