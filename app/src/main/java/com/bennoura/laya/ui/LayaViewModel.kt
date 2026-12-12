@@ -161,6 +161,10 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val isRecordingVoice: StateFlow<Boolean> = _isRecordingVoice.asStateFlow()
     private val _isDictating = MutableStateFlow(false)
     val isDictating: StateFlow<Boolean> = _isDictating.asStateFlow()
+    private val _isLocalHandsFreeVoice = MutableStateFlow(false)
+    val isLocalHandsFreeVoice: StateFlow<Boolean> = _isLocalHandsFreeVoice.asStateFlow()
+    val isLocalMode: Boolean
+        get() = _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
     private val _isLive = MutableStateFlow(false)
     val isLive: StateFlow<Boolean> = _isLive.asStateFlow()
     private val _liveStatus = MutableStateFlow("")
@@ -286,6 +290,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     fun onAppBackgrounded() {
         if (_isRecordingVoice.value) { c.wavRecorder.stop(); _isRecordingVoice.value = false }
         if (_isDictating.value) { c.speechHelper.stop(); _isDictating.value = false }
+        stopLocalHandsFreeVoice()
         c.voiceEngine.stopAndRelease()
         if (!_busy.value) c.localGemma.unload()
     }
@@ -347,6 +352,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         activeTaskJob?.cancel(); activeTaskJob = null
         forgeJob?.cancel(); forgeJob = null
         stopLive()
+        stopLocalHandsFreeVoice()
         c.httpClient.dispatcher.cancelAll()
         if (_isRecordingVoice.value) { c.wavRecorder.stop(); _isRecordingVoice.value = false }
         if (_isDictating.value) { c.speechHelper.stop(); _isDictating.value = false }
@@ -700,6 +706,48 @@ $transcript"""
         c.speechHelper.startListening(onResult = { _isDictating.value = false; onResultText(it) }, onError = { _isDictating.value = false; _statusMessage.value = it })
     }
 
+    /** Boucle mains libres strictement locale : STT on-device → Gemma local → TTS hors-ligne. */
+    fun startLocalHandsFreeVoice() {
+        if (!isLocalMode) {
+            _statusMessage.value = "La voix mains libres locale nécessite le mode Local."
+            return
+        }
+        if (_isLocalHandsFreeVoice.value) return
+        _isLocalHandsFreeVoice.value = true
+        _statusMessage.value = "Écoute locale activée."
+        startLocalHandsFreeListening()
+    }
+
+    fun stopLocalHandsFreeVoice() {
+        _isLocalHandsFreeVoice.value = false
+        c.speechHelper.stop()
+        c.voiceEngine.stopOnly()
+        _statusMessage.value = "Boucle vocale locale arrêtée."
+    }
+
+    private fun startLocalHandsFreeListening() {
+        if (!_isLocalHandsFreeVoice.value || _busy.value) return
+        c.speechHelper.startListening(
+            onResult = { transcript ->
+                if (_isLocalHandsFreeVoice.value && transcript.isNotBlank()) {
+                    _statusMessage.value = "Réponse locale en cours..."
+                    sendChatMessage(transcript, autoSpeakReply = true)
+                }
+            },
+            onError = { message ->
+                if (_isLocalHandsFreeVoice.value) {
+                    if (message.contains("Aucune parole détectée", ignoreCase = true)) {
+                        viewModelScope.launch { delay(350); startLocalHandsFreeListening() }
+                    } else {
+                        _isLocalHandsFreeVoice.value = false
+                        _statusMessage.value = "Voix locale arrêtée : $message"
+                    }
+                }
+            },
+            requireOnDevice = true
+        )
+    }
+
     fun toggleVoicePushToTalk() {
         if (_busy.value) return
         if (!_isRecordingVoice.value) {
@@ -847,7 +895,7 @@ $transcript"""
                     _progressText.value = "Suite (${curSkill.name})..."
                     val res = c.aiRouter.generate(effectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = _webSearchEnabled.value)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, pipelineSteps = turnSteps())).takeLast(40) }; if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900)) }
+                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, pipelineSteps = turnSteps())).takeLast(40) }; if (autoSpeakReply && !_isLocalHandsFreeVoice.value) c.robotBody.speech.speak(r.text.take(900)) }
                         .onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur (${curSkill.name})", e.message ?: "Échec IA", pipelineSteps = turnSteps())).takeLast(40) } }
                 } else {
                     _progressText.value = "Exécution : ${curSkill.name}..."
@@ -1000,10 +1048,25 @@ $transcript"""
                                 _progressText.value = null
                                 val finalMsg = ChatEntry(false, "Laya", r.text, r.modelUsed, audioPath = r.generatedAudioPath, webContext = r.webContextUsed, pipelineSteps = turnSteps())
                                 _chat.update { cur -> if (streamAdded) (cur.dropLast(1) + finalMsg).takeLast(40) else (cur + finalMsg).takeLast(40) }
-                                if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900))
+                                if (autoSpeakReply && !_isLocalHandsFreeVoice.value) c.robotBody.speech.speak(r.text.take(900))
                             }
                         }.onFailure { e -> c.eventStream.failStep(actionStep, e.message ?: "Échec IA"); refreshCognitiveFlows(); _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA", pipelineSteps = turnSteps())).takeLast(40) } }
                     }
+                }
+            }
+            if (autoSpeakReply && _isLocalHandsFreeVoice.value) {
+                val latestReply = _chat.value.lastOrNull()
+                if (latestReply != null && !latestReply.isUser && latestReply.body.isNotBlank()) {
+                    c.voiceEngine.speakFrenchOffline(
+                        latestReply.body.take(900),
+                        onComplete = { if (_isLocalHandsFreeVoice.value) startLocalHandsFreeListening() },
+                        onUnavailable = {
+                            _isLocalHandsFreeVoice.value = false
+                            _statusMessage.value = "Aucune voix française hors-ligne disponible sur cet appareil."
+                        }
+                    )
+                } else {
+                    startLocalHandsFreeListening()
                 }
             }
             // Capitalisation (Voyager) : un tour réussi en plusieurs

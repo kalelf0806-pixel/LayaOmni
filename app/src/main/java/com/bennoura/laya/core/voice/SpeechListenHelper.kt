@@ -17,7 +17,11 @@ class SpeechListenHelper(context: Context) {
     private var lastPartial: String = ""
     private var activeResultCb: ((String) -> Unit)? = null
 
-    fun startListening(onResult: (String) -> Unit, onError: (String) -> Unit) {
+    fun startListening(
+        onResult: (String) -> Unit,
+        onError: (String) -> Unit,
+        requireOnDevice: Boolean = false
+    ) {
         mainHandler.post {
             cleanupRecognizer()
             lastPartial = ""
@@ -26,6 +30,10 @@ class SpeechListenHelper(context: Context) {
             val sr = when {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext) ->
                     SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+                requireOnDevice -> {
+                    onError("Reconnaissance vocale hors-ligne indisponible sur cet appareil (Android 12+ et service on-device requis).")
+                    return@post
+                }
                 SpeechRecognizer.isRecognitionAvailable(appContext) ->
                     SpeechRecognizer.createSpeechRecognizer(appContext)
                 else -> {

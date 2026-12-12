@@ -148,6 +148,7 @@ fun AssistantScreen(vm: LayaViewModel) {
     val skillFunnel by vm.skillFunnel.collectAsState()
     val recVoice by vm.isRecordingVoice.collectAsState()
     val isDictating by vm.isDictating.collectAsState()
+    val localHandsFree by vm.isLocalHandsFreeVoice.collectAsState()
     val isLive by vm.isLive.collectAsState()
     val liveStatus by vm.liveStatus.collectAsState()
     val capitalizationCandidates by vm.capitalizationCandidates.collectAsState()
@@ -186,6 +187,9 @@ fun AssistantScreen(vm: LayaViewModel) {
     }
     val livePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.startLive()
+    }
+    val localVoicePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.startLocalHandsFreeVoice()
     }
 
     LaunchedEffect(chat.size) {
@@ -647,11 +651,19 @@ fun AssistantScreen(vm: LayaViewModel) {
                     onClick = {
                         // Bouton dynamique façon Gemini : champ vide = Live,
                         // texte saisi = envoi simple (arrêt si occupé ou en Live).
-                        if (busy) vm.emergencyStopAll()
+                        if (localHandsFree) {
+                            vm.stopLocalHandsFreeVoice()
+                            if (busy) vm.emergencyStopAll()
+                        } else if (busy) vm.emergencyStopAll()
                         else if (isLive) vm.stopLive()
                         else if (input.isBlank() && atts.isEmpty()) {
-                            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLive()
-                            else livePerm.launch(Manifest.permission.RECORD_AUDIO)
+                            if (vm.isLocalMode) {
+                                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLocalHandsFreeVoice()
+                                else localVoicePerm.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLive()
+                                else livePerm.launch(Manifest.permission.RECORD_AUDIO)
+                            }
                         } else {
                             keyboardController?.hide()
                             focusManager.clearFocus()
@@ -670,10 +682,10 @@ fun AssistantScreen(vm: LayaViewModel) {
                     )
                 ) {
                     Icon(
-                        if (busy || isLive) Icons.Default.Stop
+                        if (busy || isLive || localHandsFree) Icons.Default.Stop
                         else if (input.isBlank() && atts.isEmpty()) Icons.Default.GraphicEq
                         else Icons.AutoMirrored.Filled.Send,
-                        stringResource(if (busy) R.string.assistant_stop else if (isLive) R.string.assistant_live_stop else if (input.isBlank() && atts.isEmpty()) R.string.assistant_live_start else R.string.assistant_send)
+                        stringResource(if (busy) R.string.assistant_stop else if (isLive || localHandsFree) R.string.assistant_live_stop else if (input.isBlank() && atts.isEmpty()) R.string.assistant_live_start else R.string.assistant_send)
                     )
                 }
             }
