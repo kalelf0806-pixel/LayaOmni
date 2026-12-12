@@ -25,6 +25,8 @@ import com.bennoura.laya.skills.python.PythonSandboxNativeSkill
 import com.bennoura.laya.skills.science.MedicalAkinatorEngine
 import com.bennoura.laya.skills.science.SciencePipelineEngine
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -66,10 +68,11 @@ class AppContainer(context: Context) {
     // MANAGE_EXTERNAL_STORAGE, la base vit en RAM ; dès que la
     // permission arrive, [switchDatabaseToDiskIfReady] rebascule sur
     // le fichier disque sans relancer l'application.
-    var db = LayaDatabase.build(appContext, storageGuard)
+    @Volatile var db = LayaDatabase.build(appContext, storageGuard)
         private set
     @Volatile var dbIsInMemory: Boolean = !storageGuard.isStorageReady
         private set
+    private val databaseSwitchMutex = Mutex()
 
     /**
      * Rebascule Room RAM → disque dès que `MANAGE_EXTERNAL_STORAGE`
@@ -80,24 +83,41 @@ class AppContainer(context: Context) {
      * réensemence le catalogue sur le disque. Renvoie true si la
      * bascule a eu lieu.
      */
-    fun switchDatabaseToDiskIfReady(): Boolean {
-        if (!dbIsInMemory || !storageGuard.isStorageReady) return false
-        return runCatching {
-            val newDb = LayaDatabase.build(appContext, storageGuard)
+    suspend fun switchDatabaseToDiskIfReady(): Boolean = databaseSwitchMutex.withLock {
+        if (!dbIsInMemory || !storageGuard.isStorageReady) return@withLock false
+        var newDb: LayaDatabase? = null
+        try {
+            newDb = withContext(Dispatchers.IO) { LayaDatabase.build(appContext, storageGuard) }
+            val oldDb = db
+            // Les conversations archivées en RAM doivent survivre à la bascule
+            // vers Download/LayaOmni/Memoire/laya_unified.db.
+            oldDb.savedChatDao().getAllSnapshot().forEach { chat ->
+                val persisted = if (chat.filePath.isBlank()) {
+                    runCatching {
+                        val file = File(storageGuard.chatDir, "chat_${chat.id}.md")
+                        file.writeText("# ${chat.title}\\n\\n${chat.markdownBody}\\n", Charsets.UTF_8)
+                        chat.copy(filePath = file.absolutePath)
+                    }.getOrDefault(chat)
+                } else chat
+                newDb.savedChatDao().upsert(persisted)
+            }
             aiRouter.rebindQuotaDao(newDb.aiQuotaDao())
             localDecision.rebindSkillDao(newDb.skillDao())
             skillRegistry.rebindSkillDao(newDb.skillDao())
             dynamicFactory.rebindSkillDao(newDb.skillDao())
             liveDuplex.rebindSkillDao(newDb.skillDao())
             scienceEngine.rebindReportDao(newDb.scienceReportDao())
-            val oldDb = db
             db = newDb
             dbIsInMemory = false
             runCatching { oldDb.close() }
             appScope.launch { runCatching { SkillCatalogSeeder.seedIfEmpty(newDb.skillDao(), storageGuard) } }
             logger.info("RoomDB", "Bascule RAM → disque : ${LayaDatabase.resolveExternalDbFile(appContext).absolutePath}")
             true
-        }.getOrDefault(false)
+        } catch (error: Throwable) {
+            runCatching { newDb?.close() }
+            logger.error("RoomDB", "Échec bascule RAM → disque : ${error.message}")
+            false
+        }
     }
     val offlineReader = OfflineVaultReader()
     val discovery = DynamicModelDiscovery(httpClient, storageGuard, vault.getDiscoveryDirectoryUrl(), vault.getDiscoveryApiName(), vault.getDiscoveryDocUrls(), vault.getDiscoveryMaxPages(), vault.getDecisionsEndpointPath()).apply { orchestratorModelId = vault.getOrchestratorModelId() }
