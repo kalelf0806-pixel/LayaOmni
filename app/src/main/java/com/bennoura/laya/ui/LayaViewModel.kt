@@ -128,6 +128,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val hwReport: StateFlow<HardwareReport> = _hwReport.asStateFlow()
     private val _folderStats = MutableStateFlow<List<FolderStats>>(emptyList())
     val folderStats: StateFlow<List<FolderStats>> = _folderStats.asStateFlow()
+    private var activeArchiveId: String? = null
     private val _chat = MutableStateFlow<List<ChatEntry>>(emptyList())
     val chat: StateFlow<List<ChatEntry>> = _chat.asStateFlow()
     private val _pendingAttachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
@@ -154,7 +155,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val orchestratorOptions: StateFlow<List<OrchestratorModelOption>> = _orchestratorOptions.asStateFlow()
     private val _ttsVoiceName = MutableStateFlow(c.vault.getTtsVoiceName())
     val ttsVoiceName: StateFlow<String> = _ttsVoiceName.asStateFlow()
-    private val _memoryEnabled = MutableStateFlow(c.vault.getMemoryEnabled())
+    private val _memoryEnabled = MutableStateFlow(true)
     val memoryEnabled: StateFlow<Boolean> = _memoryEnabled.asStateFlow()
     private val _memoryTraces = MutableStateFlow<List<MemoryTrace>>(emptyList())
     val memoryTraces: StateFlow<List<MemoryTrace>> = _memoryTraces.asStateFlow()
@@ -318,7 +319,8 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             _pinnedSkillIds.value = c.vault.getPinnedSkillIds()
             _orchestratorModelId.value = c.vault.getOrchestratorModelId()
             _ttsVoiceName.value = c.vault.getTtsVoiceName()
-            _memoryEnabled.value = c.vault.getMemoryEnabled()
+            c.vault.setMemoryEnabled(true)
+            _memoryEnabled.value = true
             refreshMemoryTraces()
             refreshStagedSkills()
             viewModelScope.launch { c.backupRestore.restoreIfNeeded(); c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills() }
@@ -371,6 +373,8 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     }
 
     fun newConversation() {
+        archiveCurrentConversation()
+        activeArchiveId = null
         _chat.value = emptyList(); clearAllPendingAttachments(); c.localGemma.resetConversation()
         _activeSkill.value = null; _skillFunnel.value = null; _statusMessage.value = "Nouvelle discussion démarrée."
         // Une mention Live périmée (« Live fermé » d'une session passée)
@@ -436,8 +440,17 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     fun toggleMemoryTraceStatus(rowId: Long) { viewModelScope.launch { c.cognitiveMemory.toggleStatus(rowId); refreshMemoryTraces() } }
     fun deleteMemoryTrace(rowId: Long) { viewModelScope.launch { c.cognitiveMemory.deleteTrace(rowId); refreshMemoryTraces() } }
 
-    fun deleteSavedChat(sc: SavedChatEntity) {
-        viewModelScope.launch(Dispatchers.IO) { File(sc.filePath).delete(); c.db.savedChatDao().deleteById(sc.id); _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "Archive supprimée." }
+    fun deleteSavedChat(sc: SavedChatEntity) = deleteArchivedConversation(sc.id)
+
+    fun deleteArchivedConversation(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val archive = savedChats.value.firstOrNull { it.id == id }
+            archive?.let { File(it.filePath).delete() }
+            c.db.savedChatDao().deleteById(id)
+            if (activeArchiveId == id) activeArchiveId = null
+            _folderStats.value = c.storageGuard.inspectSubfolders()
+            _statusMessage.value = "Archive supprimée."
+        }
     }
 
     fun loadSavedChatIntoChat(sc: SavedChatEntity) {
@@ -446,7 +459,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
             val nl = blk.indexOf('\n'); val hdr = (if (nl >= 0) blk.substring(0, nl) else blk).removePrefix("### ").trim()
             ChatEntry(isUser = hdr.startsWith("Toi"), title = hdr, body = if (nl >= 0) blk.substring(nl + 1).trim() else "")
         }
-        if (entries.isNotEmpty()) { _chat.value = entries.takeLast(40); _activeSkill.value = null; _statusMessage.value = "Archive « ${sc.title} » rechargée." }
+        if (entries.isNotEmpty()) { activeArchiveId = sc.id; _chat.value = entries.takeLast(40); _activeSkill.value = null; _statusMessage.value = "Archive « ${sc.title} » rechargée." }
     }
 
     fun memorizeCurrentChat() {
@@ -543,18 +556,23 @@ $transcript"""
         }
     }
 
-    fun saveConversationToDb() {
-        val msgs = _chat.value; if (msgs.isEmpty()) { _statusMessage.value = "Rien à sauvegarder."; return }
+    fun saveConversationToDb() = archiveCurrentConversation()
+
+    fun archiveCurrentConversation() {
+        val msgs = _chat.value
+        if (msgs.isEmpty()) return
+        val id = activeArchiveId ?: UUID.randomUUID().toString().take(12).also { activeArchiveId = it }
+        val title = msgs.firstOrNull { it.isUser }?.body?.lineSequence()?.firstOrNull()?.take(50)?.ifBlank { "Discussion" } ?: "Discussion"
+        val md = msgs.joinToString("\n\n") { "### ${it.title}\n${it.body}" }
         viewModelScope.launch(Dispatchers.IO) {
-            val title = msgs.firstOrNull { it.isUser }?.body?.take(50)?.ifBlank { "Discussion" } ?: "Discussion"
-            val md = msgs.joinToString("\n\n") { "### ${it.title}\n${it.body}" }
-            val id = UUID.randomUUID().toString().take(12)
-            val file = File(c.storageGuard.chatDir, "chat_${id}.md").apply { writeText("# $title\n\n$md\n", Charsets.UTF_8) }
-            c.db.savedChatDao().upsert(SavedChatEntity(id, title, md, file.absolutePath))
-            _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "Discussion sauvée !"
+            val file = File(c.storageGuard.chatDir, "chat_${id}.md")
+            runCatching {
+                file.writeText("# ${title}\n\n${md}\n", Charsets.UTF_8)
+                c.db.savedChatDao().upsert(SavedChatEntity(id, title, md, file.absolutePath))
+                _folderStats.value = c.storageGuard.inspectSubfolders()
+            }.onFailure { _statusMessage.value = "Erreur archivage : ${it.message}" }
         }
     }
-
     fun createCameraTempUri(context: Context): Uri? = runCatching {
         val f = ephemeralFileFor("camera_${System.currentTimeMillis() / 1000}.jpg")
         pendingCameraFile = f
