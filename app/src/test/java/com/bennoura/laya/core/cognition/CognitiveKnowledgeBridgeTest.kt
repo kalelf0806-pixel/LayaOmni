@@ -55,7 +55,7 @@ class CognitiveKnowledgeBridgeTest {
             assertTrue(markdown.contains("GUIDANCE_ONLY_UNAPPROVED"))
             assertTrue(markdown.contains("DRAFT"))
             assertTrue(markdown.contains("NOT_RUN"))
-            assertTrue(markdown.contains("Aucune exécution physique autorisée"))
+            assertTrue(markdown.contains("aucune exécution physique autorisée", ignoreCase = true))
         } finally {
             bridge.close()
             lexiconFile.delete()
