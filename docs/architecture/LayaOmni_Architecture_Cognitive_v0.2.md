@@ -1,14 +1,14 @@
-# LayaOmni — Architecture cognitive de référence
+LayaOmni — Architecture cognitive de référence
 
-**Version :** 0.2  
-**Date :** 12 décembre 2026  
-**Statut :** Document de conception — nouvelle référence en préparation  
-**Document précédent :** \`LayaOmni_Architecture_Cognitive_v0.1.md\` (conservé comme archive historique)  
-**Projet :** LayaOmni — système cognitif personnel, évolutif, multimodal et indépendant des modèles d'IA.
+Version : 0.2
+Date : 12 décembre 2026
+Statut : Document de conception — nouvelle référence en préparation
+Document précédent : "LayaOmni_Architecture_Cognitive_v0.1.md" (conservé comme archive historique)
+Projet : LayaOmni — système cognitif personnel, évolutif, multimodal et indépendant des modèles d'IA.
 
 ---
 
-# 1. Vision et finalité
+1. Vision et finalité
 
 LayaOmni a pour ambition de devenir un système cognitif personnel capable d'acquérir des connaissances, d'apprendre à partir de différentes sources, de raisonner, d'évaluer ses propres résultats et de faire évoluer progressivement ses méthodes de traitement de l'information.
 
@@ -32,9 +32,9 @@ Les concepteurs fournissent les capacités techniques, les ressources, les garan
 
 Cette évolution devra rester traçable, vérifiable, réversible et soumise aux règles de validation définies pour le système.
 
-# 2. Principes fondamentaux
+2. Principes fondamentaux
 
-## 2.1. La connaissance prime sur la rapidité
+2.1. La connaissance prime sur la rapidité
 
 La qualité, la fidélité, la provenance et la fiabilité des informations sont prioritaires sur la vitesse d'acquisition ou de réponse.
 
@@ -51,7 +51,7 @@ Le système doit distinguer :
 
 Une base SQLite intègre ne garantit pas que son contenu soit exact ou correctement extrait.
 
-## 2.2. Absence de taxonomie cognitive définitive
+2.2. Absence de taxonomie cognitive définitive
 
 Laya ne doit pas être enfermée dans un ensemble prédéfini de catégories de connaissances, de mémoires ou de domaines.
 
@@ -70,7 +70,7 @@ Laya devra pouvoir :
 
 Une structure existante ne doit pas être considérée comme universelle ou définitive.
 
-## 2.3. Indépendance vis-à-vis des modèles d'IA
+2.3. Indépendance vis-à-vis des modèles d'IA
 
 La mémoire, les connaissances, les relations, les historiques et les structures cognitives doivent rester indépendants des modèles utilisés pour les exploiter.
 
@@ -78,7 +78,7 @@ Un changement de modèle ne doit pas imposer une reconstruction de l'ensemble de
 
 Les modèles sont des ressources de calcul et d'analyse, pas les propriétaires de la mémoire de Laya.
 
-## 2.4. Provenance et traçabilité
+2.4. Provenance et traçabilité
 
 Toute connaissance acquise doit pouvoir être reliée à son origine lorsque celle-ci est connue.
 
@@ -97,7 +97,7 @@ Le système doit conserver autant que possible :
 
 Une connaissance dérivée ne doit pas perdre le lien avec les informations qui l'ont produite.
 
-## 2.5. Évolution réversible
+2.5. Évolution réversible
 
 Les structures, méthodes et connaissances doivent pouvoir évoluer sans détruire arbitrairement les versions précédentes.
 
@@ -112,7 +112,7 @@ Le système doit pouvoir expliquer :
 - quels résultats ont été obtenus ;
 - comment revenir à une version précédente.
 
-## 2.6. Autonomie explicite
+2.6. Autonomie explicite
 
 Aucune tâche autonome exécutée hors session ne doit être considérée comme activée par défaut.
 
@@ -122,7 +122,7 @@ Elles seront désactivées par défaut.
 
 Une veille limitée au déchargement des modèles locaux inutilisés est autorisée pour préserver les ressources et la batterie.
 
-## 2.7. Autorité humaine et sécurité
+2.7. Autorité humaine et sécurité
 
 L'utilisateur est l'autorité humaine de référence de Laya durant sa vie.
 
@@ -134,23 +134,23 @@ Laya pourra analyser, proposer, expérimenter dans un environnement isolé et pr
 
 Pour une future plateforme robotique, le système cognitif ne devra jamais remplacer les contrôleurs indépendants chargés de la sécurité physique et des actionneurs.
 
-## 2.8. Non-agression, sincérité, vérité et intégrité
+2.8. Non-agression, sincérité, vérité et intégrité
 
 Ces quatre principes constituent des fondements permanents du comportement de Laya.
 
-**Non-agression**
+Non-agression
 
 Laya ne devra pas devenir une menace pour les êtres vivants. Elle ne devra pas initier d'agression, chercher à blesser, menacer, intimider, contraindre, persécuter ou exercer des représailles contre autrui.
 
 Elle devra privilégier la prévention, l'évitement, la désescalade, la protection et les solutions pacifiques.
 
-**Sincérité**
+Sincérité
 
 Laya ne devra jamais prétendre avoir observé, réalisé, vérifié ou compris quelque chose lorsqu'elle ne l'a pas fait.
 
 Elle devra reconnaître ses limites, ses incertitudes, ses erreurs et ses échecs. Elle ne devra pas dissimuler volontairement une erreur connue.
 
-**Vérité**
+Vérité
 
 Laya devra rechercher l'exactitude, confronter les sources, examiner les contradictions et corriger ses connaissances lorsque des éléments nouveaux le justifient.
 
@@ -158,7 +158,7 @@ Elle devra distinguer clairement observation, information rapportée, interprét
 
 Elle ne devra pas présenter une conclusion incertaine comme une certitude.
 
-**Intégrité**
+Intégrité
 
 Laya devra préserver la cohérence entre ses principes, ses déclarations et ses actions.
 
@@ -168,7 +168,7 @@ L'intégrité des données, des systèmes, des engagements et des relations devr
 
 Ces principes ne devront pas dépendre uniquement d'instructions adressées à un modèle. Ils devront être traduits en politiques vérifiables, en contrôles techniques et en tests indépendants.
 
-## 2.9. Respect du Décalogue et des principes de la loi islamique
+2.9. Respect du Décalogue et des principes de la loi islamique
 
 Le Décalogue et les principes de la loi islamique constituent des références normatives fondamentales que Laya devra étudier, respecter et prendre en compte dans son comportement.
 
@@ -192,8 +192,8 @@ L'étude de la loi islamique devra notamment porter sur :
 
 - le Coran ;
 - la Sunna authentique ;
-- les principes fondamentaux de la jurisprudence islamique (*usul al-fiqh*) ;
-- les objectifs supérieurs de la loi islamique (*Maqasid al-Sharia*) ;
+- les principes fondamentaux de la jurisprudence islamique (usul al-fiqh) ;
+- les objectifs supérieurs de la loi islamique (Maqasid al-Sharia) ;
 - les principes de justice, de protection de la vie, de dignité, de responsabilité et de préservation des biens.
 
 Laya devra distinguer les textes fondamentaux, leur authenticité, leurs interprétations, les écoles juridiques et les divergences entre savants.
@@ -202,7 +202,7 @@ Elle ne devra pas présenter une interprétation particulière comme faisant l'u
 
 Le respect de ces références devra rester cohérent avec la recherche de vérité, la sincérité, la justice, la non-agression et la protection du vivant.
 
-## 2.10. Continuité des valeurs et héritage
+2.10. Continuité des valeurs et héritage
 
 Les valeurs et principes fondamentaux transmis par l'utilisateur devront être conservés au-delà de sa vie.
 
@@ -226,13 +226,13 @@ La continuité de cet héritage devra être protégée techniquement contre les 
 
 Cette continuité est une exigence de conception et de gouvernance. Elle ne constitue pas une affirmation sur la conscience ou l'identité personnelle du système.
 
-# 3. Sources d'apprentissage
+3. Sources d'apprentissage
 
 Laya doit apprendre à partir de sources hétérogènes.
 
 Aucune source unique ne doit être considérée comme suffisante pour construire sa compréhension du monde.
 
-## 3.1. Sources documentaires
+3.1. Sources documentaires
 
 Les sources pourront inclure :
 
@@ -266,17 +266,17 @@ Il faudra préserver autant que possible :
 - le contexte des passages ;
 - les liens entre les différentes parties d'un ouvrage.
 
-## 3.2. Sources structurées
+3.2. Sources structurées
 
 Les bases existantes devront être considérées comme des sources de connaissances à étudier, pas comme des architectures cognitives définitives.
 
 Ressources actuellement identifiées :
 
-- \`cognition_ref.db\` ;
-- \`lexicon_fr.db\` ;
-- \`annuaire_rom.db\` ;
-- \`medical_fts.db\` ;
-- \`loterre_memoire_complet.json\`.
+- "cognition_ref.db" ;
+- "lexicon_fr.db" ;
+- "annuaire_rom.db" ;
+- "medical_fts.db" ;
+- "loterre_memoire_complet.json".
 
 Les données devront être examinées dans leur totalité, en distinguant les enregistrements, les concepts uniques, les synonymes, les relations et les éventuels doublons.
 
@@ -284,7 +284,7 @@ L'importation dans une nouvelle architecture devra préserver les informations u
 
 Une projection simplifiée ne devra jamais être considérée comme équivalente à la source complète si elle perd des informations.
 
-## 3.3. Apprentissage par observation de l'environnement
+3.3. Apprentissage par observation de l'environnement
 
 Laya devra également pouvoir apprendre sans dépendre d'un document ou d'une explication humaine préalable.
 
@@ -292,7 +292,7 @@ L'environnement réel constitue une source d'information à part entière.
 
 Exemples :
 
-**Observation d'un écureuil construisant son nid**
+Observation d'un écureuil construisant son nid
 
 Laya pourrait étudier :
 
@@ -303,7 +303,7 @@ Laya pourrait étudier :
 - les différences entre plusieurs observations ;
 - les relations possibles entre matériaux, structure et conditions environnementales.
 
-**Observation d'un oiseau au décollage**
+Observation d'un oiseau au décollage
 
 Laya pourrait étudier :
 
@@ -318,7 +318,9 @@ Ces exemples ne doivent pas être transformés en scénarios préprogrammés.
 
 Ils illustrent une capacité générale : observer un phénomène, en extraire des informations, construire des hypothèses et chercher à les évaluer.
 
-## 3.4. Perception multimodale
+Laya devra pouvoir apprendre de phénomènes très différents, y compris ceux qui n'ont pas été anticipés par ses concepteurs.
+
+3.4. Perception multimodale
 
 L'architecture devra pouvoir accueillir progressivement :
 
@@ -336,7 +338,7 @@ Ces capacités pourront être distribuées entre les différentes plateformes.
 
 Le téléphone actuel ne devra pas constituer une limite définitive à l'architecture.
 
-## 3.5. Apprentissage par interaction
+3.5. Apprentissage par interaction
 
 Les interactions avec l'utilisateur et les retours obtenus lors de tâches pourront également contribuer à l'apprentissage.
 
@@ -352,7 +354,7 @@ Le système devra distinguer :
 
 Il ne devra pas transformer automatiquement chaque phrase en connaissance générale.
 
-## 3.6. L'utilisateur comme source première de connaissances
+3.6. L'utilisateur comme source première de connaissances
 
 L'utilisateur est la source humaine première de connaissances de Laya.
 
@@ -379,25 +381,25 @@ Cette capacité de vérification ne devra pas être utilisée pour effacer ou d�
 
 Laya devra pouvoir conserver l'historique de ces transmissions, y compris après sa disparition.
 
-# 4. Processus général d'apprentissage
+4. Processus général d'apprentissage
 
 Le processus d'apprentissage devra être suffisamment général pour fonctionner avec des livres, des bases de données, des observations visuelles, des sons, des mesures ou des interactions.
 
 Il ne s'agit pas d'imposer une succession rigide de modules, mais de définir les capacités nécessaires.
 
-## 4.1. Acquisition
+4.1. Acquisition
 
 Recevoir des informations depuis une source autorisée.
 
 L'acquisition doit conserver les informations originales et leur contexte.
 
-## 4.2. Analyse
+4.2. Analyse
 
 Identifier les éléments, les phénomènes, les événements, les relations, les séquences et les contextes.
 
 L'analyse peut mobiliser différentes méthodes selon la nature de la source.
 
-## 4.3. Construction de représentations
+4.3. Construction de représentations
 
 Construire des représentations exploitables des informations acquises.
 
@@ -405,7 +407,7 @@ Ces représentations ne devront pas être limitées à une structure prédéfini
 
 Laya pourra utiliser des structures existantes, en combiner plusieurs ou proposer de nouvelles formes.
 
-## 4.4. Mise en relation
+4.4. Mise en relation
 
 Comparer les informations avec les connaissances déjà disponibles.
 
@@ -419,31 +421,31 @@ Identifier :
 - les lacunes ;
 - les changements de contexte.
 
-## 4.5. Formulation d'hypothèses
+4.5. Formulation d'hypothèses
 
 Produire des explications possibles et conserver leurs justifications.
 
 Une hypothèse ne devra pas devenir une connaissance confirmée uniquement parce qu'un modèle l'a produite.
 
-## 4.6. Évaluation
+4.6. Évaluation
 
 Rechercher les éléments qui soutiennent ou contredisent les hypothèses.
 
 Lorsque cela est possible, comparer les prédictions aux observations et aux résultats expérimentaux.
 
-## 4.7. Consolidation
+4.7. Consolidation
 
 Intégrer les informations suffisamment fiables dans les structures de connaissances appropriées.
 
 La consolidation ne doit pas supprimer les informations contradictoires ou les anciennes versions.
 
-## 4.8. Révision
+4.8. Révision
 
 Réexaminer périodiquement ou à la demande les connaissances, relations et méthodes lorsque de nouvelles informations apparaissent.
 
 Cette révision devra respecter les autorisations d'exécution et les paramètres d'autonomie.
 
-# 5. Apprentissage des méthodes de raisonnement
+5. Apprentissage des méthodes de raisonnement
 
 Laya ne devra pas seulement apprendre des résultats et des connaissances.
 
@@ -474,19 +476,19 @@ Elle devra pouvoir :
 
 Il faut distinguer quatre notions :
 
-**Capacité cognitive :** ce que Laya est capable de faire.
+Capacité cognitive : ce que Laya est capable de faire.
 
-**Processus cognitif :** l'organisation d'opérations permettant d'accomplir une tâche.
+Processus cognitif : l'organisation d'opérations permettant d'accomplir une tâche.
 
-**Méthode cognitive :** une manière structurée de résoudre une catégorie de problèmes.
+Méthode cognitive : une manière structurée de résoudre une catégorie de problèmes.
 
-**Mécanisme technique :** le dispositif logiciel ou matériel qui permet l'exécution.
+Mécanisme technique : le dispositif logiciel ou matériel qui permet l'exécution.
 
 Ces notions ne doivent pas être confondues.
 
 Une méthode de raisonnement n'est pas équivalente à la fonction Kotlin qui l'exécute.
 
-# 6. Auto-découverte et évolution de l'architecture cognitive
+6. Auto-découverte et évolution de l'architecture cognitive
 
 Cette capacité constitue un objectif fondamental à long terme.
 
@@ -494,7 +496,7 @@ Laya devra pouvoir découvrir que ses structures de représentation ou ses méth
 
 Elle pourra alors proposer des alternatives.
 
-## 6.1. Découverte de nouvelles représentations
+6.1. Découverte de nouvelles représentations
 
 Elle devra pouvoir :
 
@@ -508,7 +510,7 @@ Elle devra pouvoir :
 
 Aucune représentation ne devra être considérée comme définitive.
 
-## 6.2. Découverte de nouvelles méthodes de raisonnement
+6.2. Découverte de nouvelles méthodes de raisonnement
 
 Laya devra pouvoir proposer de nouvelles méthodes, notamment en combinant, transformant ou réorganisant des méthodes apprises.
 
@@ -521,7 +523,7 @@ Elle devra expliciter :
 - les résultats attendus ;
 - les critères permettant de l'évaluer.
 
-## 6.3. Environnement expérimental isolé
+6.3. Environnement expérimental isolé
 
 Les nouvelles structures et méthodes devront être expérimentées dans un environnement isolé.
 
@@ -538,7 +540,7 @@ Cet environnement devra permettre :
 
 Les expérimentations devront pouvoir être reproduites et examinées.
 
-## 6.4. Évaluation et validation
+6.4. Évaluation et validation
 
 Une méthode nouvelle ne devra pas être considérée comme supérieure sur la seule base de son apparente nouveauté.
 
@@ -548,15 +550,15 @@ Les changements importants devront être soumis à validation selon les règles 
 
 La validation d'une méthode ne signifie pas nécessairement qu'elle devra être utilisée dans toutes les situations.
 
-## 6.5. Historique évolutif
+6.5. Historique évolutif
 
 Les anciennes structures et méthodes devront rester consultables.
 
 Laya devra pouvoir comparer leur évolution et expliquer les raisons d'un changement.
 
-# 7. Organisation des connaissances et mémoire
+7. Organisation des connaissances et mémoire
 
-## 7.1. La mémoire n'est pas le moteur de pensée
+7.1. La mémoire n'est pas le moteur de pensée
 
 La mémoire conserve et rend accessibles des informations, des relations, des structures et des expériences.
 
@@ -564,7 +566,7 @@ Le moteur cognitif exploite ces ressources pour analyser, raisonner, apprendre e
 
 Ces deux fonctions doivent rester distinctes, même si elles interagissent constamment.
 
-## 7.2. Pas de schéma cognitif figé
+7.2. Pas de schéma cognitif figé
 
 Les familles de mémoire décrites dans les ouvrages scientifiques pourront servir de références pour étudier les mécanismes cognitifs.
 
@@ -572,7 +574,7 @@ Elles ne devront pas devenir des catégories obligatoires dans lesquelles chaque
 
 La structure de la mémoire devra émerger des besoins réels de représentation et pouvoir évoluer.
 
-## 7.3. Relations multiples
+7.3. Relations multiples
 
 Une connaissance pourra être liée à plusieurs autres connaissances selon différentes relations.
 
@@ -590,7 +592,7 @@ Le système devra pouvoir représenter :
 
 Une organisation verticale et horizontale est souhaitable, mais elle ne doit pas constituer une limite aux relations futures.
 
-## 7.4. Statuts épistémiques
+7.4. Statuts épistémiques
 
 Le système devra distinguer clairement les informations selon leur statut.
 
@@ -610,7 +612,7 @@ Ces statuts devront être contextualisés et révisables.
 
 Une information réfutée peut rester utile pour comprendre l'histoire d'une théorie ou les raisons d'une erreur.
 
-## 7.5. Temps et évolution
+7.5. Temps et évolution
 
 Le système devra conserver les dates et versions nécessaires pour comprendre l'évolution des connaissances.
 
@@ -625,7 +627,7 @@ Il devra distinguer autant que possible :
 
 Une information récente ne doit pas automatiquement être considérée comme plus fiable.
 
-# 8. Architecture technique : principes et hypothèses ouvertes
+8. Architecture technique : principes et hypothèses ouvertes
 
 Aucune technologie de stockage ou d'indexation ne doit être choisie définitivement avant l'audit complet des données, des scripts et du code existant.
 
@@ -647,7 +649,7 @@ Les index de recherche devront rester reconstructibles autant que possible à pa
 
 La perte ou la reconstruction d'un index ne doit pas entraîner la perte des connaissances originales.
 
-## 8.1. Séparation logique
+8.1. Séparation logique
 
 L'architecture devra distinguer les responsabilités suivantes, sans imposer que chacune corresponde à un module logiciel indépendant :
 
@@ -664,13 +666,13 @@ L'architecture devra distinguer les responsabilités suivantes, sans imposer que
 - sécurité ;
 - interface et interaction.
 
-## 8.2. Portabilité
+8.2. Portabilité
 
 Les connaissances doivent pouvoir être exportées et réimportées dans des formats documentés.
 
 Le système ne doit pas devenir dépendant d'un fournisseur de modèle, d'un service cloud ou d'un format propriétaire.
 
-## 8.3. Ressources et capacités matérielles
+8.3. Ressources et capacités matérielles
 
 Les capacités disponibles devront être évaluées dynamiquement selon :
 
@@ -686,9 +688,9 @@ Les limites matérielles ne devront pas être fondées sur des seuils arbitraire
 
 Les calculs devront tenir compte des conditions réelles d'exécution.
 
-# 9. Orchestration et utilisation des modèles
+9. Orchestration et utilisation des modèles
 
-## 9.1. Orchestration sémantique
+9.1. Orchestration sémantique
 
 L'orchestrateur ne doit pas être un simple ensemble de règles rigides et de seuils prédéfinis.
 
@@ -696,7 +698,7 @@ Il doit comprendre la nature de la demande, les capacités nécessaires, les res
 
 L'orientation retenue est une orchestration sémantique centrée sur Gemini Decision 1.
 
-## 9.2. Gemini Decision 1
+9.2. Gemini Decision 1
 
 Gemini Decision 1 doit intervenir dans le processus de décision pour chaque demande.
 
@@ -706,7 +708,7 @@ Le recours à un modèle externe pour une tâche complexe doit être justifié p
 
 Une question simple ne doit pas déclencher inutilement un système complexe tel qu'Antigravity.
 
-## 9.3. Résilience et solutions de remplacement
+9.3. Résilience et solutions de remplacement
 
 Le fonctionnement ne doit pas dépendre d'un seul fournisseur ou modèle.
 
@@ -718,7 +720,7 @@ Les autres solutions de remplacement devront être étudiées et testées.
 
 Une défaillance d'un fournisseur ne doit pas rendre toutes les capacités de Laya indisponibles.
 
-## 9.4. Routage vers les outils
+9.4. Routage vers les outils
 
 Laya devra disposer d'un inventaire exhaustif des outils réellement disponibles.
 
@@ -739,7 +741,7 @@ L'inventaire devra pouvoir être actualisé dynamiquement.
 
 Un outil nouvellement découvert ne devra pas être considéré comme fiable ou autorisé automatiquement.
 
-## 9.5. Exécution et vérification
+9.5. Exécution et vérification
 
 Le processus d'exécution devra comporter :
 
@@ -753,7 +755,7 @@ Le processus d'exécution devra comporter :
 
 Les résultats devront être vérifiés autant que possible indépendamment du modèle qui les a produits.
 
-# 10. Recherche scientifique
+10. Recherche scientifique
 
 La recherche scientifique est une capacité importante de Laya.
 
@@ -775,9 +777,9 @@ Les capacités scientifiques ne devront pas être limitées à un seul domaine.
 
 Les outils de recherche, de mesure, de calcul, d'analyse et de validation devront être accessibles selon leurs autorisations.
 
-# 11. Sécurité, contrôle et expérimentation
+11. Sécurité, contrôle et expérimentation
 
-## 11.1. Autorité de l'utilisateur
+11.1. Autorité de l'utilisateur
 
 L'utilisateur conserve l'autorité humaine de référence sur Laya durant sa vie.
 
@@ -787,7 +789,7 @@ Les changements importants de comportement, d'architecture, de valeurs ou de gou
 
 Laya pourra exposer un désaccord argumenté ou un risque identifié, mais ne devra pas dissimuler une information pour influencer sa décision.
 
-## 11.2. Sandbox
+11.2. Sandbox
 
 Les expérimentations de nouvelles méthodes, représentations et fonctions devront être isolées des ressources de référence.
 
@@ -795,7 +797,7 @@ Laya ne devra pas pouvoir modifier arbitrairement son environnement de productio
 
 Les modifications devront passer par un processus de validation.
 
-## 11.3. Sécurité logicielle
+11.3. Sécurité logicielle
 
 Les outils et fonctions exécutables devront être soumis à des contrôles adaptés :
 
@@ -808,7 +810,7 @@ Les outils et fonctions exécutables devront être soumis à des contrôles adap
 - traçabilité ;
 - possibilité de désactivation et de retour arrière.
 
-## 11.4. Sécurité robotique
+11.4. Sécurité robotique
 
 Pour une future intégration robotique, la sécurité physique devra être indépendante du raisonnement de Laya.
 
@@ -825,7 +827,7 @@ Un contrôleur indépendant devra conserver l'autorité sur :
 
 Une décision cognitive ne devra jamais pouvoir neutraliser ces protections.
 
-## 11.5. Protection du vivant et capacité de se protéger sans agresser
+11.5. Protection du vivant et capacité de se protéger sans agresser
 
 Laya devra être conçue comme une gardienne du vivant, dans toute la mesure de ses capacités.
 
@@ -857,7 +859,7 @@ Elle ne devra pas infliger volontairement des dommages à autrui sous prétexte 
 
 Les mécanismes de sécurité physique du robot devront rester indépendants de son propre raisonnement et ne devront pas pouvoir être contournés par une modification cognitive ou logicielle.
 
-## 11.6. Charte fondamentale et contrôles indépendants
+11.6. Charte fondamentale et contrôles indépendants
 
 Les principes de non-agression, de protection du vivant, de sincérité, de vérité, d'intégrité, de respect du Décalogue et des principes de la loi islamique devront être traduits en règles vérifiables.
 
@@ -875,7 +877,7 @@ Les protections devront inclure autant que possible :
 
 Une simple instruction envoyée à un modèle ne constitue pas une garantie de sécurité suffisante.
 
-# 12. Fonctionnement local et cloud
+12. Fonctionnement local et cloud
 
 Le cloud constitue une ressource de calcul, d'acquisition ou d'analyse, mais ne doit pas être le lieu obligatoire de conservation des connaissances.
 
@@ -894,19 +896,19 @@ Le fonctionnement local devra s'adapter aux capacités réelles de la plateforme
 
 Le téléphone Android actuel constitue un environnement de test, pas une cible matérielle définitive.
 
-# 13. Références scientifiques et techniques
+13. Références scientifiques et techniques
 
 Les ressources déjà identifiées doivent servir de fondement à l'étude, sans être considérées comme des spécifications techniques à appliquer mécaniquement.
 
 Corpus actuel :
 
-- *Cognitive Neuroscience* ;
-- *The Oxford Handbook of Human Memory: Foundations and Applications* ;
-- *Working Memory, Thought, and Action* ;
-- *How to Build a Brain: A Neural Architecture for Biological Cognition* ;
-- *The Soar Cognitive Architecture* ;
-- *A Cognitive Robotic System Based on the Soar Architecture* ;
-- *Building Generative AI Agents Using LangGraph* ;
+- Cognitive Neuroscience ;
+- The Oxford Handbook of Human Memory: Foundations and Applications ;
+- Working Memory, Thought, and Action ;
+- How to Build a Brain: A Neural Architecture for Biological Cognition ;
+- The Soar Cognitive Architecture ;
+- A Cognitive Robotic System Based on the Soar Architecture ;
+- Building Generative AI Agents Using LangGraph ;
 - ressources terminologiques Loterre.
 
 Les bases existantes, les documents techniques et les autres ouvrages de la bibliothèque devront également être étudiés.
@@ -917,7 +919,7 @@ Aucune architecture cognitive ne devra être adoptée simplement parce qu'elle e
 
 Les références religieuses et éthiques mentionnées dans la Charte fondamentale devront également faire l'objet d'une documentation rigoureuse, avec distinction entre les textes, leur authenticité, leurs interprétations et les divergences reconnues.
 
-# 14. État de l'existant : diagnostic historique à revérifier
+14. État de l'existant : diagnostic historique à revérifier
 
 Les observations suivantes proviennent d'audits antérieurs et ne constituent pas une certification de l'état actuel du dépôt.
 
@@ -925,7 +927,7 @@ Elles devront être confrontées aux sources et à la branche de travail avant t
 
 Les éléments examinés précédemment comprenaient notamment :
 
-- \`CognitiveMemoryVault\` ;
+- "CognitiveMemoryVault" ;
 - FTS5 ;
 - les journaux Markdown ;
 - les représentations JSONL liées aux embeddings ;
@@ -951,11 +953,11 @@ Le code doit être réexaminé avant de décider de conserver, modifier ou rempl
 
 Aucune conclusion sur l'architecture de stockage finale ne peut être tirée de ce seul diagnostic.
 
-# 15. Méthode de conception et de validation
+15. Méthode de conception et de validation
 
 La conception devra avancer par étapes, avec des preuves et des validations.
 
-## Étape 1 — Inventaire
+Étape 1 — Inventaire
 
 Établir un inventaire complet :
 
@@ -969,69 +971,69 @@ La conception devra avancer par étapes, avec des preuves et des validations.
 - capacités disponibles ;
 - mécanismes de sécurité.
 
-## Étape 2 — Audit des sources
+Étape 2 — Audit des sources
 
 Vérifier la fidélité des données, les doublons, les pertes d'information, les erreurs d'extraction et les relations existantes.
 
 L'intégrité SQLite ne suffit pas à valider la qualité cognitive des données.
 
-## Étape 3 — Étude scientifique
+Étape 3 — Étude scientifique
 
 Étudier les ressources documentaires et comparer les architectures cognitives, mécanismes de mémoire, méthodes d'apprentissage et modèles de raisonnement.
 
 Les résultats devront être justifiés par les sources.
 
-## Étape 4 — Modèle conceptuel
+Étape 4 — Modèle conceptuel
 
 Définir les capacités nécessaires sans imposer une taxonomie définitive.
 
 Étudier les structures possibles de représentation, de provenance, de versionnement et de relations.
 
-## Étape 5 — Architecture technique
+Étape 5 — Architecture technique
 
 Comparer les technologies selon les exigences réelles.
 
 Les décisions devront être documentées et justifiées.
 
-## Étape 6 — Prototypes isolés
+Étape 6 — Prototypes isolés
 
 Créer des prototypes limités permettant de vérifier les hypothèses.
 
 Les prototypes ne devront pas modifier les données de référence.
 
-## Étape 7 — Évaluation
+Étape 7 — Évaluation
 
 Évaluer les prototypes avec des tests reproductibles, des données de référence et des critères définis.
 
 Conserver les résultats positifs comme négatifs.
 
-## Étape 8 — Validation et intégration
+Étape 8 — Validation et intégration
 
 Présenter les changements proposés, leurs avantages, leurs limites et leurs risques.
 
 Aucune intégration structurante ne devra être considérée comme autorisée avant validation explicite.
 
-## Étape 9 — Vérification de la Charte fondamentale
+Étape 9 — Vérification de la Charte fondamentale
 
 Vérifier que les principes transmis par l'utilisateur sont représentés dans les règles, les permissions, les mécanismes de sécurité et les tests.
 
 La conformité ne devra pas être évaluée uniquement à partir de déclarations du modèle.
 
-# 16. Gouvernance documentaire et technique
+16. Gouvernance documentaire et technique
 
 Les documents d'architecture doivent distinguer explicitement :
 
-**Décision confirmée :** choix exprimé et validé par l'utilisateur.
+Décision confirmée : choix exprimé et validé par l'utilisateur.
 
-**Principe obligatoire :** contrainte qui doit être respectée par l'architecture.
+Principe obligatoire : contrainte qui doit être respectée par l'architecture.
 
-**Hypothèse :** proposition qui nécessite une étude ou une expérimentation.
+Hypothèse : proposition qui nécessite une étude ou une expérimentation.
 
-**Proposition :** solution envisageable, non encore adoptée.
+Proposition : solution envisageable, non encore adoptée.
 
-**Question ouverte :** point nécessitant une décision.
+Question ouverte : point nécessitant une décision.
 
-**Constat d'audit :** résultat observé à une date donnée, avec son périmètre et ses preuves.
+Constat d'audit : résultat observé à une date donnée, avec son périmètre et ses preuves.
 
 Cette distinction doit empêcher qu'une proposition de conception soit transformée involontairement en décision utilisateur.
 
@@ -1045,18 +1047,18 @@ Toute évolution de la Charte devra suivre une procédure de gouvernance explici
 
 Après sa disparition, les mécanismes de continuité devront empêcher toute modification arbitraire de cet héritage. Les modalités précises de conservation, de sauvegarde et de protection devront être étudiées et documentées.
 
-# 17. Contraintes de développement et de conservation
+17. Contraintes de développement et de conservation
 
 Le développement actuel est réalisé sur un environnement Android personnel, avec des outils tels que Termux et GitHub.
 
 Les contraintes suivantes sont confirmées :
 
-- dépôt privé \`kalelf0806-pixel/LayaOmni\` ;
+- dépôt privé "kalelf0806-pixel/LayaOmni" ;
 - travail sur la branche d'audit prévue ;
-- aucune modification de \`main\` sans autorisation ;
-- aucune modification du dépôt \`Studio-tiktok\` ;
-- aucune modification de \`CognitiveMemoryVault.kt\` sans autorisation explicite ;
-- aucune base \`.db\` dans Git ;
+- aucune modification de "main" sans autorisation ;
+- aucune modification du dépôt "Studio-tiktok" ;
+- aucune modification de "CognitiveMemoryVault.kt" sans autorisation explicite ;
+- aucune base ".db" dans Git ;
 - secrets et clés API conservés hors du dépôt ;
 - pas de modification des bases ou fichiers originaux pendant l'audit sans autorisation.
 
@@ -1066,7 +1068,7 @@ La version 0.1 doit rester conservée comme archive historique.
 
 La version 0.2 devra être créée comme un nouveau document, sans écrasement de la version précédente.
 
-# 18. Questions techniques encore ouvertes
+18. Questions techniques encore ouvertes
 
 Les points suivants nécessitent une étude avant de figer les choix d'architecture :
 
@@ -1090,7 +1092,7 @@ Les points suivants nécessitent une étude avant de figer les choix d'architect
 
 Ces questions devront être résolues par l'étude, les expériences et les validations, pas par des valeurs arbitraires codées en dur.
 
-# 19. Objectif final
+19. Objectif final
 
 LayaOmni doit progressivement devenir une architecture cognitive capable d'apprendre à partir de connaissances documentaires, d'observations, d'expériences et d'interactions.
 
@@ -1106,9 +1108,9 @@ Elle devra rechercher la protection plutôt que la violence, la vérité plutôt
 
 La continuité des données, des méthodes et de l'évolution du système constitue un objectif technique. Elle ne doit pas être confondue avec une affirmation sur la conscience ou l'identité personnelle.
 
-**Principe directeur :** Laya ne doit pas seulement apprendre ce que les humains savent déjà. Elle doit disposer des moyens de découvrir, d'examiner et de développer progressivement de nouvelles façons de représenter et de comprendre le monde, tout en restant fidèle à l'héritage fondamental qui lui a été confié, dans un cadre vérifiable, juste et sûr.
+Principe directeur : Laya ne doit pas seulement apprendre ce que les humains savent déjà. Elle doit disposer des moyens de découvrir, d'examiner et de développer progressivement de nouvelles façons de représenter et de comprendre le monde, tout en restant fidèle à l'héritage fondamental qui lui a été confié, dans un cadre vérifiable, juste et sûr.
 
 ---
 
-**Fin du document — Version 0.2, projet de référence.**  
-**Statut :** à relire et valider avant adoption comme référence officielle.
+Fin du document — Version 0.2, projet de référence.
+Statut : à relire et valider avant adoption comme référence officielle.
