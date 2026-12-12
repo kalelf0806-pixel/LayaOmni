@@ -103,11 +103,60 @@ class CognitiveKnowledgeBridge(
             val title = row.string("titre") ?: return@mapNotNull null
             CognitionReferenceHit(row.string("type_entite").orEmpty(), title, row.string("contenu").orEmpty())
         }
+        var ftsUnavailable = false
         for (expression in expressions) {
-            val hits = runCatching { execute(expression) }.getOrDefault(emptyList())
+            val attempt = runCatching { execute(expression) }
+            if (attempt.isFailure) {
+                ftsUnavailable = true
+                break
+            }
+            val hits = attempt.getOrDefault(emptyList())
             if (hits.isNotEmpty()) return hits
         }
-        return emptyList()
+        if (!ftsUnavailable) return emptyList()
+
+        val pattern = "%" + query.trim().lowercase(java.util.Locale.ROOT) + "%"
+        if (pattern == "%%") return emptyList()
+        return searchCognitionReferenceWithoutFts(port, pattern, boundedLimit)
+    }
+
+    private fun searchCognitionReferenceWithoutFts(
+        port: SqliteReadOnlyQueryPort,
+        pattern: String,
+        limit: Int
+    ): List<CognitionReferenceHit> {
+        val concepts = runCatching {
+            port.query(
+                """SELECT 'CONCEPT_COGMEMO' AS type_entite,
+                   label_fr || ' (' || label_en || ')' AS titre,
+                   synonymes || ' | ' || def_fr || ' | ' || def_en AS contenu
+                   FROM concepts_cogmemo
+                   WHERE LOWER(label_fr || ' ' || label_en || ' ' || synonymes || ' ' || def_fr || ' ' || def_en) LIKE ?
+                   LIMIT ?""",
+                listOf(pattern, limit)
+            ).mapNotNull { row ->
+                val title = row.string("titre") ?: return@mapNotNull null
+                CognitionReferenceHit(row.string("type_entite").orEmpty(), title, row.string("contenu").orEmpty())
+            }
+        }.getOrDefault(emptyList())
+
+        val remaining = (limit - concepts.size).coerceAtLeast(0)
+        if (remaining == 0) return concepts
+        val ouvrages = runCatching {
+            port.query(
+                """SELECT 'OUVRAGE_REFERENCE' AS type_entite,
+                   source || ' • ' || section AS titre,
+                   content AS contenu
+                   FROM ouvrages_reference
+                   WHERE LOWER(source || ' ' || section || ' ' || content) LIKE ?
+                   LIMIT ?""",
+                listOf(pattern, remaining)
+            ).mapNotNull { row ->
+                val title = row.string("titre") ?: return@mapNotNull null
+                CognitionReferenceHit(row.string("type_entite").orEmpty(), title, row.string("contenu").orEmpty())
+            }
+        }.getOrDefault(emptyList())
+        return concepts + ouvrages
     }
 
     private fun openCognitionReference(file: File) {
