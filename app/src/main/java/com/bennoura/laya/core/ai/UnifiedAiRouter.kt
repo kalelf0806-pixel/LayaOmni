@@ -295,7 +295,7 @@ class UnifiedAiRouter(
         // explicite avant rédaction. Le texte accompagne tous les fournisseurs
         // Cloud (Gemini, Groq, OpenRouter) sans modifier le mode Local.
         val checkedEffectivePrompt = if (dec?.complexity == "COMPLEX") {
-            checkedEffectivePrompt + "\\n\\n" + """
+            effectivePrompt + "\n\n" + """
                 AUTO-VÉRIFICATION CRITIQUE OBLIGATOIRE AVANT LA RÉPONSE FINALE :
                 - Recalcule indépendamment les résultats numériques et vérifie les étapes de calcul.
                 - Contrôle la cohérence dimensionnelle et toutes les unités physiques.
@@ -322,7 +322,7 @@ class UnifiedAiRouter(
         var offlineDetected = false
 
         if (apiKeys.isNotEmpty()) {
-            val estInputTokens = (effectivePrompt.length + systemInstruction.length + history.sumOf { it.text.length }) / 3 + encodedMedia.size * 512
+            val estInputTokens = (checkedEffectivePrompt.length + systemInstruction.length + history.sumOf { it.text.length }) / 3 + encodedMedia.size * 512
             val statesMap = quotaDao.getAllStates().associateBy { it.modelKey }
             val nowMs = System.currentTimeMillis()
 
@@ -379,8 +379,8 @@ class UnifiedAiRouter(
                 val genUrl = discovery.modelMethodUrl(cand.spec.apiVersion, "generateContent", cand.spec.id)
                 if (genUrl.isBlank()) continue
 
-                if (effectivePrompt.length > safeChunkChars && encodedMedia.isEmpty() && !jsonOutput) {
-                    val chunks = splitTextByBudget(effectivePrompt, safeChunkChars)
+                if (checkedEffectivePrompt.length > safeChunkChars && encodedMedia.isEmpty() && !jsonOutput) {
+                    val chunks = splitTextByBudget(checkedEffectivePrompt, safeChunkChars)
                     onProgress?.invoke("Découpage auto (${chunks.size} blocs × ${cand.spec.inputLimit / 1000}k) sur ${cand.spec.id}...")
                     val partials = mutableListOf<String>()
                     var chunkFailed = false
@@ -429,7 +429,7 @@ class UnifiedAiRouter(
                 }
 
                 onProgress?.invoke("Cloud ${cand.spec.id} [Clé #${cand.keyIdx + 1} • ${remRpd} RPD]...")
-                val pl = buildGeminiPayload(cand.spec, systemInstruction, history, effectivePrompt, encodedMedia, temperature, jsonOutput)
+                val pl = buildGeminiPayload(cand.spec, systemInstruction, history, checkedEffectivePrompt, encodedMedia, temperature, jsonOutput)
 
                 // Streaming SSE : si l'appelant écoute les tokens, on
                 // tente d'abord `:streamGenerateContent?alt=sse` ; en
@@ -552,7 +552,7 @@ class UnifiedAiRouter(
                 callOpenAiCompatCascade(
                     providerTag = "groq", displayPrefix = "Groq", baseUrl = groqBase, apiKey = groqKey,
                     filterFreeOnly = false, systemInstruction = systemInstruction, history = history,
-                    prompt = effectivePrompt, temperature = temperature, jsonOutput = jsonOutput,
+                    prompt = checkedEffectivePrompt, temperature = temperature, jsonOutput = jsonOutput,
                     webContextUsed = webCtxUsed, onProgress = onProgress
                 )?.let { return@withContext it }
             }
@@ -565,7 +565,7 @@ class UnifiedAiRouter(
                 callOpenAiCompatCascade(
                     providerTag = "openrouter", displayPrefix = "OpenRouter", baseUrl = orBase, apiKey = orKey,
                     filterFreeOnly = true, systemInstruction = systemInstruction, history = history,
-                    prompt = effectivePrompt, temperature = temperature, jsonOutput = jsonOutput,
+                    prompt = checkedEffectivePrompt, temperature = temperature, jsonOutput = jsonOutput,
                     webContextUsed = webCtxUsed, onProgress = onProgress,
                     extraHeaders = mapOf("HTTP-Referer" to "https://layaomni.local", "X-Title" to "LayaOmni")
                 )?.let { return@withContext it }
