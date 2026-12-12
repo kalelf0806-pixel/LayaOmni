@@ -87,7 +87,8 @@ class AppContainer(context: Context) {
         if (!dbIsInMemory || !storageGuard.isStorageReady) return@withLock false
         var newDb: LayaDatabase? = null
         try {
-            newDb = withContext(Dispatchers.IO) { LayaDatabase.build(appContext, storageGuard) }
+            val diskDb = withContext(Dispatchers.IO) { LayaDatabase.build(appContext, storageGuard) }
+            newDb = diskDb
             val oldDb = db
             // Les conversations archivées en RAM doivent survivre à la bascule
             // vers Download/LayaOmni/Memoire/laya_unified.db.
@@ -99,23 +100,23 @@ class AppContainer(context: Context) {
                         chat.copy(filePath = file.absolutePath)
                     }.getOrDefault(chat)
                 } else chat
-                newDb.savedChatDao().upsert(persisted)
+                diskDb.savedChatDao().upsert(persisted)
             }
-            aiRouter.rebindQuotaDao(newDb.aiQuotaDao())
-            localDecision.rebindSkillDao(newDb.skillDao())
+            aiRouter.rebindQuotaDao(diskDb.aiQuotaDao())
+            localDecision.rebindSkillDao(diskDb.skillDao())
             skillRegistry.rebindSkillDao(newDb.skillDao())
             dynamicFactory.rebindSkillDao(newDb.skillDao())
             liveDuplex.rebindSkillDao(newDb.skillDao())
-            scienceEngine.rebindReportDao(newDb.scienceReportDao())
-            db = newDb
+            scienceEngine.rebindReportDao(diskDb.scienceReportDao())
+            db = diskDb
             dbIsInMemory = false
             runCatching { oldDb.close() }
-            appScope.launch { runCatching { SkillCatalogSeeder.seedIfEmpty(newDb.skillDao(), storageGuard) } }
+            appScope.launch { runCatching { SkillCatalogSeeder.seedIfEmpty(diskDb.skillDao(), storageGuard) } }
             logger.info("RoomDB", "Bascule RAM → disque : ${LayaDatabase.resolveExternalDbFile(appContext).absolutePath}")
             true
         } catch (error: Throwable) {
             runCatching { newDb?.close() }
-            logger.error("RoomDB", "Échec bascule RAM → disque : ${error.message}")
+            logger.info("RoomDB", "Échec bascule RAM → disque : ${error.message}")
             false
         }
     }
