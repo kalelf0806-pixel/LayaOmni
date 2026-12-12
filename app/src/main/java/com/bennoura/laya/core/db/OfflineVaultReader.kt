@@ -218,9 +218,13 @@ class OfflineVaultReader {
             (listOf("Nom", "Nature_element", "ID_CIM10", "Specialite_medicale") + columns)
                 .distinct().filter { it in columns }
         }
-        val clauses = relevant.map { "LOWER(COALESCE(CAST(\"$it\" AS TEXT),'')) LIKE ?" }
+        val clauses = tokens.flatMap { token ->
+            relevant.map { "LOWER(COALESCE(CAST(\"$it\" AS TEXT),'')) LIKE ?" }
+        }
         val where = clauses.joinToString(" OR ")
-        val tokenPatterns = tokens.map { "%${it.lowercase()}%" }
+        val tokenPatterns = tokens.flatMap { token ->
+            relevant.map { "%${token.lowercase()}%" }
+        }
         val pathology = if ("Nature_element" in columns) " AND ($pathologyFilterSql)" else ""
         val sql = """
             SELECT rowid AS _rid, * FROM "$safeTable"
