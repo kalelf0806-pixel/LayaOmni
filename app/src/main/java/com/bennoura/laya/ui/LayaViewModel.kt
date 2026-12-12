@@ -623,7 +623,7 @@ $transcript"""
      */
     private fun currentAttachmentTextBudgetChars(): Int {
         val cfg = c.vault.getLocalLlmConfig()
-        val localMode = _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
+        val localMode = _isLocalHandsFreeVoice.value || _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
         val maxPromptChars = if (localMode) {
             c.hardwareProfiler.computeCapacity(
                 c.vault.getLocalModelPath().takeIf { it.isNotBlank() },
@@ -733,7 +733,7 @@ $transcript"""
             onResult = { transcript ->
                 if (_isLocalHandsFreeVoice.value && transcript.isNotBlank()) {
                     _statusMessage.value = "Réponse locale en cours..."
-                    sendChatMessage(transcript, autoSpeakReply = true)
+                    sendChatMessage(transcript, autoSpeakReply = true, forceLocal = true)
                 }
             },
             onError = { message ->
@@ -768,7 +768,12 @@ $transcript"""
         }
     }
 
-    fun sendChatMessage(query: String, autoSpeakReply: Boolean = false, bypassClarification: Boolean = false) {
+    fun sendChatMessage(
+        query: String,
+        autoSpeakReply: Boolean = false,
+        bypassClarification: Boolean = false,
+        forceLocal: Boolean = false
+    ) {
         val atts = _pendingAttachments.value; val curSkill = _activeSkill.value
         if ((query.isBlank() && atts.isEmpty()) || _busy.value) return
         // ZÉRO mot-clé : les décisions de routage passent par la Passe 1
@@ -796,7 +801,7 @@ $transcript"""
             c.eventStream.finishStep(perceptionStep, StepState.DONE)
             refreshCognitiveFlows()
 
-            val isLocalRun = _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
+            val isLocalRun = forceLocal || _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
             val effectivePrompt = buildString {
                 atts.filter { !it.extractedText.isNullOrBlank() }.forEachIndexed { idx, a -> append("=== FICHIER ${idx + 1}: '${a.displayName}' ===\n${a.extractedText}\n\n") }
                 append(query.ifBlank { "Analyse ces pièces jointes de manière précise et structurée." })
