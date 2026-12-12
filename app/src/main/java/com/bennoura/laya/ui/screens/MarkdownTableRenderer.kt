@@ -86,7 +86,7 @@ fun MarkdownMessageContent(
                 is MarkdownBlock.Code -> MarkdownCodeCard(block.language, block.source)
                 is MarkdownBlock.Math -> MathBlock(block.source)
                 is MarkdownBlock.Callout -> MarkdownCallout(block.kind, block.text, textStyle)
-                is MarkdownBlock.Mermaid -> MermaidDiagram(block.source)
+                is MarkdownBlock.Mermaid -> MarkdownMermaidDiagram(block.source)
                 is MarkdownBlock.Checklist -> MarkdownChecklist(block.items, textStyle)
             }
         }
@@ -198,7 +198,7 @@ private fun MarkdownCallout(kind: CalloutKind, text: String, textStyle: TextStyl
 }
 
 @Composable
-private fun MermaidDiagram(source: String) {
+fun MarkdownMermaidDiagram(source: String) {
     var showSource by rememberSaveable(source) { mutableStateOf(false) }
     val nodes = remember(source) { parseMermaidNodes(source) }
     Surface(
