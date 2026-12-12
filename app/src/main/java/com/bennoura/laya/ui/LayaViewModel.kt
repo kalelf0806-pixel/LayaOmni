@@ -785,7 +785,7 @@ $transcript"""
         bypassClarification: Boolean = false,
         forceLocal: Boolean = false
     ) {
-        val atts = _pendingAttachments.value; val curSkill = _activeSkill.value
+        val atts = _pendingAttachments.value; val curSkill = _activeSkill.value?.takeIf { !forceLocal || it.offlineCapable }
         if ((query.isBlank() && atts.isEmpty()) || _busy.value) return
         // ZÉRO mot-clé : les décisions de routage passent par la Passe 1
         // sémantique ; aucune génération de média n'est exécutée ici.
@@ -911,7 +911,7 @@ $transcript"""
                 val isCoderQ = curSkill.id == "polyglot_coder" && (lastBot?.title?.contains("Cadrage requis", true) == true || lastBot?.body?.contains("Avant de coder, réponds", true) == true)
                 if (lastBot != null && !isCoderQ && !curSkill.isDynamic && curSkill.id != "elephant_goldfish" && history.isNotEmpty()) {
                     _progressText.value = "Suite (${curSkill.name})..."
-                    val res = c.aiRouter.generate(effectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = _webSearchEnabled.value)
+                    val res = c.aiRouter.generate(effectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", if (forceLocal) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY, allowLocalFallback = forceLocal || c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = !forceLocal && _webSearchEnabled.value)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
                     res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, pipelineSteps = turnSteps())).takeLast(40) }; if (autoSpeakReply && !_isLocalHandsFreeVoice.value) c.robotBody.speech.speak(r.text.take(900)) }
                         .onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur (${curSkill.name})", e.message ?: "Échec IA", pipelineSteps = turnSteps())).takeLast(40) } }
