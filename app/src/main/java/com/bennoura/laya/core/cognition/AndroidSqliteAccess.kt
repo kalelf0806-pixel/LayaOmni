@@ -74,24 +74,6 @@ internal object AndroidSqliteAccess {
     }
 }
 
-private fun io.requery.android.database.Cursor.readRows(): List<Map<String, Any?>> =
-    buildList {
-        while (moveToNext()) {
-            val row = LinkedHashMap<String, Any?>(columnCount)
-            for (index in 0 until columnCount) {
-                row[getColumnName(index)] = when (getType(index)) {
-                    io.requery.android.database.Cursor.FIELD_TYPE_NULL -> null
-                    io.requery.android.database.Cursor.FIELD_TYPE_INTEGER -> getLong(index)
-                    io.requery.android.database.Cursor.FIELD_TYPE_FLOAT -> getDouble(index)
-                    io.requery.android.database.Cursor.FIELD_TYPE_STRING -> getString(index)
-                    io.requery.android.database.Cursor.FIELD_TYPE_BLOB -> getBlob(index)
-                    else -> null
-                }
-            }
-            add(row)
-        }
-    }
-
 private fun android.database.Cursor.readRows(): List<Map<String, Any?>> =
     buildList {
         while (moveToNext()) {
