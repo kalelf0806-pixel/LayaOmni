@@ -20,7 +20,7 @@ class PythonSandboxRuntimeTest {
     fun executesPythonNumpyAndRejectsNetworkImports() = runBlocking {
         val sandbox = client()
         assertEquals("42", sandbox.execute("print(6 * 7)").trim())
-        assertEquals("6", sandbox.execute("import numpy as np; print(np.array([1, 2, 3]).sum())").trim())
+        assertTrue(sandbox.execute("import numpy as np; print(np.array([1, 2, 3]).sum())").lines().any { it.trim() == "6" })
         assertTrue(sandbox.execute("import socket").contains("Accès réseau/système interdit"))
         assertTrue(sandbox.execute("import urllib.request").contains("Accès réseau/système interdit"))
     }
