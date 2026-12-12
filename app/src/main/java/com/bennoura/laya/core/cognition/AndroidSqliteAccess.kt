@@ -1,7 +1,5 @@
 package com.bennoura.laya.core.cognition
 
-import androidx.sqlite.SQLite
-import androidx.sqlite.driver.bundled.BundledSQLite
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 
 /**
@@ -24,7 +22,7 @@ internal object AndroidSqliteAccess {
     fun open(path: String): ReadOnlySqliteHandle {
         require(path.isNotBlank()) { "SQLite path must not be blank" }
         return try {
-            val flags = BundledSQLite.SQLITE_OPEN_READONLY or BundledSQLite.SQLITE_OPEN_FULLMUTEX
+            val flags = 1 or 65_536 // SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
             BundledReadOnlyHandle(BundledSQLiteDriver().open(path, flags))
         } catch (unavailable: LinkageError) {
             openPlatform(path)
@@ -63,11 +61,11 @@ internal object AndroidSqliteAccess {
                     val row = LinkedHashMap<String, Any?>(statement.getColumnCount())
                     for (index in 0 until statement.getColumnCount()) {
                         row[statement.getColumnName(index)] = when (statement.getColumnType(index)) {
-                            SQLite.SQLITE_DATA_NULL -> null
-                            SQLite.SQLITE_DATA_INTEGER -> statement.getLong(index)
-                            SQLite.SQLITE_DATA_FLOAT -> statement.getDouble(index)
-                            SQLite.SQLITE_DATA_TEXT -> statement.getText(index)
-                            SQLite.SQLITE_DATA_BLOB -> statement.getBlob(index)
+                            5 -> null
+                            1 -> statement.getLong(index)
+                            2 -> statement.getDouble(index)
+                            3 -> statement.getText(index)
+                            4 -> statement.getBlob(index)
                             else -> null
                         }
                     }

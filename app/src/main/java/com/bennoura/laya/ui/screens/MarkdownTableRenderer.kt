@@ -233,7 +233,7 @@ fun MarkdownMermaidDiagram(source: String) {
 }
 
 @Composable
-private fun MarkdownChecklist(items: List<String>, textStyle: TextStyle) {
+private fun MarkdownChecklist(items: List<Pair<String, Boolean>>, textStyle: TextStyle) {
     var checkedValues by rememberSaveable(items.joinToString("|") { "${it.first}:${it.second}" }) {
         mutableStateOf(items.map { it.second })
     }
@@ -348,7 +348,7 @@ private fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
                 blocks += MarkdownBlock.Table(headers, rows)
             }
             isChecklistLine(line) -> {
-                val items = mutableListOf<String>()
+                val items = mutableListOf<Pair<String, Boolean>>()
                 while (index < lines.size && isChecklistLine(lines[index])) {
                     val checklistLine = lines[index++].trim()
                     val isChecked = checklistLine.startsWith("- [x]", true)
