@@ -130,7 +130,7 @@ object MatlabExpressionEngine {
         "./"->element(a,b){x,y->require(y!=0.0){"Division par zéro."};x/y}
         ".^"->element(a,b){x,y->x.pow(y)}
         "*"->when{a is Scalar->scale(b,a.value);b is Scalar->scale(a,b.value);else->multiply(a as Matrix,b as Matrix)}
-        "/"->if(b is Scalar){require(b.value!=0.0){"Division par zéro."};scale(a,1.0/b.value)}else error("Division matricielle droite non prise en charge.")
+        "/"->if(b is Scalar){require(b.value!=0.0){"Division par zéro."};scale(a,1.0/b.value)}else rightDivide(asMatrix(a),asMatrix(b))
         "^"->power(a,scalar(b))
         "\\"->solve(asMatrix(a),asMatrix(b))
         else->error("Opérateur inconnu : $op")
@@ -160,6 +160,25 @@ object MatlabExpressionEngine {
     private fun solve(a:Matrix,b:Matrix):Value{
         require(a.rowCount==a.columnCount&&b.rowCount==a.rowCount){"Dimensions incompatibles pour A \\\\ b."}
         return multiply(inverse(a),b)
+    }
+    private fun rightDivide(a:Matrix,b:Matrix):Matrix{
+        require(b.rowCount==b.columnCount&&a.columnCount==b.columnCount){"Dimensions incompatibles pour A / B."}
+        return transpose(solve(transpose(b) as Matrix,transpose(a) as Matrix)) as Matrix
+    }
+    private fun matrixNorm(a:Matrix):Double{
+        if(a.rowCount==1||a.columnCount==1)return sqrt(a.rows.flatten().sumOf{it*it})
+        val ata=multiply(transpose(a) as Matrix,a)
+        var x=DoubleArray(ata.columnCount){1.0/sqrt(ata.columnCount.toDouble())}
+        var eigen=0.0
+        repeat(500){
+            val y=DoubleArray(ata.rowCount){r->(0 until ata.columnCount).sumOf{c->ata[r,c]*x[c]}}
+            val length=sqrt(y.sumOf{it*it});if(length<1e-15)return 0.0
+            val next=DoubleArray(y.size){y[it]/length}
+            val lambda=(0 until next.size).sumOf{r->next[r]*(0 until next.size).sumOf{c->ata[r,c]*next[c]}}
+            if(abs(lambda-eigen)<1e-12*max(1.0,lambda)){eigen=lambda;x=next;return sqrt(max(0.0,eigen))}
+            eigen=lambda;x=next
+        }
+        return sqrt(max(0.0,eigen))
     }
     private fun determinant(a:Matrix):Double{
         require(a.rowCount==a.columnCount){"det exige une matrice carrée."}
@@ -208,10 +227,10 @@ object MatlabExpressionEngine {
             "fft"->fft(args.single())
             "sum"->Scalar(asMatrix(args.single()).rows.flatten().sum())
             "mean"->Scalar(asMatrix(args.single()).rows.flatten().average())
-            "std"->{val v=asMatrix(args.single()).rows.flatten();val m=v.average();Scalar(sqrt(v.sumOf{(it-m).pow(2)}/v.size))}
+            "std"->{val v=asMatrix(args.single()).rows.flatten();val m=v.average();val divisor=(v.size-1).coerceAtLeast(1);Scalar(sqrt(v.sumOf{(it-m).pow(2)}/divisor))}
             "min"->Scalar(asMatrix(args.single()).rows.flatten().minOrNull()!!)
             "max"->Scalar(asMatrix(args.single()).rows.flatten().maxOrNull()!!)
-            "norm"->Scalar(sqrt(asMatrix(args.single()).rows.flatten().sumOf{it*it}))
+            "norm"->Scalar(matrixNorm(asMatrix(args.single())))
             "sqrt"->{require(args.size==1);unary{require(it>=0){"sqrt : argument négatif."};sqrt(it)}}
             "sin"->{require(args.size==1);unary(::sin)}
             "cos"->{require(args.size==1);unary(::cos)}
