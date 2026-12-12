@@ -135,6 +135,50 @@ class CognitiveKnowledgeBridgeTest {
         }
     }
 
+    @Test
+    fun cognitionReferenceFallsBackToRelationalSqlWhenFts5IsUnavailable() {
+        Class.forName("org.sqlite.JDBC")
+        val directory = Files.createTempDirectory("cognition-reference-no-fts").toFile()
+        val referenceFile = File(directory, CognitiveKnowledgeBridge.COGNITION_REFERENCE_FILE)
+        DriverManager.getConnection("jdbc:sqlite:" + referenceFile.absolutePath).use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute("""CREATE TABLE concepts_cogmemo (
+                    label_fr TEXT, label_en TEXT, synonymes TEXT, def_fr TEXT, def_en TEXT
+                )""")
+                statement.execute("""CREATE TABLE ouvrages_reference (
+                    source TEXT, section TEXT, content TEXT
+                )""")
+                statement.execute("""INSERT INTO concepts_cogmemo VALUES
+                    ('Mémoire de travail', 'Working memory', 'mémoire cognitive',
+                     'Stockage temporaire de l information', 'Temporary information storage')""")
+                statement.execute("""INSERT INTO ouvrages_reference VALUES
+                    ('Traité de cognition', 'Mémoire', 'La mémoire organise les connaissances et les rappels')""")
+            }
+        }
+
+        val bridge = CognitiveKnowledgeBridge(
+            storageReady = { true },
+            directory = { directory },
+            databaseOpener = { file -> SqliteReadOnlyDatabase.openReadOnly(file.toPath()) },
+            referenceDatabaseOpener = { file ->
+                JdbcSqliteReadOnlyQueryPort(
+                    DriverManager.getConnection("jdbc:sqlite:" + file.absolutePath),
+                    closeConnection = true
+                )
+            }
+        )
+        try {
+            val hits = bridge.searchCognitionReference("mémoire", limit = 5)
+            assertEquals(2, hits.size)
+            assertTrue(hits.any { it.typeEntite == "CONCEPT_COGMEMO" && it.titre.contains("Working memory") })
+            assertTrue(hits.any { it.typeEntite == "OUVRAGE_REFERENCE" && it.titre.contains("Traité de cognition") })
+        } finally {
+            bridge.close()
+            referenceFile.delete()
+            directory.deleteRecursively()
+        }
+    }
+
     private fun createLexiconDatabase(file: File) {
         DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").use { connection ->
             connection.createStatement().use { statement ->
