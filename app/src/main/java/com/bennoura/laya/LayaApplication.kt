@@ -60,6 +60,7 @@ class LayaApplication : Application() {
         val root = StorageGuard(applicationContext).downloadRoot()
         val storage = runCatching { StatFs(root.absolutePath) }.getOrNull()
         val storageReady = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+        @Suppress("DEPRECATION")
         val packageInfo = packageManager.getPackageInfo(packageName, 0)
         val version = packageInfo.longVersionCode.toString()
         val sqliteFiles = runCatching {
