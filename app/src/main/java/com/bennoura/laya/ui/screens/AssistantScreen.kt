@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -396,25 +395,11 @@ fun AssistantScreen(vm: LayaViewModel) {
                                         if (part.lang.equals("mermaid", ignoreCase = true)) {
                                             MarkdownMermaidDiagram(part.code)
                                         } else {
-                                            var collapsed by remember { mutableStateOf(false) }
-                                            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                                Row(
-                                                    Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(part.lang.ifBlank { "Code" }.uppercase(), style = MaterialTheme.typography.labelMedium)
-                                                    Row {
-                                                        IconButton(onClick = { vm.saveCodeBlock(part.lang, part.code) }, modifier = Modifier.size(32.dp)) {
-                                                            Icon(Icons.Default.Download, stringResource(R.string.assistant_code_save), Modifier.size(18.dp))
-                                                        }
-                                                        IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(32.dp)) {
-                                                            Icon(if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp))
-                                                        }
-                                                    }
-                                                }
-                                                if (!collapsed) MarkdownCodeCard(part.lang, part.code)
-                                            }
+                                            MarkdownCodeCard(
+                                                language = part.lang,
+                                                source = part.code,
+                                                onDownload = { vm.saveCodeBlock(part.lang, part.code) }
+                                            )
                                         }
                                     }
                                 }
@@ -606,18 +591,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
                     maxLines = 3,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            if (!busy && !isLive && (input.isNotBlank() || atts.isNotEmpty())) {
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
-                                val q = input
-                                input = ""
-                                vm.sendChatMessage(q)
-                            }
-                        }
-                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color(0xFFF1F3F4)),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     decorationBox = { innerTextField ->
