@@ -284,6 +284,8 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private var pendingCameraFile: File? = null
 
     init {
+        c.vault.setMemoryEnabled(true)
+        _memoryEnabled.value = true
         viewModelScope.launch(Dispatchers.IO) { _folderStats.value = c.storageGuard.inspectSubfolders() }
         if (c.vault.getExecutionMode() != ExecutionMode.LOCAL_ONLY && c.vault.getGeminiApiKeys().isNotEmpty()) {
             refreshQuotaDashboard(forceDiscover = false)
