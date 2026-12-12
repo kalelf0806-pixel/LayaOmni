@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -58,7 +59,7 @@ private sealed interface MarkdownBlock {
     data class Math(val source: String) : MarkdownBlock
     data class Callout(val kind: CalloutKind, val text: String) : MarkdownBlock
     data class Mermaid(val source: String) : MarkdownBlock
-    data class Checklist(val items: List<String>) : MarkdownBlock
+    data class Checklist(val items: List<Pair<String, Boolean>>) : MarkdownBlock
 }
 
 private enum class CalloutKind { INFO, WARNING, DANGER }
@@ -183,7 +184,7 @@ private fun MarkdownCallout(kind: CalloutKind, text: String, textStyle: TextStyl
         color = accent.copy(alpha = 0.10f)
     ) {
         Row(verticalAlignment = Alignment.Stretch) {
-            Box(Modifier.width(4.dp).height(1.dp).background(accent))
+            Box(Modifier.width(4.dp).fillMaxHeight().background(accent))
             Column(Modifier.weight(1f).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(icon, null, tint = accent, modifier = Modifier.size(17.dp))
@@ -246,8 +247,8 @@ private fun MermaidDiagram(source: String) {
 
 @Composable
 private fun MarkdownChecklist(items: List<String>, textStyle: TextStyle) {
-    var checkedValues by rememberSaveable(items.joinToString("|")) {
-        mutableStateOf(List(items.size) { false })
+    var checkedValues by rememberSaveable(items.joinToString("|") { "${it.first}:${it.second}" }) {
+        mutableStateOf(items.map { it.second })
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         items.forEachIndexed { index, item ->
@@ -258,7 +259,7 @@ private fun MarkdownChecklist(items: List<String>, textStyle: TextStyle) {
                         checkedValues = checkedValues.toMutableList().also { it[index] = checked }
                     }
                 )
-                Text(item, style = textStyle, modifier = Modifier.weight(1f))
+                Text(items[index].first, style = textStyle, modifier = Modifier.weight(1f))
             }
         }
     }
@@ -378,7 +379,10 @@ private fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
             isChecklistLine(line) -> {
                 val items = mutableListOf<String>()
                 while (index < lines.size && isChecklistLine(lines[index])) {
-                    items += lines[index++].trim().removePrefix("- [ ]").removePrefix("- [x]").removePrefix("- [X]").trim()
+                    val checklistLine = lines[index++].trim()
+                    val isChecked = checklistLine.startsWith("- [x]", true)
+                    val label = checklistLine.removePrefix("- [ ]").removePrefix("- [x]").removePrefix("- [X]").trim()
+                    items += label to isChecked
                 }
                 blocks += MarkdownBlock.Checklist(items)
             }
