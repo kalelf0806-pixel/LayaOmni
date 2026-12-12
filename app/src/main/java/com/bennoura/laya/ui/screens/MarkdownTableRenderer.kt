@@ -36,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.stringResource
+import com.bennoura.laya.R
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -146,7 +148,7 @@ fun MarkdownCodeCard(language: String, source: String, modifier: Modifier = Modi
                 }) {
                     Icon(Icons.Default.ContentCopy, null, Modifier.size(14.dp), tint = Color(0xFF9DA7B3))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (copied) "Copié" else "Copier", color = if (copied) Color(0xFF7EE787) else Color(0xFF9DA7B3))
+                    Text(if (copied) "Copié" else stringResource(R.string.assistant_code_copy), color = if (copied) Color(0xFF7EE787) else Color(0xFF9DA7B3))
                 }
             }
             HorizontalDivider(color = Color(0xFF30363D))
