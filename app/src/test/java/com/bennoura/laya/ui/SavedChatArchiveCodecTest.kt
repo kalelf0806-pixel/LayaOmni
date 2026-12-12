@@ -15,7 +15,7 @@ class SavedChatArchiveCodecTest {
             ChatEntry(
                 isUser = false,
                 title = "Laya",
-                body = "Réponse avec **Markdown** et une dernière ligne."
+                body = "Réponse avec **Markdown** et une dernière ligne.\n\n"
             )
         )
 
