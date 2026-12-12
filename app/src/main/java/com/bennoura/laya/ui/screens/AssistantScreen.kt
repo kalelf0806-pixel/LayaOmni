@@ -197,15 +197,6 @@ fun AssistantScreen(vm: LayaViewModel) {
     LaunchedEffect(skillFunnel) {
         if (skillFunnel != null) funnelListState.scrollToItem(0)
     }
-    var previousBusy by remember { mutableStateOf(false) }
-    LaunchedEffect(busy) {
-        if (busy) previousBusy = true
-        else if (previousBusy) {
-            previousBusy = false
-            vm.archiveCurrentConversation()
-        }
-    }
-
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
