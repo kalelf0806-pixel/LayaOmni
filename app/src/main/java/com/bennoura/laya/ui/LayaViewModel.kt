@@ -918,6 +918,7 @@ $transcript"""
                 } else {
                     _progressText.value = "Exécution : ${curSkill.name}..."
                     val res = c.skillRegistry.executeSkillById(curSkill.id, effectivePrompt, c.skillContext)
+                    if (curSkill.id == "memory_save") refreshMemoryTraces()
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
                     val reply = when (res) { is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty(), pipelineSteps = turnSteps()); is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}", pipelineSteps = turnSteps()); is SkillResult.Error -> ChatEntry(false, "Erreur (${curSkill.name})", res.message, pipelineSteps = turnSteps()) }
                     _chat.update { (it + reply).takeLast(40) }
@@ -971,7 +972,11 @@ $transcript"""
                         c.eventStream.finishStep(decisionStep, StepState.DONE, "Passe 1 : ${decision.nature}${decision.skillId?.let { " → $it" }.orEmpty()}")
                         refreshCognitiveFlows()
                     } else {
-                        c.eventStream.finishStep(decisionStep, StepState.SKIPPED, "Aucune décision (pièces jointes ou échec)")
+                        c.eventStream.finishStep(
+                            decisionStep,
+                            StepState.SKIPPED,
+                            if (atts.isNotEmpty()) "Envoi direct (pièces jointes)" else "Aucune décision (échec)"
+                        )
                         refreshCognitiveFlows()
                     }
                     if (decision?.needsClarification == true) {
@@ -1002,6 +1007,7 @@ $transcript"""
                             execute = { id, arg -> c.skillRegistry.executeSkillById(id, arg, c.skillContext) },
                             approvedAlternates = routable.map { it.id }.filter { it != decision.skillId }
                         )
+                        if (decision.skillId == "memory_save") refreshMemoryTraces()
                         turnActions += "Skill ${decision.skillId}" + if (outcome.corrected) " (corrigé, ${outcome.attempts} tentatives)" else ""
                         refreshCognitiveFlows()
                         _progressText.value = null
