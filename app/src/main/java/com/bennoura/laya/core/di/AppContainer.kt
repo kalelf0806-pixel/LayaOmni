@@ -29,6 +29,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 class AppContainer(context: Context) {
@@ -104,9 +105,9 @@ class AppContainer(context: Context) {
             }
             aiRouter.rebindQuotaDao(diskDb.aiQuotaDao())
             localDecision.rebindSkillDao(diskDb.skillDao())
-            skillRegistry.rebindSkillDao(newDb.skillDao())
-            dynamicFactory.rebindSkillDao(newDb.skillDao())
-            liveDuplex.rebindSkillDao(newDb.skillDao())
+            skillRegistry.rebindSkillDao(diskDb.skillDao())
+            dynamicFactory.rebindSkillDao(diskDb.skillDao())
+            liveDuplex.rebindSkillDao(diskDb.skillDao())
             scienceEngine.rebindReportDao(diskDb.scienceReportDao())
             db = diskDb
             dbIsInMemory = false
