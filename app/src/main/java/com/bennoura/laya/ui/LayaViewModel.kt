@@ -669,7 +669,18 @@ $transcript"""
                             PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = extracted)
                         }
                         mime.startsWith("text/") || listOf(".txt", ".md", ".json", ".jsonl", ".py", ".kt", ".rs", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".sh", ".csv", ".sql", ".xml", ".yaml", ".yml").any { name.endsWith(it, true) } -> {
-                            val extracted = cr.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty().take(remainingTextBudget)
+                            val extracted = cr.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                                val output = StringBuilder(minOf(remainingTextBudget, 16_384))
+                                val buffer = CharArray(8_192)
+                                var remaining = remainingTextBudget
+                                while (remaining > 0) {
+                                    val count = reader.read(buffer, 0, minOf(buffer.size, remaining))
+                                    if (count <= 0) break
+                                    output.append(buffer, 0, count)
+                                    remaining -= count
+                                }
+                                output.toString()
+                            }.orEmpty()
                             remainingTextBudget = (remainingTextBudget - extracted.length).coerceAtLeast(0)
                             PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = extracted)
                         }
