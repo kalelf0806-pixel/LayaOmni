@@ -80,6 +80,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -626,7 +627,7 @@ fun AssistantScreen(vm: LayaViewModel) {
 
     if (showToolsModal) {
         var toolQuery by remember { mutableStateOf("") }
-        var toolTab by remember { mutableStateOf(0) }
+        var toolTab by remember { mutableIntStateOf(0) }
         val coreCount = allSkills.count { it.isNative || it.isDynamic }
         val catalogCount = allSkills.size - coreCount
         val qClean = toolQuery.trim().lowercase()
