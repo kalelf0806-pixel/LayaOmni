@@ -4,61 +4,239 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
-/**
- * Renders ordinary Markdown paragraphs as before and promotes pipe tables to a
- * horizontally scrollable, selectable Compose table.
- */
+private sealed interface MarkdownBlock {
+    data class Paragraph(val text: String) : MarkdownBlock
+    data class Table(val headers: List<String>, val rows: List<List<String>>) : MarkdownBlock
+    data class Code(val language: String, val source: String) : MarkdownBlock
+    data class Math(val source: String) : MarkdownBlock
+    data class Callout(val kind: CalloutKind, val text: String) : MarkdownBlock
+    data class Mermaid(val source: String) : MarkdownBlock
+    data class Checklist(val items: List<String>) : MarkdownBlock
+}
+
+private enum class CalloutKind { INFO, WARNING, DANGER }
+
 @Composable
 fun MarkdownMessageContent(
     markdown: String,
     modifier: Modifier = Modifier,
     textStyle: TextStyle = MaterialTheme.typography.bodyMedium
 ) {
-    val lines = remember(markdown) { markdown.lines() }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        var index = 0
-        while (index < lines.size) {
-            if (isMarkdownTableStart(lines, index)) {
-                val headers = parseMarkdownCells(lines[index])
-                index += 2
-                val rows = buildList {
-                    while (index < lines.size && lines[index].contains('|')) {
-                        add(parseMarkdownCells(lines[index]))
-                        index++
+    val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
+    val sources = remember(markdown) { extractMarkdownSources(markdown) }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        blocks.forEach { block ->
+            when (block) {
+                is MarkdownBlock.Paragraph -> {
+                    val rendered = renderInlineMath(block.text)
+                    if (rendered.isNotBlank()) {
+                        SelectionContainer {
+                            Text(chatMdStyled(rendered), style = textStyle, modifier = Modifier.fillMaxWidth())
+                        }
                     }
                 }
-                MarkdownTable(headers = headers, rows = rows, textStyle = textStyle)
+                is MarkdownBlock.Table -> MarkdownTable(block.headers, block.rows, textStyle)
+                is MarkdownBlock.Code -> MarkdownCodeCard(block.language, block.source)
+                is MarkdownBlock.Math -> MathBlock(block.source)
+                is MarkdownBlock.Callout -> MarkdownCallout(block.kind, block.text, textStyle)
+                is MarkdownBlock.Mermaid -> MermaidDiagram(block.source)
+                is MarkdownBlock.Checklist -> MarkdownChecklist(block.items, textStyle)
+            }
+        }
+        if (sources.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                val uriHandler = LocalUriHandler.current
+                sources.forEach { source ->
+                    AssistChip(
+                        onClick = { source.url?.let { runCatching { uriHandler.openUri(it) } } },
+                        label = { Text(source.label, maxLines = 1) },
+                        enabled = source.url != null || source.label.isNotBlank()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MarkdownCodeCard(language: String, source: String, modifier: Modifier = Modifier) {
+    val clipboard = LocalClipboardManager.current
+    var copied by rememberSaveable(source) { mutableStateOf(false) }
+    val dark = Color(0xFF0D1117)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = dark,
+        tonalElevation = 2.dp
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(language.ifBlank { "Code" }.uppercase(), color = Color(0xFF9DA7B3), style = MaterialTheme.typography.labelSmall)
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(source))
+                    copied = true
+                }) {
+                    Icon(Icons.Default.ContentCopy, null, Modifier.size(14.dp), tint = Color(0xFF9DA7B3))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (copied) "Copié" else "Copier", color = if (copied) Color(0xFF7EE787) else Color(0xFF9DA7B3))
+                }
+            }
+            HorizontalDivider(color = Color(0xFF30363D))
+            SelectionContainer {
+                Text(
+                    text = highlightCode(source),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 3.dp),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = Color(0xFFE6EDF3)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MathBlock(source: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        SelectionContainer {
+            Text(
+                text = latexToUnicode(source),
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun MarkdownCallout(kind: CalloutKind, text: String, textStyle: TextStyle) {
+    val (accent, icon, title) = when (kind) {
+        CalloutKind.INFO -> Triple(Color(0xFF58A6FF), Icons.Default.Info, "Information")
+        CalloutKind.WARNING -> Triple(Color(0xFFD29922), Icons.Default.WarningAmber, "Attention")
+        CalloutKind.DANGER -> Triple(Color(0xFFF85149), Icons.Default.ErrorOutline, "Sécurité")
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = accent.copy(alpha = 0.10f)
+    ) {
+        Row(verticalAlignment = Alignment.Stretch) {
+            Box(Modifier.width(4.dp).height(1.dp).background(accent))
+            Column(Modifier.weight(1f).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, null, tint = accent, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(title, color = accent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                }
+                SelectionContainer { Text(text, style = textStyle, color = MaterialTheme.colorScheme.onSurface) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MermaidDiagram(source: String) {
+    var showSource by rememberSaveable(source) { mutableStateOf(false) }
+    val nodes = remember(source) { parseMermaidNodes(source) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Diagramme", style = MaterialTheme.typography.labelLarge)
+                TextButton(onClick = { showSource = !showSource }) { Text(if (showSource) "Schéma" else "Code source") }
+            }
+            if (showSource) {
+                SelectionContainer {
+                    Text(source, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                }
+            } else if (nodes.isEmpty()) {
+                Text("Diagramme Mermaid non reconnu.", style = MaterialTheme.typography.bodySmall)
             } else {
-                val paragraph = buildList {
-                    while (index < lines.size && !isMarkdownTableStart(lines, index)) {
-                        add(lines[index])
-                        index++
-                    }
-                }.joinToString("\n").trim()
-                if (paragraph.isNotEmpty()) {
-                    SelectionContainer {
-                        Text(
-                            text = chatMdStyled(paragraph),
-                            style = textStyle,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    nodes.forEachIndexed { index, node ->
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                node,
+                                modifier = Modifier.widthIn(min = 88.dp, max = 180.dp).padding(horizontal = 10.dp, vertical = 9.dp),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        if (index < nodes.lastIndex) {
+                            Text("→", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -67,15 +245,30 @@ fun MarkdownMessageContent(
 }
 
 @Composable
-private fun MarkdownTable(
-    headers: List<String>,
-    rows: List<List<String>>,
-    textStyle: TextStyle
-) {
-    val shape = RoundedCornerShape(14.dp)
+private fun MarkdownChecklist(items: List<String>, textStyle: TextStyle) {
+    var checkedValues by rememberSaveable(items.joinToString("|")) {
+        mutableStateOf(List(items.size) { false })
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        items.forEachIndexed { index, item ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = checkedValues.getOrElse(index) { false },
+                    onCheckedChange = { checked ->
+                        checkedValues = checkedValues.toMutableList().also { it[index] = checked }
+                    }
+                )
+                Text(item, style = textStyle, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTable(headers: List<String>, rows: List<List<String>>, textStyle: TextStyle) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = shape,
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         tonalElevation = 1.dp
     ) {
@@ -84,23 +277,14 @@ private fun MarkdownTable(
                 modifier = Modifier.horizontalScroll(rememberScrollState()).padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
-                TableCells(
-                    cells = headers,
-                    backgroundColor = MaterialTheme.colorScheme.primaryContainer,
-                    textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    textStyle = textStyle
-                )
+                TableCells(headers, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, textStyle)
                 rows.forEachIndexed { index, cells ->
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     TableCells(
-                        cells = cells,
-                        backgroundColor = if (index % 2 == 0) {
-                            MaterialTheme.colorScheme.surface
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                        textStyle = textStyle
+                        cells,
+                        if (index % 2 == 0) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
+                        MaterialTheme.colorScheme.onSurface,
+                        textStyle
                     )
                 }
             }
@@ -111,14 +295,14 @@ private fun MarkdownTable(
 @Composable
 private fun TableCells(
     cells: List<String>,
-    backgroundColor: androidx.compose.ui.graphics.Color,
-    textColor: androidx.compose.ui.graphics.Color,
+    backgroundColor: Color,
+    textColor: Color,
     textStyle: TextStyle
 ) {
-    Row(modifier = Modifier.background(backgroundColor)) {
+    Row(Modifier.background(backgroundColor)) {
         cells.forEach { cell ->
             Text(
-                text = cell,
+                cell,
                 modifier = Modifier.widthIn(min = 112.dp).padding(horizontal = 10.dp, vertical = 8.dp),
                 color = textColor,
                 style = textStyle
@@ -127,14 +311,171 @@ private fun TableCells(
     }
 }
 
+private data class MarkdownSource(val label: String, val url: String?)
+
+private fun extractMarkdownSources(markdown: String): List<MarkdownSource> {
+    val found = linkedMapOf<String, MarkdownSource>()
+    Regex("""\[([^\]]+)\]\((https?://[^)]+)\)""").findAll(markdown).forEach { match ->
+        val label = match.groupValues[1].trim().ifBlank { match.groupValues[2] }
+        found.putIfAbsent(label, MarkdownSource(label, match.groupValues[2]))
+    }
+    Regex("""\[DOC:([^\]]+)]""", RegexOption.IGNORE_CASE).findAll(markdown).forEach { match ->
+        val label = "DOC: " + match.groupValues[1].trim()
+        found.putIfAbsent(label, MarkdownSource(label, null))
+    }
+    return found.values.toList()
+}
+
+private fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
+    val lines = markdown.lines()
+    val blocks = mutableListOf<MarkdownBlock>()
+    var index = 0
+    while (index < lines.size) {
+        val line = lines[index]
+        when {
+            line.trim().startsWith("```") -> {
+                val language = line.trim().removePrefix("```").trim().substringBefore(' ')
+                index++
+                val code = mutableListOf<String>()
+                while (index < lines.size && !lines[index].trim().startsWith("```")) {
+                    code += lines[index++]
+                }
+                if (index < lines.size) index++
+                val source = code.joinToString("\n")
+                if (language.equals("mermaid", true)) blocks += MarkdownBlock.Mermaid(source)
+                else blocks += MarkdownBlock.Code(language, source)
+            }
+            line.trim() == "$$" -> {
+                index++
+                val math = mutableListOf<String>()
+                while (index < lines.size && lines[index].trim() != "$$") math += lines[index++]
+                if (index < lines.size) index++
+                blocks += MarkdownBlock.Math(math.joinToString("\n"))
+            }
+            isMarkdownTableStart(lines, index) -> {
+                val headers = parseMarkdownCells(lines[index])
+                index += 2
+                val rows = mutableListOf<List<String>>()
+                while (index < lines.size && lines[index].contains('|')) rows += parseMarkdownCells(lines[index++])
+                blocks += MarkdownBlock.Table(headers, rows)
+            }
+            isCalloutStart(line) -> {
+                val callout = mutableListOf<String>()
+                while (index < lines.size && lines[index].trimStart().startsWith(">")) {
+                    callout += lines[index++].trim().removePrefix(">").trim()
+                }
+                val raw = callout.joinToString("\n")
+                val kind = when {
+                    raw.contains("[!DANGER]", true) || raw.contains("sécurité", true) || raw.contains("danger", true) -> CalloutKind.DANGER
+                    raw.contains("[!WARNING]", true) || raw.contains("attention", true) -> CalloutKind.WARNING
+                    else -> CalloutKind.INFO
+                }
+                val body = raw.replace(Regex("""\[!(NOTE|WARNING|DANGER)]""", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("""^\*\*(Attention|Danger|Sécurité|Note)\s*:?\*\*""", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                blocks += MarkdownBlock.Callout(kind, body)
+            }
+            isChecklistLine(line) -> {
+                val items = mutableListOf<String>()
+                while (index < lines.size && isChecklistLine(lines[index])) {
+                    items += lines[index++].trim().removePrefix("- [ ]").removePrefix("- [x]").removePrefix("- [X]").trim()
+                }
+                blocks += MarkdownBlock.Checklist(items)
+            }
+            else -> {
+                val paragraph = mutableListOf<String>()
+                while (index < lines.size &&
+                    !lines[index].trim().startsWith("```") &&
+                    lines[index].trim() != "$$" &&
+                    !isMarkdownTableStart(lines, index) &&
+                    !isCalloutStart(lines[index]) &&
+                    !isChecklistLine(lines[index])
+                ) {
+                    paragraph += lines[index++]
+                }
+                if (paragraph.isEmpty()) index++ else blocks += MarkdownBlock.Paragraph(paragraph.joinToString("\n").trim())
+            }
+        }
+    }
+    return blocks
+}
+
+private fun isCalloutStart(line: String): Boolean =
+    line.trimStart().startsWith(">") &&
+        (line.contains("[!NOTE]", true) || line.contains("[!WARNING]", true) ||
+            line.contains("[!DANGER]", true) || line.contains("**Attention", true) ||
+            line.contains("**Danger", true) || line.contains("**Sécurité", true))
+
+private fun isChecklistLine(line: String): Boolean =
+    line.trimStart().startsWith("- [ ]") || line.trimStart().startsWith("- [x]", true)
+
 private fun isMarkdownTableStart(lines: List<String>, index: Int): Boolean =
     index + 1 < lines.size &&
         lines[index].contains('|') &&
         lines[index + 1].contains('|') &&
         parseMarkdownCells(lines[index + 1]).isNotEmpty() &&
-        parseMarkdownCells(lines[index + 1]).all { cell ->
-            cell.matches(Regex(":?-{3,}:?"))
-        }
+        parseMarkdownCells(lines[index + 1]).all { it.matches(Regex(":?-{3,}:?")) }
 
 private fun parseMarkdownCells(line: String): List<String> =
     line.trim().removePrefix("|").removeSuffix("|").split('|').map(String::trim)
+
+private fun parseMermaidNodes(source: String): List<String> {
+    val nodePattern = Regex("""([A-Za-z0-9_]+)\s*(?:\[([^]]+)]|\(([^)]+)\)|\{([^}]+)})?""")
+    val nodes = linkedMapOf<String, String>()
+    source.lines().filterNot { it.trim().startsWith("flowchart") || it.trim().startsWith("graph") || it.trim().startsWith("%%") }
+        .forEach { line ->
+            nodePattern.findAll(line).forEach { match ->
+                val id = match.groupValues[1]
+                val label = (2..4).firstNotNullOfOrNull { match.groupValues[it].takeIf(String::isNotBlank) } ?: id
+                if (id !in setOf("subgraph", "end", "classDef", "style", "click", "direction")) nodes.putIfAbsent(id, label)
+            }
+        }
+    return nodes.values.take(16)
+}
+
+private fun renderInlineMath(text: String): String =
+    Regex("""\$([^$\n]+)\$""").replace(text) { latexToUnicode(it.groupValues[1]) }
+
+private fun latexToUnicode(raw: String): String {
+    val greek = mapOf(
+        "\\alpha" to "α", "\\beta" to "β", "\\gamma" to "γ", "\\Delta" to "Δ",
+        "\\lambda" to "λ", "\\pi" to "π", "\\Sigma" to "Σ", "\\Omega" to "Ω",
+        "\\theta" to "θ", "\\mu" to "μ", "\\rho" to "ρ", "\\phi" to "φ"
+    )
+    var result = raw.trim()
+    greek.forEach { (latex, symbol) -> result = result.replace(latex, symbol) }
+    result = result
+        .replace("\\times", "×").replace("\\cdot", "·")
+        .replace("\\pm", "±").replace("\\approx", "≈")
+        .replace("\\leq", "≤").replace("\\geq", "≥")
+        .replace("\\rightarrow", "→").replace("\\to", "→")
+        .replace("\\infty", "∞").replace("\\int", "∫")
+        .replace("\\sum", "∑").replace("\\sqrt", "√")
+        .replace("\\cdots", "…").replace("\\neq", "≠")
+    result = Regex("""\\frac\{([^{}]+)}\{([^{}]+)}""").replace(result) { "(${it.groupValues[1]})/(${it.groupValues[2]})" }
+    result = Regex("""\\sqrt\{([^{}]+)}""").replace(result) { "√(${it.groupValues[1]})" }
+    val superscripts = mapOf('0' to '⁰', '1' to '¹', '2' to '²', '3' to '³', '4' to '⁴', '5' to '⁵', '6' to '⁶', '7' to '⁷', '8' to '⁸', '9' to '⁹', 'n' to 'ⁿ', '+' to '⁺', '-' to '⁻')
+    val subscripts = mapOf('0' to '₀', '1' to '₁', '2' to '₂', '3' to '₃', '4' to '₄', '5' to '₅', '6' to '₆', '7' to '₇', '8' to '₈', '9' to '₉', '+' to '₊', '-' to '₋')
+    result = Regex("""\^\{?([0-9n+\-]+)}?""").replace(result) { m -> m.groupValues[1].map { superscripts[it] ?: it }.joinToString("") }
+    result = Regex("""_\{?([0-9+\-]+)}?""").replace(result) { m -> m.groupValues[1].map { subscripts[it] ?: it }.joinToString("") }
+    return result.replace(Regex("""\\[a-zA-Z]+"""), "").replace("{", "").replace("}", "")
+}
+
+private fun highlightCode(source: String): AnnotatedString {
+    val tokenPattern = Regex("""(#.*$|//.*$|--.*$)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|\b(fun|val|var|class|object|if|else|when|for|while|return|import|package|suspend|public|private|SELECT|FROM|WHERE|JOIN|CREATE|TABLE|INSERT|UPDATE|DELETE|def|async|await|const|let|function|true|false|null|None|self)\b""", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+    return buildAnnotatedString {
+        var cursor = 0
+        tokenPattern.findAll(source).forEach { match ->
+            append(source.substring(cursor, match.range.first))
+            val token = match.value
+            val color = when {
+                match.groups[1] != null -> Color(0xFF8B949E)
+                match.groups[2] != null -> Color(0xFFA5D6FF)
+                else -> Color(0xFFFF7B72)
+            }
+            withStyle(SpanStyle(color = color)) { append(token) }
+            cursor = match.range.last + 1
+        }
+        append(source.substring(cursor))
+    }
+}
