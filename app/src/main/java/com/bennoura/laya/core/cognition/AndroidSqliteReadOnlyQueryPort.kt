@@ -17,10 +17,7 @@ public class AndroidSqliteReadOnlyQueryPort private constructor(
     }
 
     override fun query(sql: String, parameters: List<Any?>): List<SqliteRow> {
-        val rows = database.query(sql, parameters.map { it?.toString() })
-        check(rows.size <= config.maximumRows) {
-            "SQLite query exceeded the configured row limit of " + config.maximumRows
-        }
+        val rows = database.query(sql, parameters.map { it?.toString() }, config.maximumRows)
         return rows.map(::SqliteRow)
     }
 
