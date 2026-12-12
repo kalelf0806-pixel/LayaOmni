@@ -35,6 +35,8 @@ class MatlabExpressionEngineTest {
     fun evaluatesEigenvaluesAndDft() {
         val eigen = matrix("eig([2 0; 0 3])")
         assertEquals(setOf(2.0, 3.0), eigen.rows.flatten().toSet())
+        assertEquals(setOf(1.0, 3.0), matrix("eig([2 1; 1 2])").rows.flatten().toSet())
+        assertFailsWith<IllegalArgumentException> { MatlabExpressionEngine.evaluate("eig([0 -1; 1 0])") }
         val spectrum = matrix("fft([1 0 0 0])")
         assertEquals(4, spectrum.rowCount)
         spectrum.rows.forEach { row ->
