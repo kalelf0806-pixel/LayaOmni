@@ -97,7 +97,7 @@ class AppContainer(context: Context) {
                 val persisted = if (chat.filePath.isBlank()) {
                     runCatching {
                         val file = File(storageGuard.chatDir, "chat_${chat.id}.md")
-                        file.writeText("# ${chat.title}\\n\\n${chat.markdownBody}\\n", Charsets.UTF_8)
+                        file.writeText("# ${chat.title}\n\n${chat.markdownBody}\n", Charsets.UTF_8)
                         chat.copy(filePath = file.absolutePath)
                     }.getOrDefault(chat)
                 } else chat
