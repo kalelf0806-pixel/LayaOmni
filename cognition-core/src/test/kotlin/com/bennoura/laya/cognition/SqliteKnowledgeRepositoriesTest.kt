@@ -93,6 +93,37 @@ class SqliteKnowledgeRepositoriesTest {
     }
 
     @Test
+    fun lexiconSearchFallsBackToRelationalSqlWhenFts5IsUnavailable() {
+        val connection = lexiconDatabase(includeFts = false)
+        val database = SqliteReadOnlyDatabase(connection)
+        try {
+            val repository = SqliteLexiconRepository(database)
+            val hits = repository.searchSemanticAssociations("écosystème")
+            assertEquals(1, hits.size)
+            assertEquals("forêt", hits.single().profile.word)
+            assertTrue(hits.single().matchedText.contains("écosystème"))
+        } finally {
+            database.close()
+            connection.close()
+        }
+    }
+
+    @Test
+    fun romeSearchFallsBackToRelationalSqlWhenFts5IsUnavailable() {
+        val connection = romeDatabase(includeFts = false)
+        val database = SqliteReadOnlyDatabase(connection)
+        try {
+            val repository = SqliteRomeRepository(database)
+            val hits = repository.search("développeur")
+            assertTrue(hits.any { it.entityType == "metier" && it.referenceCode == "M1805" })
+            assertTrue(hits.any { it.entityType == "appellation" && it.title == "Développeur informatique" })
+        } finally {
+            database.close()
+            connection.close()
+        }
+    }
+
+    @Test
     fun malformedRomeJsonFailsClosedInsteadOfSilentlyDroppingSafetyMetadata() {
         val connection = romeDatabase()
         connection.createStatement().use { statement ->
@@ -168,7 +199,7 @@ class SqliteKnowledgeRepositoriesTest {
         assertEquals("", SafeFts5Query.fromUserText(" * : () "))
     }
 
-    private fun lexiconDatabase(): Connection {
+    private fun lexiconDatabase(includeFts: Boolean = true): Connection {
         val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
         connection.createStatement().use { statement ->
             statement.execute("""CREATE TABLE lexique (
@@ -179,9 +210,11 @@ class SqliteKnowledgeRepositoriesTest {
                 mot TEXT PRIMARY KEY, concreteness REAL, context_av REAL, valence REAL, arousal REAL,
                 sensory_exp REAL, familiarity REAL, auditory REAL, visual REAL, associations TEXT
             )""")
-            statement.execute("""CREATE VIRTUAL TABLE fts_concepts USING fts5(
-                mot, associations, tokenize='unicode61 remove_diacritics 2'
-            )""")
+            if (includeFts) {
+                statement.execute("""CREATE VIRTUAL TABLE fts_concepts USING fts5(
+                    mot, associations, tokenize='unicode61 remove_diacritics 2'
+                )""")
+            }
             statement.execute("""INSERT INTO lexique(mot,phono,phono_ipa,lemme,cgram,genre,nombre,freq_mot,freq_lemme,is_lem)
                 VALUES ('abeille','abey','abɛj','abeille','NOM','f','s',12.5,12.5,1)""")
             statement.execute("""INSERT INTO lexique(mot,phono,phono_ipa,lemme,cgram,genre,nombre,freq_mot,freq_lemme,is_lem)
@@ -189,12 +222,12 @@ class SqliteKnowledgeRepositoriesTest {
                        ('maximum','maksimom','maksimɔm','maximum','ADJ',NULL,NULL,10.0,10.0,1)""")
             statement.execute("""INSERT INTO concepts VALUES
                 ('forêt',4.2,3.8,0.7,3.1,4.0,82.0,45.0,91.0,'bois|écosystème')""")
-            statement.execute("""INSERT INTO fts_concepts VALUES ('forêt','bois écosystème')""")
+            if (includeFts) statement.execute("""INSERT INTO fts_concepts VALUES ('forêt','bois écosystème')""")
         }
         return connection
     }
 
-    private fun romeDatabase(): Connection {
+    private fun romeDatabase(includeFts: Boolean = true): Connection {
         val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
         connection.createStatement().use { statement ->
             statement.execute("""CREATE TABLE metiers (
@@ -220,9 +253,11 @@ class SqliteKnowledgeRepositoriesTest {
             statement.execute("""CREATE TABLE arborescences (
                 type_arbo TEXT, code TEXT, libelle TEXT, definition TEXT, contenu_json TEXT
             )""")
-            statement.execute("""CREATE VIRTUAL TABLE fts_rome USING fts5(
-                type_entite, code_ref, titre, contenu, tokenize='unicode61 remove_diacritics 2'
-            )""")
+            if (includeFts) {
+                statement.execute("""CREATE VIRTUAL TABLE fts_rome USING fts5(
+                    type_entite, code_ref, titre, contenu, tokenize='unicode61 remove_diacritics 2'
+                )""")
+            }
             statement.execute("""INSERT INTO metiers VALUES (
                 'M1805', 1805, 'Développeur / Développeuse informatique',
                 'Conçoit et développe des applications.', 'Formation informatique',
@@ -241,7 +276,7 @@ class SqliteKnowledgeRepositoriesTest {
             statement.execute("""INSERT INTO contextes_travail VALUES (1,'Atelier informatique','lieu')""")
             statement.execute("""INSERT INTO arborescences VALUES
                 ('competence','42','Programmation','Développement logiciel','{}')""")
-            statement.execute("""INSERT INTO fts_rome VALUES
+            if (includeFts) statement.execute("""INSERT INTO fts_rome VALUES
                 ('metier','M1805','Développeur informatique','Conçoit et développe des applications'),
                 ('appellation','M1805','Développeur informatique','Développeur'),
                 ('competence','42','Programmer une application','Écrire et tester le code source')""")
