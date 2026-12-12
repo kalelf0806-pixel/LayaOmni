@@ -29,6 +29,7 @@ android {
         targetSdk = libs.versions.androidTargetSdk.get().toInt()
         versionCode = libs.versions.appVersionCode.get().toInt()
         versionName = libs.versions.appVersionName.get()
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -71,6 +72,9 @@ ksp {
 dependencies {
     testImplementation(kotlin("test"))
     testImplementation(libs.sqlite.jdbc)
+    androidTestImplementation(kotlin("test"))
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
     implementation(project(":cognition-core"))
     implementation(project(":safety-core"))
     implementation(libs.androidx.core.ktx)

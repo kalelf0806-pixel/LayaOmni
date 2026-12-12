@@ -8,6 +8,8 @@ agp = "8.13.1"
 kotlin = "2.4.21"
 ksp = "2.3.12"
 chaquopy = "17.2.0"
+androidxTestRunner = "1.7.0"
+androidxTestJunit = "1.3.0"
 composeBom = "2025.02.00"
 coreKtx = "1.15.0"
 lifecycle = "2.8.7"
@@ -62,3 +64,5 @@ kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 
 chaquopy-python = { id = "com.chaquo.python", version.ref = "chaquopy" }
+androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
+androidx-test-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestJunit" }
