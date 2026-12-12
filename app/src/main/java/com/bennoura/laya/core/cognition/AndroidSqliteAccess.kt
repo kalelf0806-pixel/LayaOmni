@@ -24,8 +24,6 @@ internal object AndroidSqliteAccess {
             RequeryReadOnlyHandle(database)
         } catch (unavailable: LinkageError) {
             openPlatform(path)
-        } catch (unavailable: ExceptionInInitializerError) {
-            openPlatform(path)
         }
     }
 
