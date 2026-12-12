@@ -213,8 +213,7 @@ public class SqliteLexiconRepository(
             "lexique" to setOf("id", "mot", "phono", "phono_ipa", "lemme", "cgram", "genre", "nombre",
                 "freq_mot", "freq_lemme", "is_lem"),
             "concepts" to setOf("mot", "concreteness", "context_av", "valence", "arousal", "sensory_exp",
-                "familiarity", "auditory", "visual", "associations"),
-            "fts_concepts" to setOf("mot", "associations")
+                "familiarity", "auditory", "visual", "associations")
         ))
     }
 
@@ -264,20 +263,38 @@ public class SqliteLexiconRepository(
         val matches = SafeFts5Query.candidates(query, config.maximumFtsTerms)
         if (matches.isEmpty()) return emptyList()
         for (match in matches) {
-            val rows = database.query(
-            """SELECT c.mot, c.concreteness, c.context_av, c.valence, c.arousal, c.sensory_exp,
-               c.familiarity, c.auditory, c.visual, c.associations, f.associations AS matched_associations
-               FROM fts_concepts f JOIN concepts c ON c.mot = f.mot
-               WHERE fts_concepts MATCH ? ORDER BY bm25(fts_concepts) ASC, c.mot LIMIT ?""",
-            listOf(match, limit)
-            )
+            val rows = runCatching {
+                database.query(
+                    """SELECT c.mot, c.concreteness, c.context_av, c.valence, c.arousal, c.sensory_exp,
+                       c.familiarity, c.auditory, c.visual, c.associations, f.associations AS matched_associations
+                       FROM fts_concepts f JOIN concepts c ON c.mot = f.mot
+                       WHERE fts_concepts MATCH ? ORDER BY bm25(fts_concepts) ASC, c.mot LIMIT ?""",
+                    listOf(match, limit)
+                )
+            }.getOrNull() ?: continue
             if (rows.isNotEmpty()) return rows.map { row ->
                 LexiconSemanticSearchHit(
                     profile = row.toProfile(), matchedText = row.string("matched_associations").orEmpty()
                 )
             }
         }
-        return emptyList()
+
+        val pattern = "%" + query.trim().lowercase(Locale.ROOT) + "%"
+        if (pattern == "%%") return emptyList()
+        return runCatching {
+            database.query(
+                """SELECT mot, concreteness, context_av, valence, arousal, sensory_exp,
+                   familiarity, auditory, visual, associations, associations AS matched_associations
+                   FROM concepts
+                   WHERE LOWER(COALESCE(mot, '') || ' ' || COALESCE(associations, '')) LIKE ?
+                   ORDER BY mot LIMIT ?""",
+                listOf(pattern, limit)
+            ).map { row ->
+                LexiconSemanticSearchHit(
+                    profile = row.toProfile(), matchedText = row.string("matched_associations").orEmpty()
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 }
 
@@ -307,8 +324,7 @@ public class SqliteRomeRepository(
             "savoirs" to setOf("code_ogr", "libelle", "categorie", "sous_categorie", "nature",
                 "transition_eco", "transition_num"),
             "contextes_travail" to setOf("code_ogr", "libelle", "type_contexte"),
-            "arborescences" to setOf("type_arbo", "code", "libelle", "definition", "contenu_json"),
-            "fts_rome" to setOf("type_entite", "code_ref", "titre", "contenu")
+            "arborescences" to setOf("type_arbo", "code", "libelle", "definition", "contenu_json")
         ))
     }
 
@@ -404,11 +420,13 @@ public class SqliteRomeRepository(
         val matches = SafeFts5Query.candidates(query, config.maximumFtsTerms)
         if (matches.isEmpty()) return emptyList()
         for (match in matches) {
-            val rows = database.query(
-            """SELECT type_entite, code_ref, titre, contenu FROM fts_rome
-               WHERE fts_rome MATCH ? ORDER BY bm25(fts_rome) ASC, type_entite, titre LIMIT ?""",
-            listOf(match, limit)
-            )
+            val rows = runCatching {
+                database.query(
+                    """SELECT type_entite, code_ref, titre, contenu FROM fts_rome
+                       WHERE fts_rome MATCH ? ORDER BY bm25(fts_rome) ASC, type_entite, titre LIMIT ?""",
+                    listOf(match, limit)
+                )
+            }.getOrNull() ?: continue
             if (rows.isNotEmpty()) return rows.map {
                 RomeSearchHit(
                     entityType = requireNotNull(it.string("type_entite")),
@@ -418,7 +436,38 @@ public class SqliteRomeRepository(
                 )
             }
         }
-        return emptyList()
+
+        val pattern = "%" + query.trim().lowercase(Locale.ROOT) + "%"
+        if (pattern == "%%") return emptyList()
+        val fallbackSql = """SELECT entity_type, reference_code, title, content FROM (
+            SELECT 'metier' AS entity_type, code_rome AS reference_code, libelle AS title,
+                   COALESCE(definition, '') AS content
+            FROM metiers
+            WHERE LOWER(COALESCE(libelle, '') || ' ' || COALESCE(definition, '')) LIKE ?
+            UNION ALL
+            SELECT 'appellation', code_rome, libelle, COALESCE(libelle_court, '')
+            FROM appellations
+            WHERE LOWER(COALESCE(libelle, '') || ' ' || COALESCE(libelle_court, '')) LIKE ?
+            UNION ALL
+            SELECT 'competence', CAST(code_ogr AS TEXT), libelle, COALESCE(definition, '')
+            FROM competences
+            WHERE LOWER(COALESCE(libelle, '') || ' ' || COALESCE(definition, '')) LIKE ?
+            UNION ALL
+            SELECT 'savoir', CAST(code_ogr AS TEXT), libelle, COALESCE(categorie, '')
+            FROM savoirs
+            WHERE LOWER(COALESCE(libelle, '') || ' ' || COALESCE(categorie, '') || ' ' ||
+                         COALESCE(sous_categorie, '') || ' ' || COALESCE(nature, '')) LIKE ?
+        ) ORDER BY entity_type, title LIMIT ?"""
+        return runCatching {
+            database.query(fallbackSql, listOf(pattern, pattern, pattern, pattern, limit)).map {
+                RomeSearchHit(
+                    entityType = requireNotNull(it.string("entity_type")),
+                    referenceCode = requireNotNull(it.string("reference_code")),
+                    title = requireNotNull(it.string("title")),
+                    content = it.string("content").orEmpty()
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun loadCompetencies(ids: List<Long>): List<RomeCompetencyRow> = loadRows(
