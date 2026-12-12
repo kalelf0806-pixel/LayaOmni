@@ -99,7 +99,6 @@ fun MarkdownMessageContent(
                 is MarkdownBlock.Table -> MarkdownTable(block.headers, block.rows, textStyle)
                 is MarkdownBlock.Code -> MarkdownCodeCard(block.language, block.source)
                 is MarkdownBlock.Math -> MathBlock(block.source)
-                is MarkdownBlock.Callout -> MarkdownCallout(block.kind, block.text, textStyle)
                 is MarkdownBlock.Mermaid -> MarkdownMermaidDiagram(block.source)
                 is MarkdownBlock.Checklist -> MarkdownChecklist(block.items, textStyle)
             }
@@ -377,8 +376,8 @@ private fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
                     !lines[index].trim().startsWith("```") &&
                     lines[index].trim() != "$$" &&
                     !isMarkdownTableStart(lines, index) &&
-                    !Regex("""^#{1,3}\\s+.+""").matches(lines[index].trim()) &&
-                    !Regex("""^\\s*[-*]\\s+.+""").matches(lines[index]) &&
+                    !Regex("""^#{1,3}\s+.+""").matches(lines[index].trim()) &&
+                    !Regex("""^\s*[-*]\s+.+""").matches(lines[index]) &&
                     !isChecklistLine(lines[index])
                 ) {
                     paragraph += lines[index++]
