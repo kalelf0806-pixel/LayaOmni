@@ -143,6 +143,60 @@ class NativePdfRenderer(context: Context) {
                         val l = staticLayout(span, p, contentW)
                         nextPageIfNeeded(l.height + 6f); drawLayout(page.canvas, l, marginX, y); y += l.height + 6f
                     }
+                    is PdfBlock.Table -> {
+                        val columnCount = maxOf(1, blk.headers.size, blk.rows.maxOfOrNull { it.size } ?: 0)
+                        val columnWidth = contentW.toFloat() / columnCount
+                        val cellTextWidth = (columnWidth - 10f).toInt().coerceAtLeast(32)
+                        val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = dark; textSize = 8.1f }
+                        val headerPaint = TextPaint(bodyPaint).apply {
+                            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                            color = navy
+                        }
+                        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = slate
+                            style = Paint.Style.STROKE
+                            strokeWidth = 0.65f
+                        }
+                        val headerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.rgb(232, 238, 248)
+                            style = Paint.Style.FILL
+                        }
+                        fun makeLayouts(cells: List<String>, paint: TextPaint): List<StaticLayout> =
+                            (0 until columnCount).map { column ->
+                                staticLayout(
+                                    markdownBoldToSpan(latexToUnicode(cells.getOrNull(column).orEmpty())),
+                                    paint,
+                                    cellTextWidth
+                                )
+                            }
+                        fun rowHeight(layouts: List<StaticLayout>): Float =
+                            (layouts.maxOfOrNull { it.height } ?: 12).toFloat() + 8f
+                        fun drawRow(layouts: List<StaticLayout>, isHeader: Boolean) {
+                            val height = rowHeight(layouts)
+                            for (column in 0 until columnCount) {
+                                val left = marginX + column * columnWidth
+                                val right = if (column == columnCount - 1) pageW - marginX else left + columnWidth
+                                if (isHeader) page.canvas.drawRect(left, y, right, y + height, headerFill)
+                                page.canvas.drawRect(left, y, right, y + height, borderPaint)
+                                drawLayout(page.canvas, layouts[column], left + 5f, y + 4f)
+                            }
+                            y += height
+                        }
+                        val headerLayouts = makeLayouts(blk.headers, headerPaint)
+                        val headerHeight = rowHeight(headerLayouts)
+                        nextPageIfNeeded(headerHeight)
+                        drawRow(headerLayouts, true)
+                        blk.rows.forEach { cells ->
+                            val layouts = makeLayouts(cells, bodyPaint)
+                            val neededHeight = rowHeight(layouts)
+                            if (y + neededHeight > pageH - 34f) {
+                                nextPageIfNeeded(neededHeight + headerHeight)
+                                drawRow(headerLayouts, true)
+                            }
+                            drawRow(layouts, false)
+                        }
+                        y += 7f
+                    }
                 }
             }
             doc.finishPage(page)
@@ -155,19 +209,50 @@ class NativePdfRenderer(context: Context) {
         val blocks = mutableListOf<PdfBlock>(
             PdfBlock.Header(title, "", "Document généré par LayaOmni", "EXPORT PDF", java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.FRENCH).format(java.util.Date()))
         )
-        for (raw in markdown.lines()) {
-            val ln = raw.trim()
-            when {
-                ln.isEmpty() -> continue
-                ln.startsWith("# ") -> blocks += PdfBlock.Section(ln.removePrefix("# ").trim())
-                ln.startsWith("## ") -> blocks += PdfBlock.Section(ln.removePrefix("## ").trim())
-                ln.startsWith("### ") -> blocks += PdfBlock.Paragraph(ln.removePrefix("### ").trim())
-                ln.startsWith("- ") || ln.startsWith("* ") -> blocks += PdfBlock.Bullet("", ln.drop(2).trim())
-                else -> blocks += PdfBlock.Paragraph(ln)
+        val lines = markdown.lines()
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index].trim()
+            if (line.isEmpty()) {
+                index++
+                continue
             }
+            if (isMarkdownTableRow(line) && index + 1 < lines.size &&
+                isMarkdownTableSeparator(lines[index + 1].trim())
+            ) {
+                val headers = parseMarkdownTableRow(line)
+                index += 2
+                val rows = mutableListOf<List<String>>()
+                while (index < lines.size && isMarkdownTableRow(lines[index].trim()) &&
+                    !isMarkdownTableSeparator(lines[index].trim())
+                ) {
+                    rows += parseMarkdownTableRow(lines[index].trim())
+                    index++
+                }
+                blocks += PdfBlock.Table(headers, rows)
+                continue
+            }
+            when {
+                line.startsWith("# ") -> blocks += PdfBlock.Section(line.removePrefix("# ").trim())
+                line.startsWith("## ") -> blocks += PdfBlock.Section(line.removePrefix("## ").trim())
+                line.startsWith("### ") -> blocks += PdfBlock.Paragraph(line.removePrefix("### ").trim())
+                line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ") ->
+                    blocks += PdfBlock.Bullet("", line.drop(2).trim())
+                else -> blocks += PdfBlock.Paragraph(line)
+            }
+            index++
         }
         return renderBlocksToPdf(blocks, outputFile)
     }
+
+    private fun isMarkdownTableRow(line: String): Boolean =
+        line.startsWith("|") && line.endsWith("|") && line.count { it == '|' } >= 2
+
+    private fun isMarkdownTableSeparator(line: String): Boolean =
+        isMarkdownTableRow(line) && line.replace("|", "").replace(":", "").replace("-", "").isBlank()
+
+    private fun parseMarkdownTableRow(line: String): List<String> =
+        line.removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
 
     suspend fun extractTextFromPdfStream(
         stream: InputStream,
