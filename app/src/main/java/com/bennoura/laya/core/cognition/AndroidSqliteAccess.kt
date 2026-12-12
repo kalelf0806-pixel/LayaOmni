@@ -7,7 +7,11 @@ package com.bennoura.laya.core.cognition
  */
 internal interface ReadOnlySqliteHandle : AutoCloseable {
     val isReadOnly: Boolean
-    fun query(sql: String, parameters: List<String?> = emptyList()): List<Map<String, Any?>>
+    fun query(
+        sql: String,
+        parameters: List<String?> = emptyList(),
+        maximumRows: Int = Int.MAX_VALUE
+    ): List<Map<String, Any?>>
 }
 
 internal object AndroidSqliteAccess {
@@ -45,10 +49,10 @@ internal object AndroidSqliteAccess {
         override val isReadOnly: Boolean
             get() = database.isReadOnly
 
-        override fun query(sql: String, parameters: List<String?>): List<Map<String, Any?>> {
+        override fun query(sql: String, parameters: List<String?>, maximumRows: Int): List<Map<String, Any?>> {
             val cursor = database.rawQuery(sql, parameters.toTypedArray())
             return try {
-                cursor.readRows()
+                cursor.readRows(maximumRows)
             } finally {
                 cursor.close()
             }
@@ -76,9 +80,10 @@ internal object AndroidSqliteAccess {
     }
 }
 
-private fun android.database.Cursor.readRows(): List<Map<String, Any?>> =
+private fun android.database.Cursor.readRows(maximumRows: Int): List<Map<String, Any?>> =
     buildList {
         while (moveToNext()) {
+            check(size < maximumRows) { "SQLite query exceeded the configured row limit of $maximumRows" }
             val row = LinkedHashMap<String, Any?>(columnCount)
             for (index in 0 until columnCount) {
                 row[getColumnName(index)] = when (getType(index)) {
