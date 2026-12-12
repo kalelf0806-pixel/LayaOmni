@@ -21,7 +21,7 @@ class MatlabCalcNativeSkill : NativeSkill {
         val raw = input.trim()
         if (raw.isBlank()) return SkillResult.Markdown(
             "Calculateur Ingénieur (0-Token)",
-            "Exemples :\n- `[1 2; 3 4] * [5; 6]`\n- `A = [1 2; 3 4]; det(A)`\n- `inv(A)`, `A \\\\ b`, `eig(A)`, `fft([1 2 3 4])`\n- `eye(3)`, `zeros(2,3)`, `ones(2,2)`\n- `sqrt(144) + 2^10 * sin(pi/6)`\n- `convertis 20 dBm en mW`"
+            "Exemples :\n- \`[1 2; 3 4] * [5; 6]\`\n- \`A = [1 2; 3 4]; det(A)\`\n- \`inv(A)\`, A \\ b, \`eig(A)\`, \`fft([1 2 3 4])\`\n- \`eye(3)\`, \`zeros(2,3)\`, \`ones(2,2)\`\n- \`sqrt(144) + 2^10 * sin(pi/6)\`\n- \`convertis 20 dBm en mW\`"
         )
         return runCatching {
             if (CONVERSION_PATTERN.containsMatchIn(raw)) return@runCatching handleConversion(raw)
@@ -46,7 +46,7 @@ class MatlabCalcNativeSkill : NativeSkill {
                     "Moteur matriciel Kotlin déterministe"
                 )
             }
-            val nums = Regex("""-?\\d+(?:[.,]\\d+)?""").findAll(raw)
+            val nums = Regex("""-?\d+(?:[.,]\d+)?""").findAll(raw)
                 .mapNotNull { it.value.replace(",", ".").toDoubleOrNull() }.toList()
             if (nums.size >= 2 && !looksLikeMatrixOrFunction(raw)) return@runCatching handleStats(raw)
             SkillResult.Error("Calcul impossible : ${result.exceptionOrNull()?.message ?: "expression invalide"}")
@@ -54,11 +54,11 @@ class MatlabCalcNativeSkill : NativeSkill {
     }
 
     private fun looksLikeMatrixOrFunction(s: String): Boolean =
-        '[' in s || ']' in s || '\\\\' in s || Regex("""\\.\\*|\\./|\\.\\^|\\b(det|inv|eig|fft|eye|zeros|ones|trace|norm)\\s*\\(""", RegexOption.IGNORE_CASE).containsMatchIn(s)
+        '[' in s || ']' in s || '\\' in s || Regex("""\.\*|\./|\.\^|\b(det|inv|eig|fft|eye|zeros|ones|trace|norm)\s*\(""", RegexOption.IGNORE_CASE).containsMatchIn(s)
 
     companion object {
         val CONVERSION_PATTERN: Regex =
-            Regex("""(-?\\d+(?:[.,]\\d+)?)\\s*([a-zA-Z°/%]+)\\s+(?:en|to|->|vers)\\s+([a-zA-Z°/%]+)""", RegexOption.IGNORE_CASE)
+            Regex("""(-?\d+(?:[.,]\d+)?)\s*([a-zA-Z°/%]+)\s+(?:en|to|->|vers)\s+([a-zA-Z°/%]+)""", RegexOption.IGNORE_CASE)
 
         private val SUPPORTED_UNIT_PAIRS: Set<Pair<String, String>> = setOf(
             "dbm" to "mw", "mw" to "dbm", "dbm" to "w", "w" to "dbm",
@@ -79,7 +79,7 @@ class MatlabCalcNativeSkill : NativeSkill {
     }
 
     private fun handleStats(numsRaw: String): SkillResult {
-        val nums = Regex("""-?\\d+(?:[.,]\\d+)?""").findAll(numsRaw)
+        val nums = Regex("""-?\d+(?:[.,]\d+)?""").findAll(numsRaw)
             .mapNotNull { it.value.replace(",", ".").toDoubleOrNull() }.toList().sorted()
         if (nums.isEmpty()) return SkillResult.Error("Aucun nombre détecté pour les statistiques.")
         val n = nums.size; val sum = nums.sum(); val mean = sum / n
