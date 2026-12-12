@@ -23,7 +23,8 @@ internal object SavedChatArchiveCodec {
                 val header = (if (newline >= 0) block.substring(0, newline) else block)
                     .removePrefix("### ")
                     .trim()
-                val body = if (newline >= 0) block.substring(newline + 1).removePrefix("\n") else ""
+                val rawBody = if (newline >= 0) block.substring(newline + 1).removePrefix("\n") else ""
+                val body = rawBody.removeSuffix("\n\n")
                 ChatEntry(
                     isUser = header.startsWith("Toi"),
                     title = header,
