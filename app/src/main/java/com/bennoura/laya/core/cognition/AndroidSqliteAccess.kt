@@ -67,10 +67,10 @@ internal object AndroidSqliteAccess {
         override val isReadOnly: Boolean
             get() = database.isReadOnly
 
-        override fun query(sql: String, parameters: List<String?>): List<Map<String, Any?>> {
+        override fun query(sql: String, parameters: List<String?>, maximumRows: Int): List<Map<String, Any?>> {
             val cursor = database.rawQuery(sql, parameters.toTypedArray())
             return try {
-                cursor.readRows()
+                cursor.readRows(maximumRows)
             } finally {
                 cursor.close()
             }
