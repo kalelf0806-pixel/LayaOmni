@@ -7,6 +7,7 @@ appVersionName = "1.0.0"
 agp = "8.13.1"
 kotlin = "2.4.21"
 ksp = "2.3.12"
+chaquopy = "17.2.0"
 composeBom = "2025.02.00"
 coreKtx = "1.15.0"
 lifecycle = "2.8.7"
@@ -59,3 +60,5 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+
+chaquopy-python = { id = "com.chaquo.python", version.ref = "chaquopy" }
