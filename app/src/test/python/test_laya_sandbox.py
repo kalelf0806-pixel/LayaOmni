@@ -15,10 +15,14 @@ class PythonSandboxPolicyTest(unittest.TestCase):
         self.assertIn("Accès réseau/système interdit", execute("import urllib.request"))
         self.assertIn("Accès réseau/système interdit", execute("from java.net import Socket"))
 
+    def test_blocks_os_process_launch(self):
+        output = execute("import os; os.system('true')")
+        self.assertIn("Opération système/réseau interdite", output)
+
     def test_truncates_output(self):
         output = execute("print('x' * 6000)")
         self.assertIn("sortie tronquée", output)
-        self.assertLessEqual(len(output), 4020)
+        self.assertLessEqual(len(output), 4000)
 
 
 if __name__ == "__main__":

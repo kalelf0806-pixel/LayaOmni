@@ -70,6 +70,7 @@ def execute(source, output_limit=4000):
     result = stdout.getvalue()
     error = stderr.getvalue()
     combined = result + (("\n" if result and error else "") + error)
+    marker = "\n… sortie tronquée"
     if len(combined) > output_limit:
-        combined = combined[:output_limit] + "\n… sortie tronquée"
+        combined = combined[:max(0, output_limit - len(marker))] + marker[:output_limit]
     return combined

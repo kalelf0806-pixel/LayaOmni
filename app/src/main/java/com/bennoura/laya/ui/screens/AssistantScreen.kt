@@ -656,14 +656,12 @@ fun AssistantScreen(vm: LayaViewModel) {
                             if (busy) vm.emergencyStopAll()
                         } else if (busy) vm.emergencyStopAll()
                         else if (isLive) vm.stopLive()
-                        else if (input.isBlank() && atts.isEmpty()) {
-                            if (vm.isLocalMode) {
-                                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLocalHandsFreeVoice()
-                                else localVoicePerm.launch(Manifest.permission.RECORD_AUDIO)
-                            } else {
-                                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLive()
-                                else livePerm.launch(Manifest.permission.RECORD_AUDIO)
-                            }
+                        else if (input.isBlank() && vm.isLocalMode) {
+                            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLocalHandsFreeVoice()
+                            else localVoicePerm.launch(Manifest.permission.RECORD_AUDIO)
+                        } else if (input.isBlank() && atts.isEmpty()) {
+                            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLive()
+                            else livePerm.launch(Manifest.permission.RECORD_AUDIO)
                         } else {
                             keyboardController?.hide()
                             focusManager.clearFocus()
@@ -683,9 +681,9 @@ fun AssistantScreen(vm: LayaViewModel) {
                 ) {
                     Icon(
                         if (busy || isLive || localHandsFree) Icons.Default.Stop
-                        else if (input.isBlank() && atts.isEmpty()) Icons.Default.GraphicEq
+                        else if (input.isBlank() && (atts.isEmpty() || vm.isLocalMode)) Icons.Default.GraphicEq
                         else Icons.AutoMirrored.Filled.Send,
-                        stringResource(if (busy) R.string.assistant_stop else if (isLive || localHandsFree) R.string.assistant_live_stop else if (input.isBlank() && atts.isEmpty()) R.string.assistant_live_start else R.string.assistant_send)
+                        stringResource(if (busy) R.string.assistant_stop else if (isLive || localHandsFree) R.string.assistant_live_stop else if (input.isBlank() && (atts.isEmpty() || vm.isLocalMode)) R.string.assistant_live_start else R.string.assistant_send)
                     )
                 }
             }
