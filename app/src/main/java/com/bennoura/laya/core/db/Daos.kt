@@ -23,6 +23,12 @@ interface SavedChatDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(chat: SavedChatEntity)
 
+    @Query("SELECT * FROM saved_chats ORDER BY savedAt DESC LIMIT 40")
+    suspend fun getAllSnapshot(): List<SavedChatEntity>
+
+    @Query("SELECT * FROM saved_chats WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): SavedChatEntity?
+
     @Query("DELETE FROM saved_chats WHERE id = :id")
     suspend fun deleteById(id: String)
 }
