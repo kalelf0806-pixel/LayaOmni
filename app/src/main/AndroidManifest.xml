@@ -65,6 +65,11 @@
             </intent-filter>
         </activity>
 
+        <service
+            android:name=".skills.python.PythonSandboxService"
+            android:exported="false"
+            android:process=":python_sandbox" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
