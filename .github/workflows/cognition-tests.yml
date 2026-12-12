@@ -74,6 +74,22 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Archive Gradle test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LayaOmni-test-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+            cognition-core/build/test-results/test/**
+            cognition-core/build/reports/tests/test/**
+            safety-core/build/test-results/test/**
+            safety-core/build/reports/tests/test/**
+            app/build/reports/lint-results-debug.*
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Print complete Android lint report
         if: always()
         shell: bash
