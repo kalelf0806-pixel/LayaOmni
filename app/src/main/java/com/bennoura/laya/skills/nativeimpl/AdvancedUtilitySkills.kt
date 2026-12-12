@@ -21,7 +21,7 @@ class MatlabCalcNativeSkill : NativeSkill {
         val raw = input.trim()
         if (raw.isBlank()) return SkillResult.Markdown(
             "Calculateur Ingénieur (0-Token)",
-            "Exemples :\n- \`[1 2; 3 4] * [5; 6]\`\n- \`A = [1 2; 3 4]; det(A)\`\n- \`inv(A)\`, A \\ b, \`eig(A)\`, \`fft([1 2 3 4])\`\n- \`eye(3)\`, \`zeros(2,3)\`, \`ones(2,2)\`\n- \`sqrt(144) + 2^10 * sin(pi/6)\`\n- \`convertis 20 dBm en mW\`"
+            "Exemples :\n- `[1 2; 3 4] * [5; 6]`\n- `A = [1 2; 3 4]; det(A)`\n- `inv(A)`, A \\ b, `eig(A)`, `fft([1 2 3 4])`\n- `eye(3)`, `zeros(2,3)`, `ones(2,2)`\n- `sqrt(144) + 2^10 * sin(pi/6)`\n- `convertis 20 dBm en mW`"
         )
         return runCatching {
             if (CONVERSION_PATTERN.containsMatchIn(raw)) return@runCatching handleConversion(raw)
@@ -54,7 +54,7 @@ class MatlabCalcNativeSkill : NativeSkill {
     }
 
     private fun looksLikeMatrixOrFunction(s: String): Boolean =
-        '[' in s || ']' in s || '\\' in s || Regex("""\.\*|\./|\.\^|\b(det|inv|eig|fft|eye|zeros|ones|trace|norm)\s*\(""", RegexOption.IGNORE_CASE).containsMatchIn(s)
+        '[' in s || ']' in s || "\\" in s || Regex("""\.\*|\./|\.\^|\b(det|inv|eig|fft|eye|zeros|ones|trace|norm)\s*\(""", RegexOption.IGNORE_CASE).containsMatchIn(s)
 
     companion object {
         val CONVERSION_PATTERN: Regex =
