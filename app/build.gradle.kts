@@ -6,6 +6,14 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.chaquopy.python)
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.13"
+        pip { install("numpy==2.3.2") }
+    }
 }
 
 android {
@@ -18,6 +26,7 @@ android {
         targetSdk = libs.versions.androidTargetSdk.get().toInt()
         versionCode = libs.versions.appVersionCode.get().toInt()
         versionName = libs.versions.appVersionName.get()
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     buildTypes {
