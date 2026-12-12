@@ -18,6 +18,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -130,9 +133,15 @@ fun MarkdownMessageContent(
 
 @Suppress("DEPRECATION")
 @Composable
-fun MarkdownCodeCard(language: String, source: String, modifier: Modifier = Modifier) {
+fun MarkdownCodeCard(
+    language: String,
+    source: String,
+    modifier: Modifier = Modifier,
+    onDownload: () -> Unit = {}
+) {
     val clipboard = LocalClipboardManager.current
     var copied by rememberSaveable(source) { mutableStateOf(false) }
+    var collapsed by rememberSaveable(source) { mutableStateOf(false) }
     val dark = Color(0xFF0D1117)
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -146,25 +155,43 @@ fun MarkdownCodeCard(language: String, source: String, modifier: Modifier = Modi
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(language.ifBlank { "Code" }.uppercase(), color = Color(0xFF9DA7B3), style = MaterialTheme.typography.labelSmall)
-                TextButton(onClick = {
-                    clipboard.setText(AnnotatedString(source))
-                    copied = true
-                }) {
-                    Icon(Icons.Default.ContentCopy, null, Modifier.size(14.dp), tint = Color(0xFF9DA7B3))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (copied) "Copié" else stringResource(R.string.assistant_code_copy), color = if (copied) Color(0xFF7EE787) else Color(0xFF9DA7B3))
+                Text(language.ifBlank { "TEXT" }.uppercase(), color = Color(0xFF9DA7B3), style = MaterialTheme.typography.labelSmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(source))
+                        copied = true
+                    }) {
+                        Icon(Icons.Default.ContentCopy, null, Modifier.size(14.dp), tint = Color(0xFF9DA7B3))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (copied) "Copié" else stringResource(R.string.assistant_code_copy), color = if (copied) Color(0xFF7EE787) else Color(0xFF9DA7B3))
+                    }
+                    TextButton(onClick = onDownload) {
+                        Icon(Icons.Default.Download, null, Modifier.size(14.dp), tint = Color(0xFF9DA7B3))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.assistant_code_save), color = Color(0xFF9DA7B3))
+                    }
+                    TextButton(onClick = { collapsed = !collapsed }) {
+                        Icon(
+                            if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                            null,
+                            Modifier.size(16.dp),
+                            tint = Color(0xFF9DA7B3)
+                        )
+                        Text(if (collapsed) "Déplier" else "Replier", color = Color(0xFF9DA7B3))
+                    }
                 }
             }
-            HorizontalDivider(color = Color(0xFF30363D))
-            SelectionContainer {
-                Text(
-                    text = highlightCode(source),
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 3.dp),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    color = Color(0xFFE6EDF3)
-                )
+            if (!collapsed) {
+                HorizontalDivider(color = Color(0xFF30363D))
+                SelectionContainer {
+                    Text(
+                        text = highlightCode(source),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 3.dp),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = Color(0xFFE6EDF3)
+                    )
+                }
             }
         }
     }
