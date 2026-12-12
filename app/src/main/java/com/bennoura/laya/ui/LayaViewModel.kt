@@ -638,7 +638,7 @@ $transcript"""
             val inputTokens = textModels.firstOrNull { it.id.equals(configuredId, ignoreCase = true) }?.inputLimit
                 ?: textModels.minOfOrNull { it.inputLimit }
                 ?: cfg.maxNumTokens
-            inputTokens.coerceAtMost(Int.MAX_VALUE / 2) * 2
+            ((inputTokens * 0.72) * 2.5).toInt().coerceAtLeast(16_000)
         }
         val personaChars = runCatching { c.storageGuard.personaFile.takeIf { it.isFile }?.readText(Charsets.UTF_8)?.length ?: 0 }.getOrDefault(0)
         val toolsChars = runCatching { c.storageGuard.readToolsDirectory().length }.getOrDefault(0)
