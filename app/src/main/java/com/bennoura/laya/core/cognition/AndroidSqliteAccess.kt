@@ -15,17 +15,16 @@ internal interface ReadOnlySqliteHandle : AutoCloseable {
 }
 
 internal object AndroidSqliteAccess {
-    private val READ_ONLY_FLAGS =
-        io.requery.android.database.sqlite.SQLiteDatabase.OPEN_READONLY or
-            io.requery.android.database.sqlite.SQLiteDatabase.NO_LOCALIZED_COLLATORS
-
     fun open(path: String): ReadOnlySqliteHandle {
         require(path.isNotBlank()) { "SQLite path must not be blank" }
         return try {
+            val readOnlyFlags =
+                io.requery.android.database.sqlite.SQLiteDatabase.OPEN_READONLY or
+                    io.requery.android.database.sqlite.SQLiteDatabase.NO_LOCALIZED_COLLATORS
             val database = io.requery.android.database.sqlite.SQLiteDatabase.openDatabase(
                 path,
                 null,
-                READ_ONLY_FLAGS
+                readOnlyFlags
             )
             RequeryReadOnlyHandle(database)
         } catch (unavailable: LinkageError) {
