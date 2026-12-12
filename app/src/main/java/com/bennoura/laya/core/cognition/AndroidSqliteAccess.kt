@@ -11,7 +11,9 @@ internal interface ReadOnlySqliteHandle : AutoCloseable {
 }
 
 internal object AndroidSqliteAccess {
-    private const val READ_ONLY_FLAGS = 1 or 16 // OPEN_READONLY | NO_LOCALIZED_COLLATORS
+    private val READ_ONLY_FLAGS =
+        io.requery.android.database.sqlite.SQLiteDatabase.OPEN_READONLY or
+            io.requery.android.database.sqlite.SQLiteDatabase.NO_LOCALIZED_COLLATORS
 
     fun open(path: String): ReadOnlySqliteHandle {
         require(path.isNotBlank()) { "SQLite path must not be blank" }
