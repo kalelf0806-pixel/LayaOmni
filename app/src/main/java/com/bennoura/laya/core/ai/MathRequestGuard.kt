@@ -15,7 +15,7 @@ internal fun isExplicitMatlabRequest(query: String): Boolean {
     if (matrixLiteral.containsMatchIn(normalized)) return true
     val matrixFunction = Regex("""\b(inv|det|eig|fft|norm|mean|std)\s*\(""")
     if (matrixFunction.containsMatchIn(normalized)) return true
-    val matrixOperator = Regex("""\b[a-z]\w*\s*(?:\*|/|\\|\^)\s*(?:[a-z]\w*|\[""")
+    val matrixOperator = Regex("""\b[a-z]\w*\s*(?:\*|/|\\|\^)\s*(?:[a-z]\w*|\[[^\]]+\])""")
     val matrixTranspose = Regex("""\b[a-z]\w*\x27\s*(?=$|[+*/\\^),;\]])""")
     if (matrixOperator.containsMatchIn(normalized) || matrixTranspose.containsMatchIn(normalized)) return true
 
