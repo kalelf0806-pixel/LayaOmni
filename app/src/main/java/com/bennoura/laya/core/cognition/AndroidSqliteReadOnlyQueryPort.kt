@@ -48,12 +48,7 @@ public class AndroidSqliteReadOnlyQueryPort private constructor(
             require(path.isNotBlank()) { "SQLite path must not be blank" }
             val database = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY)
             return try {
-                // OPEN_READONLY already enforces the native write barrier. Some Android
-                // SQLite versions reject PRAGMA query_only on a read-only handle, so this
-                // additional defense must never prevent an otherwise valid read-only open.
-                runCatching {
-                    database.rawQuery("PRAGMA query_only = ON", null).use { it.moveToFirst() }
-                }
+                // OPEN_READONLY enforces the native write barrier; no writable handle is exposed.
                 AndroidSqliteReadOnlyQueryPort(database, config)
             } catch (failure: Throwable) {
                 database.close()
