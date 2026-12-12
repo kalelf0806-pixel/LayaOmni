@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -251,7 +250,7 @@ private fun MarkdownChecklist(items: List<String>, textStyle: TextStyle) {
         mutableStateOf(items.map { it.second })
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        items.forEachIndexed { index, item ->
+        items.forEachIndexed { index, (label, _) ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(
                     checked = checkedValues.getOrElse(index) { false },
@@ -259,7 +258,7 @@ private fun MarkdownChecklist(items: List<String>, textStyle: TextStyle) {
                         checkedValues = checkedValues.toMutableList().also { it[index] = checked }
                     }
                 )
-                Text(items[index].first, style = textStyle, modifier = Modifier.weight(1f))
+                Text(label, style = textStyle, modifier = Modifier.weight(1f))
             }
         }
     }
