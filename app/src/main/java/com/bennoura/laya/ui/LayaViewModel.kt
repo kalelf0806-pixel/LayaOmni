@@ -96,6 +96,9 @@ data class RobotStatus(
     val visionCameraCount: Int = 0
 )
 
+internal fun shouldResolveRomeKnowledge(activeSkillId: String?, routedSkillId: String?): Boolean =
+    activeSkillId == "rome_guidance" || routedSkillId == "rome_guidance"
+
 private enum class FunnelMode { FORGE_TOOL, CLARIFY_REQUEST }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -892,7 +895,7 @@ $transcript"""
                 return block
             }
             var knowledgeBlock = ""
-            if (curSkill?.id == "rome_guidance") knowledgeBlock = resolveRomeKnowledgeContext()
+            if (shouldResolveRomeKnowledge(curSkill?.id, null)) knowledgeBlock = resolveRomeKnowledgeContext()
 
             if (curSkill != null) {
                 val skillEffectivePrompt = if (knowledgeBlock.isNotBlank()) "$effectivePrompt\n\n$knowledgeBlock" else effectivePrompt
@@ -986,7 +989,7 @@ $transcript"""
                         }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec", pipelineSteps = turnSteps())).takeLast(40) } }
                         _progressText.value = null
                     } else if (decision?.skillId != null) {
-                        if (decision.skillId == "rome_guidance") knowledgeBlock = resolveRomeKnowledgeContext()
+                        if (shouldResolveRomeKnowledge(null, decision.skillId)) knowledgeBlock = resolveRomeKnowledgeContext()
                         val routedArg = if (knowledgeBlock.isNotBlank()) "${decision.cleanArg ?: query}\n\n$knowledgeBlock" else decision.cleanArg ?: query
                         _progressText.value = "Skill routé → ${decision.skillId}..."
                         // Boucle d'auto-correction : en cas d'échec, le
