@@ -218,7 +218,7 @@ class OfflineVaultReader {
             (listOf("Nom", "Nature_element", "ID_CIM10", "Specialite_medicale") + columns)
                 .distinct().filter { it in columns }
         }
-        val clauses = tokens.flatMap { token ->
+        val clauses = tokens.flatMap { _ ->
             relevant.map { "LOWER(COALESCE(CAST(\"$it\" AS TEXT),'')) LIKE ?" }
         }
         val where = clauses.joinToString(" OR ")
