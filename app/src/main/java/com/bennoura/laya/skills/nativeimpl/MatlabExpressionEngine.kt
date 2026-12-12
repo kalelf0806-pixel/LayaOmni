@@ -191,19 +191,56 @@ object MatlabExpressionEngine {
     }
     private fun eigenvalues(a:Matrix):Matrix{
         require(a.rowCount==a.columnCount){"eig exige une matrice carrée."}
-        val n=a.rowCount;val m=Array(n){r->DoubleArray(n){c->a[r,c]}}
-        repeat(1500){
-            var low=0.0;for(r in 1 until n)for(c in 0 until r)low=max(low,abs(m[r][c]))
-            if(low<1e-10)return@repeat
-            val shift=m[n-1][n-1];val q=Array(n){DoubleArray(n)};val rr=Array(n){DoubleArray(n)}
-            for(j in 0 until n){val v=DoubleArray(n){i->m[i][j]-(if(i==j)shift else 0.0)}
-                for(k in 0 until j){val d=(0 until n).sumOf{i->q[i][k]*v[i]};rr[k][j]=d;for(i in 0 until n)v[i]-=d*q[i][k]}
-                val norm=sqrt(v.sumOf{it*it});rr[j][j]=norm
-                if(norm>1e-14)for(i in 0 until n)q[i][j]=v[i]/norm else q[j][j]=1.0}
+        val n=a.rowCount
+        if(n==1)return Matrix(listOf(listOf(a[0,0])))
+        if(n==2){
+            val trace=a[0,0]+a[1,1]
+            val determinant=a[0,0]*a[1,1]-a[0,1]*a[1,0]
+            val discriminant=trace*trace-4.0*determinant
+            require(discriminant>=-1e-10){"eig : la matrice possède des valeurs propres complexes."}
+            val root=sqrt(max(0.0,discriminant))
+            return Matrix(listOf(listOf((trace+root)/2.0),listOf((trace-root)/2.0)))
+        }
+        val m=Array(n){r->DoubleArray(n){c->a[r,c]}}
+        val symmetric=(0 until n).all{r->(0 until n).all{c->abs(m[r][c]-m[c][r])<1e-10}}
+        if(symmetric){
+            for(iter in 0 until 100*n*n){
+                var p=0;var q=1;var largest=0.0
+                for(i in 0 until n)for(j in i+1 until n)if(abs(m[i][j])>largest){largest=abs(m[i][j]);p=i;q=j}
+                if(largest<1e-12)break
+                val app=m[p][p];val aqq=m[q][q];val apq=m[p][q]
+                val tau=(aqq-app)/(2.0*apq)
+                val t=if(tau>=0)1.0/(tau+sqrt(1.0+tau*tau)) else -1.0/(-tau+sqrt(1.0+tau*tau))
+                val c=1.0/sqrt(1.0+t*t);val sn=t*c
+                for(k in 0 until n)if(k!=p&&k!=q){
+                    val mkp=m[k][p];val mkq=m[k][q]
+                    m[k][p]=c*mkp-sn*mkq;m[p][k]=m[k][p]
+                    m[k][q]=sn*mkp+c*mkq;m[q][k]=m[k][q]
+                }
+                m[p][p]=app-t*apq;m[q][q]=aqq+t*apq;m[p][q]=0.0;m[q][p]=0.0
+            }
+            return Matrix((0 until n).map{listOf(m[it][it])})
+        }
+        // Shifted real QR iteration for non-symmetric matrices. Complex
+        // conjugate blocks are rejected if they do not reduce to real 1x1 blocks.
+        for(iter in 0 until 3000){
+            var lower=0.0
+            for(r in 1 until n)for(c in 0 until r)lower=max(lower,abs(m[r][c]))
+            if(lower<1e-9)break
+            val aa=m[n-2][n-2];val bb=m[n-2][n-1];val cc=m[n-1][n-2];val dd=m[n-1][n-1]
+            val delta=(aa-dd)/2.0;val rad=delta*delta+bb*cc
+            val shift=if(rad>=0.0){val root=sqrt(rad);dd-(if(delta>=0)1.0 else -1.0)*bb*cc/(abs(delta)+root).coerceAtLeast(1e-15)}else dd
+            val q=Array(n){DoubleArray(n)};val rr=Array(n){DoubleArray(n)}
+            for(j in 0 until n){
+                val v=DoubleArray(n){i->m[i][j]-(if(i==j)shift else 0.0)}
+                for(k in 0 until j){val dot=(0 until n).sumOf{i->q[i][k]*v[i]};rr[k][j]=dot;for(i in 0 until n)v[i]-=dot*q[i][k]}
+                val length=sqrt(v.sumOf{it*it});rr[j][j]=length
+                if(length>1e-14)for(i in 0 until n)q[i][j]=v[i]/length else q[j][j]=1.0
+            }
             for(i in 0 until n)for(j in 0 until n)m[i][j]=(0 until n).sumOf{k->rr[i][k]*q[k][j]}+(if(i==j)shift else 0.0)
         }
-        val low=(1 until n).maxOfOrNull{r->(0 until r).maxOfOrNull{c->abs(m[r][c])}?:0.0}?:0.0
-        require(low<1e-6){"eig : convergence réelle impossible (valeurs propres complexes ou convergence insuffisante)."}
+        val residual=(1 until n).maxOfOrNull{r->(0 until r).maxOfOrNull{c->abs(m[r][c])}?:0.0}?:0.0
+        require(residual<1e-6){"eig : convergence réelle impossible (valeurs propres complexes ou convergence insuffisante)."}
         return Matrix((0 until n).map{listOf(m[it][it])})
     }
     private fun fft(v:Value):Matrix{
