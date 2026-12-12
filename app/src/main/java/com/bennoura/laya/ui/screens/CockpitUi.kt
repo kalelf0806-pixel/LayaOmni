@@ -214,7 +214,7 @@ fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier, onMenuClick: 
                 modifier = Modifier.weight(1f)
             )
             if (traceCount != null && onTracesClick != null) {
-                AssistChip(onClick = onTracesClick, label = { Text("Traces ($traceCount)") })
+                AssistChip(onClick = onTracesClick, label = { Text(stringResource(R.string.assistant_traces, traceCount)) })
             }
             if (onMenuClick != null) {
                 IconButton(onClick = onMenuClick, modifier = Modifier.size(32.dp)) {
