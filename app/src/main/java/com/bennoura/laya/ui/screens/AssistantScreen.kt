@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,7 +93,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -144,6 +149,8 @@ fun AssistantScreen(vm: LayaViewModel) {
     val liveStatus by vm.liveStatus.collectAsState()
     val capitalizationCandidates by vm.capitalizationCandidates.collectAsState()
     val ctx = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val funnelListState = rememberLazyListState()
@@ -353,9 +360,11 @@ fun AssistantScreen(vm: LayaViewModel) {
                             val parts = remember(item.body) { splitMessageParts(item.body) }
                             parts.forEach { part ->
                                 when (part) {
-                                    is MsgPart.Plain -> SelectionContainer {
-                                        Text(chatMdStyled(part.text), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
-                                    }
+                                    is MsgPart.Plain -> MarkdownMessageContent(
+                                        markdown = part.text,
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                        textStyle = MaterialTheme.typography.bodyMedium
+                                    )
                                     is MsgPart.Code -> {
                                         var collapsed by remember { mutableStateOf(false) }
                                         CockpitCard(
@@ -565,6 +574,18 @@ fun AssistantScreen(vm: LayaViewModel) {
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
                     maxLines = 3,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (!busy && !isLive && (input.isNotBlank() || atts.isNotEmpty())) {
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                                val q = input
+                                input = ""
+                                vm.sendChatMessage(q)
+                            }
+                        }
+                    ),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color(0xFFF1F3F4)),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     decorationBox = { innerTextField ->
@@ -603,7 +624,13 @@ fun AssistantScreen(vm: LayaViewModel) {
                         else if (input.isBlank() && atts.isEmpty()) {
                             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLive()
                             else livePerm.launch(Manifest.permission.RECORD_AUDIO)
-                        } else { val q = input; input = ""; vm.sendChatMessage(q) }
+                        } else {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            val q = input
+                            input = ""
+                            vm.sendChatMessage(q)
+                        }
                     },
                     modifier = Modifier.size(44.dp),
                     shape = CircleShape,
@@ -813,7 +840,13 @@ fun AssistantScreen(vm: LayaViewModel) {
             title = { Text(sc.title) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    item { SelectionContainer { Text(chatMdStyled(sc.markdownBody), style = MaterialTheme.typography.bodySmall) } }
+                    item {
+                        MarkdownMessageContent(
+                            markdown = sc.markdownBody,
+                            modifier = Modifier.fillMaxWidth(),
+                            textStyle = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             },
             confirmButton = {
