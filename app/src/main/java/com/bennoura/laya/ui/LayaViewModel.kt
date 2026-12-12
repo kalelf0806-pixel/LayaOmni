@@ -427,7 +427,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         }
     }
 
-    fun toggleMemoryEnabled() { val next = !_memoryEnabled.value; c.vault.setMemoryEnabled(next); _memoryEnabled.value = next; _statusMessage.value = if (next) "Mémoire activée." else "Mémoire en pause." }
+    fun toggleMemoryEnabled() { c.vault.setMemoryEnabled(true); _memoryEnabled.value = true; _statusMessage.value = "Mémoire cognitive toujours active." }
     fun refreshMemoryTraces() { viewModelScope.launch { _memoryTraces.value = c.cognitiveMemory.listAll(40) } }
 
     fun addManualMemoryTrace(domaine: String, entites: String, statut: String, contenu: String) {
