@@ -454,12 +454,14 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         viewModelScope.launch(Dispatchers.IO) {
             archiveMutex.withLock {
                 deletedArchiveIds.add(id)
-                val dao = c.db.savedChatDao()
-                val archive = dao.getById(id)
+                val archive = c.findSavedChat(id)
                 archive?.filePath?.takeIf { it.isNotBlank() }?.let { path ->
-                    runCatching { File(path).delete() }
+                    runCatching {
+                        val file = File(path)
+                        if (file.canonicalFile.parentFile == c.storageGuard.chatDir.canonicalFile) file.delete()
+                    }
                 }
-                dao.deleteById(id)
+                c.deleteSavedChat(id)
                 if (activeArchiveId == id) activeArchiveId = null
                 _folderStats.value = c.storageGuard.inspectSubfolders()
                 _statusMessage.value = "Archive supprimée."
@@ -578,8 +580,7 @@ $transcript"""
             archiveMutex.withLock {
                 if (id in deletedArchiveIds) return@withLock
                 runCatching {
-                    val dao = c.db.savedChatDao()
-                    val previous = dao.getById(id)
+                    val previous = c.findSavedChat(id)
                     val sameContent = previous != null && previous.title == title && previous.markdownBody == md
                     val existingFile = previous?.filePath?.takeIf { it.isNotBlank() }?.let(::File)
                     val needsFile = c.storageGuard.isStorageReady && (existingFile == null || !existingFile.exists())
@@ -587,11 +588,11 @@ $transcript"""
                     val savedAt = if (sameContent) previous!!.savedAt else System.currentTimeMillis()
                     // Room est la source de vérité : l'archive reste disponible
                     // même si le stockage partagé n'est pas encore autorisé.
-                    dao.upsert(SavedChatEntity(id, title, md, previous?.filePath.orEmpty(), savedAt))
+                    c.upsertSavedChat(SavedChatEntity(id, title, md, previous?.filePath.orEmpty(), savedAt))
                     if (c.storageGuard.isStorageReady) {
                         val file = File(c.storageGuard.chatDir, "chat_${id}.md")
                         file.writeText("# ${title}\n\n${md}\n", Charsets.UTF_8)
-                        dao.upsert(SavedChatEntity(id, title, md, file.absolutePath, savedAt))
+                        c.upsertSavedChat(SavedChatEntity(id, title, md, file.absolutePath, savedAt))
                         _folderStats.value = c.storageGuard.inspectSubfolders()
                     }
                 }.onFailure { _statusMessage.value = "Erreur archivage : ${it.message}" }
