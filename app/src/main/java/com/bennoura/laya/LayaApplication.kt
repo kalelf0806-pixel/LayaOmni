@@ -64,7 +64,7 @@ class LayaApplication : Application() {
         val version = packageInfo.longVersionCode.toString()
         val sqliteFiles = runCatching {
             if (root.exists()) root.walkTopDown().filter { it.isFile && it.extension.equals("db", true) }
-                .map { "${it.relativeTo(root).path}: présent (${it.length()} octets)" }.toList()
+                .map { "${it.relativeTo(root).path}: présent=${it.isFile}, lisible=${it.canRead()}, inscriptible=${it.canWrite()}, taille=${it.length()} octets" }.toList()
             else emptyList()
         }.getOrDefault(emptyList())
         val permissions = listOf(
