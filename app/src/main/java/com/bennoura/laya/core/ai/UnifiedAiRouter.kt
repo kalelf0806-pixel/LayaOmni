@@ -290,6 +290,21 @@ class UnifiedAiRouter(
                 "$prompt\n\n=== RÉSULTATS WEB EN DIRECT (${java.time.LocalDate.now()}) ===\n$webCtx\n(Appuie-toi sur ces données récentes vérifiées si pertinentes.)"
             } else prompt
         } else prompt
+        // Une décision sémantique COMPLÈTE (score de complexité >= 1,5
+        // converti en COMPLEX pendant la Passe 1) déclenche une vérification
+        // explicite avant rédaction. Le texte accompagne tous les fournisseurs
+        // Cloud (Gemini, Groq, OpenRouter) sans modifier le mode Local.
+        val checkedEffectivePrompt = if (dec?.complexity == "COMPLEX") {
+            checkedEffectivePrompt + "\\n\\n" + """
+                AUTO-VÉRIFICATION CRITIQUE OBLIGATOIRE AVANT LA RÉPONSE FINALE :
+                - Recalcule indépendamment les résultats numériques et vérifie les étapes de calcul.
+                - Contrôle la cohérence dimensionnelle et toutes les unités physiques.
+                - Vérifie les hypothèses, les invariants logiques et les conditions limites.
+                - Recherche les contradictions entre les prémisses et la conclusion.
+                - Si une vérification échoue ou si une donnée manque, signale explicitement l'incertitude au lieu d'inventer.
+                Effectue cette vérification en interne puis rédige une réponse claire et traçable.
+            """.trimIndent()
+        } else effectivePrompt
 
         // 3. PRIORITÉ 1 : GEMINI (filtré par AiQuotaDao + MarkovPairStats)
         val encodedMedia = media.mapIndexedNotNull { idx, m ->
