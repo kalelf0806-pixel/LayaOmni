@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import kotlin.math.*
 
 /**
  * Calculateur scientifique déterministe : toutes les expressions sont
@@ -20,36 +21,36 @@ class MatlabCalcNativeSkill : NativeSkill {
         val raw = input.trim()
         if (raw.isBlank()) return SkillResult.Markdown(
             "Calculateur Ingénieur (0-Token)",
-            "Exemples :\n- \`[1 2; 3 4] * [5; 6]\`\n- \`A = [1 2; 3 4]; det(A)\`\n- \`inv(A)\`, \`A \\\\ b\`, \`eig(A)\`, \`fft([1 2 3 4])\`\n- \`eye(3)\`, \`zeros(2,3)\`, \`ones(2,2)\`\n- \`sqrt(144) + 2^10 * sin(pi/6)\`\n- \`convertis 20 dBm en mW\`"
+            "Exemples :\n- `[1 2; 3 4] * [5; 6]`\n- `A = [1 2; 3 4]; det(A)`\n- `inv(A)`, `A \\\\ b`, `eig(A)`, `fft([1 2 3 4])`\n- `eye(3)`, `zeros(2,3)`, `ones(2,2)`\n- `sqrt(144) + 2^10 * sin(pi/6)`\n- `convertis 20 dBm en mW`"
         )
         return runCatching {
             if (CONVERSION_PATTERN.containsMatchIn(raw)) return@runCatching handleConversion(raw)
             if (Regex("^0x[0-9a-f]+$", RegexOption.IGNORE_CASE).matches(raw)) {
                 val v = raw.drop(2).toLong(16)
-                return@runCatching SkillResult.Markdown("Conversion Base", "- **Hex** : \`$raw\`\n- **Décimal** : \`$v\`\n- **Binaire** : \`0b\${v.toString(2)}\`")
+                return@runCatching SkillResult.Markdown("Conversion Base", "- **Hex** : `$raw`\n- **Décimal** : `$v`\n- **Binaire** : `0b${v.toString(2)}`")
             }
             if (Regex("^0b[01]+$", RegexOption.IGNORE_CASE).matches(raw)) {
                 val v = raw.drop(2).toLong(2)
-                return@runCatching SkillResult.Markdown("Conversion Base", "- **Binaire** : \`$raw\`\n- **Décimal** : \`$v\`\n- **Hex** : \`0x\${v.toString(16).uppercase()}\`")
+                return@runCatching SkillResult.Markdown("Conversion Base", "- **Binaire** : `$raw`\n- **Décimal** : `$v`\n- **Hex** : `0x${v.toString(16).uppercase()}`")
             }
             val normalized = raw.replace(Regex("(?i)^(calcule|calculer|résous|resous|évalue|evalue)\\s+"), "")
             val expression = normalized.replace(
                 Regex("\\b(sqrt|sin|cos|tan|exp|log10|log)\\s+(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+))\\b", RegexOption.IGNORE_CASE)
-            ) { "\${it.groupValues[1]}(\${it.groupValues[2]})" }
+            ) { "${it.groupValues[1]}(${it.groupValues[2]})" }
             val result = runCatching { MatlabExpressionEngine.evaluate(expression) }
             if (result.isSuccess) {
                 val value = result.getOrThrow()
                 return@runCatching SkillResult.Markdown(
                     "Calculateur Ingénieur (0-Token)",
-                    "- **Expression** : \`$expression\`\n\n\${MatlabExpressionEngine.toMarkdown(value)}",
+                    "- **Expression** : `$expression`\n\n${MatlabExpressionEngine.toMarkdown(value)}",
                     "Moteur matriciel Kotlin déterministe"
                 )
             }
             val nums = Regex("""-?\\d+(?:[.,]\\d+)?""").findAll(raw)
                 .mapNotNull { it.value.replace(",", ".").toDoubleOrNull() }.toList()
             if (nums.size >= 2 && !looksLikeMatrixOrFunction(raw)) return@runCatching handleStats(raw)
-            SkillResult.Error("Calcul impossible : \${result.exceptionOrNull()?.message ?: "expression invalide"}")
-        }.getOrElse { SkillResult.Error("Calcul impossible : \${it.message}") }
+            SkillResult.Error("Calcul impossible : ${result.exceptionOrNull()?.message ?: "expression invalide"}")
+        }.getOrElse { SkillResult.Error("Calcul impossible : ${it.message}") }
     }
 
     private fun looksLikeMatrixOrFunction(s: String): Boolean =
@@ -86,7 +87,7 @@ class MatlabCalcNativeSkill : NativeSkill {
         val variance = nums.sumOf { (it - mean) * (it - mean) } / n
         return SkillResult.Markdown(
             "Statistiques ($n valeurs)",
-            "- **Min / Max** : \${nums.first()} / \${nums.last()}\n- **Somme** : $sum\n- **Moyenne** : $mean\n- **Médiane** : $median\n- **Écart-type (σ)** : \${kotlin.math.sqrt(variance)}",
+            "- **Min / Max** : ${nums.first()} / ${nums.last()}\n- **Somme** : $sum\n- **Moyenne** : $mean\n- **Médiane** : $median\n- **Écart-type (σ)** : ${kotlin.math.sqrt(variance)}",
             "Moteur Kotlin déterministe"
         )
     }
