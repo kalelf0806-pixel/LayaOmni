@@ -94,7 +94,8 @@ class AppContainer(context: Context) {
             // Les conversations archivées en RAM doivent survivre à la bascule
             // vers Download/LayaOmni/Memoire/laya_unified.db.
             oldDb.savedChatDao().getAllSnapshot().forEach { chat ->
-                val persisted = if (chat.filePath.isBlank()) {
+                val existingFile = chat.filePath.takeIf { it.isNotBlank() }?.let(::File)
+                val persisted = if (existingFile == null || !existingFile.exists()) {
                     runCatching {
                         val file = File(storageGuard.chatDir, "chat_${chat.id}.md")
                         file.writeText("# ${chat.title}\n\n${chat.markdownBody}\n", Charsets.UTF_8)
@@ -115,12 +116,27 @@ class AppContainer(context: Context) {
             appScope.launch { runCatching { SkillCatalogSeeder.seedIfEmpty(diskDb.skillDao(), storageGuard) } }
             logger.info("RoomDB", "Bascule RAM → disque : ${LayaDatabase.resolveExternalDbFile(appContext).absolutePath}")
             true
-        } catch (error: Throwable) {
+        } catch (cancelled: CancellationException) {
+            runCatching { newDb?.close() }
+            throw cancelled
+        } catch (error: Exception) {
             runCatching { newDb?.close() }
             logger.info("RoomDB", "Échec bascule RAM → disque : ${error.message}")
             false
         }
     }
+    /** Serialize saved-chat DAO access with the RAM → disk database switch. */
+    suspend fun findSavedChat(id: String): SavedChatEntity? =
+        databaseSwitchMutex.withLock { db.savedChatDao().getById(id) }
+
+    suspend fun upsertSavedChat(chat: SavedChatEntity) {
+        databaseSwitchMutex.withLock { db.savedChatDao().upsert(chat) }
+    }
+
+    suspend fun deleteSavedChat(id: String) {
+        databaseSwitchMutex.withLock { db.savedChatDao().deleteById(id) }
+    }
+
     val offlineReader = OfflineVaultReader()
     val discovery = DynamicModelDiscovery(httpClient, storageGuard, vault.getDiscoveryDirectoryUrl(), vault.getDiscoveryApiName(), vault.getDiscoveryDocUrls(), vault.getDiscoveryMaxPages(), vault.getDecisionsEndpointPath()).apply { orchestratorModelId = vault.getOrchestratorModelId() }
     val hardwareProfiler = HardwareProfiler(appContext, httpClient, storageGuard, vault.getNpuSocFolders())
