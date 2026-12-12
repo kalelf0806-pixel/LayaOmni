@@ -154,6 +154,7 @@ class AppContainer(context: Context) {
         DeviceSensorsNativeSkill(hardwareProfiler),
         GeminiQuotaDiagNativeSkill(vault, discovery),
         MatlabCalcNativeSkill(),
+        PythonSandboxNativeSkill(appContext),
         MemoryUpdateNativeSkill(memoryAgent),
         MemoryConsolidateNativeSkill(memoryAgent),
         MemorySaveNativeSkill(memoryAgent),
