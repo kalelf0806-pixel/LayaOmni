@@ -1,9 +1,7 @@
 package com.bennoura.laya.core.db
 
-import androidx.sqlite.SQLiteConnection
-import androidx.sqlite.SQLiteStatement
-import androidx.sqlite.driver.bundled.BundledSQLiteDriver
-import androidx.sqlite.driver.bundled.SQLITE_OPEN_READONLY
+import com.bennoura.laya.core.cognition.AndroidSqliteAccess
+import com.bennoura.laya.core.cognition.ReadOnlySqliteHandle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -58,7 +56,6 @@ data class MedicalRecord(
 }
 
 class OfflineVaultReader {
-    private val driver = BundledSQLiteDriver()
     private val ftsStop = setOf("and", "or", "not", "near", "les", "des", "une", "pour", "avec", "sans", "dans", "par", "sur", "est", "sont", "qui", "que", "dit", "dis", "moi", "plus", "peux", "explique", "donne", "faire", "avoir", "etre", "tout", "quoi", "comment", "pourquoi", "encore", "detail")
 
     private val pathologyFilterSql = """
@@ -106,8 +103,8 @@ class OfflineVaultReader {
         if (tokens.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Requête trop courte (min 3 lettres)."))
 
         runCatching {
-            driver.open(file.absolutePath, SQLITE_OPEN_READONLY).use { conn ->
-                val table = findFtsTable(conn) ?: error("Aucune table FTS trouvée dans ${file.name}")
+            AndroidSqliteAccess.open(file.absolutePath).use { database ->
+                val table = findFtsTable(database) ?: error("Aucune table de recherche trouvée dans ${file.name}")
                 val ftsAnd = tokens.joinToString(" AND ") { toFtsTerm(it) }
                 val ftsOr = tokens.joinToString(" OR ") { toFtsTerm(it) }
                 val nomAnd = "{ Nom } : ($ftsAnd)"
@@ -126,21 +123,19 @@ class OfflineVaultReader {
                 for (expr in listOf(nomAnd, nomOr, ftsAnd, ftsOr)) {
                     if (out.size >= limit) break
                     runCatching {
-                        conn.prepare(sqlNomPriority).use { st ->
-                            st.bindText(1, expr); st.bindText(2, cleanQ); st.bindText(3, "$cleanQ%"); st.bindLong(4, limit.toLong())
-                            collectRecords(st, out)
-                        }
+                        database.query(sqlNomPriority, listOf(expr, cleanQ, "$cleanQ%", limit.toString()))
+                            .forEach { collectRecord(it, out) }
                     }
                 }
 
                 if (out.isEmpty()) {
                     val sqlAny = """SELECT rowid AS _rid, * FROM "$table" WHERE "$table" MATCH ? ORDER BY bm25("$table") ASC LIMIT ?"""
                     runCatching {
-                        conn.prepare(sqlAny).use { st ->
-                            st.bindText(1, ftsAnd); st.bindLong(2, limit.toLong())
-                            collectRecords(st, out)
-                        }
+                        database.query(sqlAny, listOf(ftsAnd, limit.toString())).forEach { collectRecord(it, out) }
                     }
+                }
+                if (out.isEmpty()) {
+                    fallbackLikeSearch(database, table, tokens, limit, symptomsOnly = false).forEach { out.putIfAbsent(it.rowId, it) }
                 }
                 out.values.take(limit)
             }
@@ -155,11 +150,10 @@ class OfflineVaultReader {
         if (tokens.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Décris au moins un symptôme (min 3 lettres)."))
 
         runCatching {
-            driver.open(file.absolutePath, SQLITE_OPEN_READONLY).use { conn ->
-                val table = findFtsTable(conn) ?: error("Aucune table FTS trouvée dans ${file.name}")
+            AndroidSqliteAccess.open(file.absolutePath).use { database ->
+                val table = findFtsTable(database) ?: error("Aucune table de recherche trouvée dans ${file.name}")
                 val clinicalCols = "Symptome Signe_clinique Motif_consultation Manifestation Signe_pathognomonique Signe_diagnostic_specifique Anamnese_maladie Localisation_anatomique Terrain"
                 val out = linkedMapOf<Long, MedicalRecord>()
-
                 val colAnd = "{ $clinicalCols } : (${tokens.joinToString(" AND ") { toFtsTerm(it) }})"
                 val colOr = "{ $clinicalCols } : (${tokens.joinToString(" OR ") { toFtsTerm(it) }})"
                 val broadAnd = tokens.joinToString(" AND ") { toFtsTerm(it) }
@@ -177,12 +171,11 @@ class OfflineVaultReader {
                 for (expr in listOf(colAnd, broadAnd, colOr, broadOr)) {
                     if (out.size >= limit) break
                     runCatching {
-                        conn.prepare(sql).use { st ->
-                            st.bindText(1, expr)
-                            st.bindLong(2, limit.toLong())
-                            collectRecords(st, out)
-                        }
+                        database.query(sql, listOf(expr, limit.toString())).forEach { collectRecord(it, out) }
                     }
+                }
+                if (out.isEmpty()) {
+                    fallbackLikeSearch(database, table, tokens, limit, symptomsOnly = true).forEach { out.putIfAbsent(it.rowId, it) }
                 }
                 out.values.take(limit)
             }
@@ -192,45 +185,80 @@ class OfflineVaultReader {
     suspend fun searchDatabase(dbPath: String, userQuery: String, limit: Int = 4): Result<String> {
         val recs = searchDiseasesByName(dbPath, userQuery, limit).getOrElse { return Result.failure(it) }
         if (recs.isEmpty()) return Result.success("Aucun résultat dans ${File(dbPath).name}.")
-        return Result.success(recs.joinToString("\n\n---\n\n") { it.toDetailedMarkdown() })
+        return Result.success(recs.joinToString("\\n\\n---\\n\\n") { it.toDetailedMarkdown() })
     }
 
-    private fun collectRecords(stmt: SQLiteStatement, out: MutableMap<Long, MedicalRecord>) {
-        while (stmt.step()) {
-            var rowId = -1L
-            val map = linkedMapOf<String, String>()
-            for (i in 0 until stmt.getColumnCount()) {
-                val cName = stmt.getColumnName(i)
-                if (cName == "_rid") {
-                    if (!stmt.isNull(i)) rowId = stmt.getLong(i)
-                    continue
-                }
-                if (!stmt.isNull(i)) {
-                    val v = stmt.getText(i).trim()
-                    if (v.isNotBlank() && v.lowercase() !in setOf("none", "nan", "null", "n/a")) {
-                        map[cName] = v.take(1800)
-                    }
-                }
-            }
-            if (rowId >= 0 && rowId !in out && map.isNotEmpty()) {
-                out[rowId] = MedicalRecord(
-                    rowId = rowId,
-                    nom = map["Nom"].orEmpty().ifBlank { "Fiche #$rowId" },
-                    nature = map["Nature_element"].orEmpty(),
-                    cim10 = map["ID_CIM10"].orEmpty(),
-                    specialite = map["Specialite_medicale"].orEmpty(),
-                    fields = map
-                )
-            }
-        }
+    private fun findFtsTable(database: ReadOnlySqliteHandle): String? {
+        val tables = database.query("SELECT name, sql FROM sqlite_master WHERE type='table'")
+        return tables.firstOrNull {
+            val name = it["name"]?.toString().orEmpty()
+            val sql = it["sql"]?.toString().orEmpty()
+            "fts" in name.lowercase() || "using fts5" in sql.lowercase()
+        }?.get("name")?.toString()
+            ?: tables.firstOrNull { !it["name"].toString().startsWith("sqlite_") }
+                ?.get("name")?.toString()
     }
 
-    private fun findFtsTable(conn: SQLiteConnection): String? {
-        val tables = mutableListOf<Pair<String, String>>()
-        conn.prepare("SELECT name, sql FROM sqlite_master WHERE type='table'").use { stmt ->
-            while (stmt.step()) tables += (if (!stmt.isNull(0)) stmt.getText(0) else "") to (if (!stmt.isNull(1)) stmt.getText(1) else "")
+    private fun fallbackLikeSearch(
+        database: ReadOnlySqliteHandle,
+        table: String,
+        tokens: List<String>,
+        limit: Int,
+        symptomsOnly: Boolean
+    ): List<MedicalRecord> {
+        val safeTable = table.replace("\"", "\"\"")
+        val columns = database.query("PRAGMA table_info('$safeTable')")
+            .mapNotNull { it["name"]?.toString() }
+            .filter { it.isNotBlank() && it != "_rid" }
+        if (columns.isEmpty()) return emptyList()
+        val relevant = if (symptomsOnly) {
+            columns.filter { it in setOf("Symptome", "Signe_clinique", "Motif_consultation", "Manifestation", "Signe_pathognomonique", "Anamnese_maladie", "Localisation_anatomique", "Terrain") }
+                .ifEmpty { columns }
+        } else {
+            (listOf("Nom", "Nature_element", "ID_CIM10", "Specialite_medicale") + columns)
+                .distinct().filter { it in columns }
         }
-        return tables.firstOrNull { "fts" in it.first.lowercase() || "fts" in it.second.lowercase() }?.first
-            ?: tables.firstOrNull { !it.first.startsWith("sqlite_") }?.first
+        val clauses = relevant.map { "LOWER(COALESCE(CAST(\"$it\" AS TEXT),'')) LIKE ?" }
+        val where = clauses.joinToString(" OR ")
+        val tokenPatterns = tokens.map { "%${it.lowercase()}%" }
+        val pathology = if ("Nature_element" in columns) " AND ($pathologyFilterSql)" else ""
+        val sql = """
+            SELECT rowid AS _rid, * FROM "$safeTable"
+            WHERE ($where)$pathology
+            ORDER BY CASE WHEN LOWER(COALESCE("Nom",'')) = ? THEN 0
+                          WHEN LOWER(COALESCE("Nom",'')) LIKE ? THEN 1 ELSE 2 END,
+                     LENGTH(COALESCE("Nom",'')) ASC
+            LIMIT ?
+        """.trimIndent()
+        val parameters = tokenPatterns + listOf(tokens.first().lowercase(), "${tokens.first().lowercase()}%", limit.toString())
+        return runCatching {
+            database.query(sql, parameters).mapNotNull(::toMedicalRecord)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun collectRecord(row: Map<String, Any?>, out: MutableMap<Long, MedicalRecord>) {
+        val record = toMedicalRecord(row) ?: return
+        if (record.rowId !in out) out[record.rowId] = record
+    }
+
+    private fun toMedicalRecord(row: Map<String, Any?>): MedicalRecord? {
+        val rowId = (row["_rid"] as? Number)?.toLong() ?: row["_rid"]?.toString()?.toLongOrNull() ?: return null
+        val map = linkedMapOf<String, String>()
+        row.forEach { (name, value) ->
+            if (name == "_rid" || value == null) return@forEach
+            val text = value.toString().trim()
+            if (text.isNotBlank() && text.lowercase() !in setOf("none", "nan", "null", "n/a")) {
+                map[name] = text.take(1800)
+            }
+        }
+        if (map.isEmpty()) return null
+        return MedicalRecord(
+            rowId = rowId,
+            nom = map["Nom"].orEmpty().ifBlank { "Fiche #$rowId" },
+            nature = map["Nature_element"].orEmpty(),
+            cim10 = map["ID_CIM10"].orEmpty(),
+            specialite = map["Specialite_medicale"].orEmpty(),
+            fields = map
+        )
     }
 }
