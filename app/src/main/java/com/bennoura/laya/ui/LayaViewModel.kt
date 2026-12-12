@@ -844,80 +844,69 @@ $transcript"""
                 refreshCognitiveFlows()
             }
 
-            // La résolution itérative ne s'exécute que pour un énoncé factuel /
-            // conceptuel. Son résultat reste documentaire et non exécutable.
-            val knowledgeResolution = if (prefilterResult?.utteranceKind == UtteranceKind.FACTUAL_OR_CONCEPTUAL) {
-                withContext(Dispatchers.IO) {
+            // ROME / Lexique is resolved only after explicit skill activation/routing.
+            // The conversational prefilter above remains lightweight and never loads job records.
+            suspend fun resolveRomeKnowledgeContext(): String {
+                val result = withContext(Dispatchers.IO) {
                     c.cognitiveKnowledge.knowledgeResolver()?.let { resolver ->
                         runCatching { resolver.resolve(query, recentConceptKeys, Instant.now()) }.getOrNull()
                     }
-                }
-            } else null
-            val knowledgeBlock = knowledgeResolution?.takeIf { result ->
-                result.occupations.isNotEmpty() || result.plan.spatialAndQuantitativeConstraints.isNotEmpty()
-            }?.let { result ->
-                buildString {
-                    append("## Contexte documentaire ROME / Lexique\n")
-                    append("Objectif : ").append(result.plan.goalSummary.take(500)).append("\n")
-                    if (result.occupations.isNotEmpty()) {
-                        append("Métiers et compétences ROME (toutes DRAFT / NOT_RUN) :\n")
-                        result.occupations.take(6).forEach { occupation ->
-                            append("- ").append(occupation.romeCode).append(" — ")
-                                .append(occupation.concept.labels["fr"] ?: occupation.romeCode).append("\n")
-                            occupation.competencies.take(8).forEach { competency ->
-                                append("  - ").append(competency.name).append(" [")
-                                    .append(competency.approvalStatus.name).append(" / ")
-                                    .append(competency.validationTests.joinToString { it.outcome.name }).append("]\n")
+                } ?: return ""
+                val block = result.takeIf { resolved ->
+                    resolved.occupations.isNotEmpty() || resolved.plan.spatialAndQuantitativeConstraints.isNotEmpty()
+                }?.let { resolved ->
+                    buildString {
+                        append("## Contexte documentaire ROME / Lexique\\n")
+                        append("Objectif : ").append(resolved.plan.goalSummary.take(500)).append("\\n")
+                        if (resolved.occupations.isNotEmpty()) {
+                            append("Métiers et compétences ROME (toutes DRAFT / NOT_RUN) :\\n")
+                            resolved.occupations.take(6).forEach { occupation ->
+                                append("- ").append(occupation.romeCode).append(" — ")
+                                    .append(occupation.concept.labels["fr"] ?: occupation.romeCode).append("\\n")
+                                occupation.competencies.take(8).forEach { competency ->
+                                    append("  - ").append(competency.name).append(" [")
+                                        .append(competency.approvalStatus.name).append(" / ")
+                                        .append(competency.validationTests.joinToString { it.outcome.name }).append("]\\n")
+                                }
                             }
                         }
-                    }
-                    if (result.plan.steps.isNotEmpty()) {
-                        append("Étapes ordonnées :\n")
-                        result.plan.steps.take(8).forEach { step ->
-                            append(step.order).append(". ").append(step.title).append(" — ")
-                                .append(step.description.take(260)).append("\n")
+                        if (resolved.plan.steps.isNotEmpty()) {
+                            append("Étapes ordonnées :\\n")
+                            resolved.plan.steps.take(8).forEach { step ->
+                                append(step.order).append(". ").append(step.title).append(" — ")
+                                    .append(step.description.take(260)).append("\\n")
+                            }
                         }
-                    }
-                    if (result.plan.requiredToolsAndResources.isNotEmpty()) {
-                        append("Ressources / outils : ")
-                            .append(result.plan.requiredToolsAndResources.take(12).joinToString("; ")).append("\n")
-                    }
-                    if (result.plan.requiredKnowledge.isNotEmpty()) {
-                        append("Savoirs théoriques : ")
-                            .append(result.plan.requiredKnowledge.take(12).joinToString("; ")).append("\n")
-                    }
-                    if (result.plan.spatialAndQuantitativeConstraints.isNotEmpty()) {
-                        append("Primitives spatiales / quantitatives : ")
-                            .append(result.plan.spatialAndQuantitativeConstraints.take(12).joinToString("; ")).append("\n")
-                    }
-                    if (result.plan.safetyRisksAndPrecautions.isNotEmpty()) {
-                        append("Risques / précautions : ")
-                            .append(result.plan.safetyRisksAndPrecautions.take(12).joinToString("; ")).append("\n")
-                    }
-                    append("GUIDANCE_ONLY_UNAPPROVED — compétences DRAFT / NOT_RUN. Aucune exécution physique autorisée.")
-                }.take(8_000)
-            }.orEmpty()
-            if (knowledgeBlock.isNotBlank()) {
-                c.eventStream.record(
-                    CognitivePhase.OBSERVATION, "rome_guidance_context",
-                    "Contexte documentaire ROME/Lexique injecté",
-                    "métiers=${knowledgeResolution?.occupations?.size ?: 0}; caractères=${knowledgeBlock.length}; statut=GUIDANCE_ONLY_UNAPPROVED"
-                )
-                refreshCognitiveFlows()
+                        if (resolved.plan.requiredToolsAndResources.isNotEmpty()) append("Ressources / outils : ").append(resolved.plan.requiredToolsAndResources.take(12).joinToString("; ")).append("\\n")
+                        if (resolved.plan.requiredKnowledge.isNotEmpty()) append("Savoirs théoriques : ").append(resolved.plan.requiredKnowledge.take(12).joinToString("; ")).append("\\n")
+                        if (resolved.plan.spatialAndQuantitativeConstraints.isNotEmpty()) append("Primitives spatiales / quantitatives : ").append(resolved.plan.spatialAndQuantitativeConstraints.take(12).joinToString("; ")).append("\\n")
+                        if (resolved.plan.safetyRisksAndPrecautions.isNotEmpty()) append("Risques / précautions : ").append(resolved.plan.safetyRisksAndPrecautions.take(12).joinToString("; ")).append("\\n")
+                        append("GUIDANCE_ONLY_UNAPPROVED — compétences DRAFT / NOT_RUN. Aucune exécution physique autorisée.")
+                    }.take(8_000)
+                }.orEmpty()
+                if (block.isNotBlank()) {
+                    c.eventStream.record(CognitivePhase.OBSERVATION, "rome_guidance_context", "Contexte documentaire ROME/Lexique injecté",
+                        "métiers=${result.occupations.size}; caractères=${block.length}; statut=GUIDANCE_ONLY_UNAPPROVED")
+                    refreshCognitiveFlows()
+                }
+                return block
             }
+            var knowledgeBlock = ""
+            if (curSkill?.id == "rome_guidance") knowledgeBlock = resolveRomeKnowledgeContext()
 
             if (curSkill != null) {
+                val skillEffectivePrompt = if (knowledgeBlock.isNotBlank()) "$effectivePrompt\n\n$knowledgeBlock" else effectivePrompt
                 val lastBot = _chat.value.lastOrNull { !it.isUser }
                 val isCoderQ = curSkill.id == "polyglot_coder" && (lastBot?.title?.contains("Cadrage requis", true) == true || lastBot?.body?.contains("Avant de coder, réponds", true) == true)
                 if (lastBot != null && !isCoderQ && !curSkill.isDynamic && curSkill.id != "elephant_goldfish" && history.isNotEmpty()) {
                     _progressText.value = "Suite (${curSkill.name})..."
-                    val res = c.aiRouter.generate(effectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", if (forceLocal) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY, allowLocalFallback = forceLocal || c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = !forceLocal && _webSearchEnabled.value)
+                    val res = c.aiRouter.generate(skillEffectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", if (forceLocal) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY, allowLocalFallback = forceLocal || c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = !forceLocal && _webSearchEnabled.value)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
                     res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, pipelineSteps = turnSteps())).takeLast(40) }; if (autoSpeakReply && !_isLocalHandsFreeVoice.value) c.robotBody.speech.speak(r.text.take(900)) }
                         .onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur (${curSkill.name})", e.message ?: "Échec IA", pipelineSteps = turnSteps())).takeLast(40) } }
                 } else {
                     _progressText.value = "Exécution : ${curSkill.name}..."
-                    val res = c.skillRegistry.executeSkillById(curSkill.id, effectivePrompt, c.skillContext)
+                    val res = c.skillRegistry.executeSkillById(curSkill.id, skillEffectivePrompt, c.skillContext)
                     if (curSkill.id == "memory_save") refreshMemoryTraces()
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
                     val reply = when (res) { is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty(), pipelineSteps = turnSteps()); is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}", pipelineSteps = turnSteps()); is SkillResult.Error -> ChatEntry(false, "Erreur (${curSkill.name})", res.message, pipelineSteps = turnSteps()) }
@@ -997,13 +986,15 @@ $transcript"""
                         }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec", pipelineSteps = turnSteps())).takeLast(40) } }
                         _progressText.value = null
                     } else if (decision?.skillId != null) {
+                        if (decision.skillId == "rome_guidance") knowledgeBlock = resolveRomeKnowledgeContext()
+                        val routedArg = if (knowledgeBlock.isNotBlank()) "${decision.cleanArg ?: query}\n\n$knowledgeBlock" else decision.cleanArg ?: query
                         _progressText.value = "Skill routé → ${decision.skillId}..."
                         // Boucle d'auto-correction : en cas d'échec, le
                         // cerveau réajuste l'argument ou change d'outil
                         // APPROVED (budget dynamique, capacité matérielle).
                         val outcome = c.selfCorrection.executeSkill(
                             decision.skillId,
-                            decision.cleanArg ?: query,
+                            routedArg,
                             execute = { id, arg -> c.skillRegistry.executeSkillById(id, arg, c.skillContext) },
                             approvedAlternates = routable.map { it.id }.filter { it != decision.skillId }
                         )
