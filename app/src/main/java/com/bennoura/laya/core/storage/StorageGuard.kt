@@ -75,6 +75,7 @@ class StorageGuard(context: Context) {
                 "Temp",
                 "System",
                 "System/prompts",
+                "Logs",
                 "Sandbox",
                 "Sandbox/Staging"
             ).forEach { File(base, it).mkdirs() }
@@ -92,6 +93,10 @@ class StorageGuard(context: Context) {
 
     /** Espace Système : paramètres non secrets + journaux. */
     val systemDir: File get() = dir("System")
+
+    /** Journal système unique de session : réécrit à chaque démarrage. */
+    val logsDir: File get() = dir("Logs")
+    val systemSessionLogFile: File get() = File(logsDir, "system_session.log")
 
     /** Espace Sandbox : exécution isolée des compétences / workflows dynamiques. */
     val sandboxDir: File get() = dir("Sandbox")
