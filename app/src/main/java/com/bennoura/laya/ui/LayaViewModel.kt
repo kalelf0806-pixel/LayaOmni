@@ -33,6 +33,8 @@ import com.bennoura.laya.skills.nativeimpl.MatlabCalcNativeSkill
 import com.bennoura.laya.skills.core.StagedSkill
 import com.bennoura.laya.skills.science.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.flow.*
 import java.io.File
@@ -128,7 +130,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val hwReport: StateFlow<HardwareReport> = _hwReport.asStateFlow()
     private val _folderStats = MutableStateFlow<List<FolderStats>>(emptyList())
     val folderStats: StateFlow<List<FolderStats>> = _folderStats.asStateFlow()
-    private var activeArchiveId: String? = null
+    @Volatile private var activeArchiveId: String? = null
+    private val archiveMutex = Mutex()
+    private val deletedArchiveIds = mutableSetOf<String>()
     private val _chat = MutableStateFlow<List<ChatEntry>>(emptyList())
     val chat: StateFlow<List<ChatEntry>> = _chat.asStateFlow()
     private val _pendingAttachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
@@ -308,26 +312,28 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         val granted = checkAllFilesAccess()
         val changed = granted != _hasAllFilesAccess.value
         _hasAllFilesAccess.value = granted
-        // Bascule Room RAM → disque dès que la permission est accordée,
-        // sans tuer ni relancer l'application.
-        val roomSwitched = granted && c.switchDatabaseToDiskIfReady()
-        if (roomSwitched) _dbVersion.value += 1
+        // La bascule RAM → disque est suspendue : les archives en RAM sont
+        // copiées avant fermeture de l'ancienne base, sans bloquer le thread UI.
         if (granted) {
-            viewModelScope.launch(Dispatchers.IO) { c.cognitiveKnowledge.refresh() }
-            c.vault.importLegacySecretsIfPresent()
-            _execMode.value = c.vault.getExecutionMode()
-            _themeMode.value = c.vault.getThemeMode()
-            _llmConfig.value = c.vault.getLocalLlmConfig()
-            _pinnedSkillIds.value = c.vault.getPinnedSkillIds()
-            _orchestratorModelId.value = c.vault.getOrchestratorModelId()
-            _ttsVoiceName.value = c.vault.getTtsVoiceName()
-            c.vault.setMemoryEnabled(true)
-            _memoryEnabled.value = true
-            refreshMemoryTraces()
-            refreshStagedSkills()
-            viewModelScope.launch { c.backupRestore.restoreIfNeeded(); c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills() }
-            if (changed) { c.vault.persistNonSecretSettings(); _statusMessage.value = "Accès fichiers activé : Download/LayaOmni/ & Gemma 4 prêts !" + if (roomSwitched) " Base Room basculée sur disque." else "" }
-            else if (roomSwitched) { _statusMessage.value = "Base Room basculée sur disque : Download/LayaOmni/Memoire/laya_unified.db" }
+            viewModelScope.launch {
+                val roomSwitched = withContext(Dispatchers.IO) { c.switchDatabaseToDiskIfReady() }
+                if (roomSwitched) _dbVersion.value += 1
+                viewModelScope.launch(Dispatchers.IO) { c.cognitiveKnowledge.refresh() }
+                c.vault.importLegacySecretsIfPresent()
+                _execMode.value = c.vault.getExecutionMode()
+                _themeMode.value = c.vault.getThemeMode()
+                _llmConfig.value = c.vault.getLocalLlmConfig()
+                _pinnedSkillIds.value = c.vault.getPinnedSkillIds()
+                _orchestratorModelId.value = c.vault.getOrchestratorModelId()
+                _ttsVoiceName.value = c.vault.getTtsVoiceName()
+                c.vault.setMemoryEnabled(true)
+                _memoryEnabled.value = true
+                refreshMemoryTraces()
+                refreshStagedSkills()
+                viewModelScope.launch { c.backupRestore.restoreIfNeeded(); c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills() }
+                if (changed) { c.vault.persistNonSecretSettings(); _statusMessage.value = "Accès fichiers activé : Download/LayaOmni/ & Gemma 4 prêts !" + if (roomSwitched) " Base Room basculée sur disque." else "" }
+                else if (roomSwitched) { _statusMessage.value = "Base Room basculée sur disque : Download/LayaOmni/Memoire/laya_unified.db" }
+            }
         }
         _hwReport.value = c.hardwareProfiler.inspect()
         viewModelScope.launch(Dispatchers.IO) { _folderStats.value = c.storageGuard.inspectSubfolders() }
@@ -446,12 +452,18 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 
     fun deleteArchivedConversation(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val archive = savedChats.value.firstOrNull { it.id == id }
-            archive?.let { File(it.filePath).delete() }
-            c.db.savedChatDao().deleteById(id)
-            if (activeArchiveId == id) activeArchiveId = null
-            _folderStats.value = c.storageGuard.inspectSubfolders()
-            _statusMessage.value = "Archive supprimée."
+            archiveMutex.withLock {
+                deletedArchiveIds.add(id)
+                val dao = c.db.savedChatDao()
+                val archive = dao.getById(id)
+                archive?.filePath?.takeIf { it.isNotBlank() }?.let { path ->
+                    runCatching { File(path).delete() }
+                }
+                dao.deleteById(id)
+                if (activeArchiveId == id) activeArchiveId = null
+                _folderStats.value = c.storageGuard.inspectSubfolders()
+                _statusMessage.value = "Archive supprimée."
+            }
         }
     }
 
@@ -565,16 +577,32 @@ $transcript"""
         if (msgs.isEmpty()) return
         val id = activeArchiveId ?: UUID.randomUUID().toString().take(12).also { activeArchiveId = it }
         val title = msgs.firstOrNull { it.isUser }?.body?.lineSequence()?.firstOrNull()?.take(50)?.ifBlank { "Discussion" } ?: "Discussion"
-        val md = msgs.joinToString("\n\n") { "### ${it.title}\n${it.body}" }
+        val md = msgs.joinToString("\\n\\n") { "### ${it.title}\\n${it.body}" }
         viewModelScope.launch(Dispatchers.IO) {
-            val file = File(c.storageGuard.chatDir, "chat_${id}.md")
-            runCatching {
-                file.writeText("# ${title}\n\n${md}\n", Charsets.UTF_8)
-                c.db.savedChatDao().upsert(SavedChatEntity(id, title, md, file.absolutePath))
-                _folderStats.value = c.storageGuard.inspectSubfolders()
-            }.onFailure { _statusMessage.value = "Erreur archivage : ${it.message}" }
+            archiveMutex.withLock {
+                if (id in deletedArchiveIds) return@withLock
+                runCatching {
+                    val dao = c.db.savedChatDao()
+                    val previous = dao.getById(id)
+                    val sameContent = previous?.title == title && previous.markdownBody == md
+                    val existingFile = previous?.filePath?.takeIf { it.isNotBlank() }?.let(::File)
+                    val needsFile = c.storageGuard.isStorageReady && (existingFile == null || !existingFile.exists())
+                    if (sameContent && !needsFile) return@runCatching
+                    val savedAt = if (sameContent) previous!!.savedAt else System.currentTimeMillis()
+                    // Room est la source de vérité : l'archive reste disponible
+                    // même si le stockage partagé n'est pas encore autorisé.
+                    dao.upsert(SavedChatEntity(id, title, md, previous?.filePath.orEmpty(), savedAt))
+                    if (c.storageGuard.isStorageReady) {
+                        val file = File(c.storageGuard.chatDir, "chat_${id}.md")
+                        file.writeText("# ${title}\\n\\n${md}\\n", Charsets.UTF_8)
+                        dao.upsert(SavedChatEntity(id, title, md, file.absolutePath, savedAt))
+                        _folderStats.value = c.storageGuard.inspectSubfolders()
+                    }
+                }.onFailure { _statusMessage.value = "Erreur archivage : ${it.message}" }
+            }
         }
     }
+
     fun createCameraTempUri(context: Context): Uri? = runCatching {
         val f = ephemeralFileFor("camera_${System.currentTimeMillis() / 1000}.jpg")
         pendingCameraFile = f
