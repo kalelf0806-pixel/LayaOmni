@@ -221,7 +221,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                         Text("+ Nouvelle discussion")
                     }
                     OutlinedButton(onClick = { showToolsModal = true; scope.launch { drawerState.close() } }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Outils (${allSkills.size})")
+                        Text(stringResource(R.string.assistant_tools, allSkills.size))
                     }
                     HorizontalDivider()
                     Text("Discussions", style = MaterialTheme.typography.titleMedium)
