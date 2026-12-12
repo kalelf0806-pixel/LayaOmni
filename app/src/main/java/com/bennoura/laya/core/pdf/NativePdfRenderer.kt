@@ -28,6 +28,7 @@ sealed interface PdfBlock {
     data class Paragraph(val text: String, val boldPrefix: String = "") : PdfBlock
     data class Bullet(val lead: String, val detail: String) : PdfBlock
     data class ExpHeader(val role: String, val company: String, val period: String) : PdfBlock
+    data class Table(val headers: List<String>, val rows: List<List<String>>) : PdfBlock
 }
 
 class NativePdfRenderer(context: Context) {
@@ -69,9 +70,9 @@ class NativePdfRenderer(context: Context) {
 
                         val leftW = (contentW * 0.66f).toInt()
                         val rightW = contentW - leftW - 8
-                        val lTitle = staticLayout(blk.leftTitle, titleP, leftW)
-                        val lHead = if (blk.leftHeadline.isNotBlank()) staticLayout(blk.leftHeadline, headP, leftW) else null
-                        val lSub = staticLayout(blk.leftSub, subP, leftW)
+                        val lTitle = staticLayout(markdownBoldToSpan(latexToUnicode(blk.leftTitle)), titleP, leftW)
+                        val lHead = if (blk.leftHeadline.isNotBlank()) staticLayout(markdownBoldToSpan(latexToUnicode(blk.leftHeadline)), headP, leftW) else null
+                        val lSub = staticLayout(markdownBoldToSpan(latexToUnicode(blk.leftSub)), subP, leftW)
                         val rBadge = staticLayout(blk.rightBadge, badgeP, rightW, Layout.Alignment.ALIGN_OPPOSITE)
                         val rSub = staticLayout(blk.rightSub, subP, rightW, Layout.Alignment.ALIGN_OPPOSITE)
 
@@ -91,14 +92,14 @@ class NativePdfRenderer(context: Context) {
                     }
                     is PdfBlock.Section -> {
                         val secP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.02f; color = navy; textSize = 9.8f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
-                        val l = staticLayout(blk.title, secP, contentW)
+                        val l = staticLayout(markdownBoldToSpan(latexToUnicode(blk.title)), secP, contentW)
                         nextPageIfNeeded(l.height + 14f)
                         y += 5f; drawLayout(page.canvas, l, marginX, y); y += l.height + 2f
                         page.canvas.drawLine(marginX, y, pageW - marginX, y, linePaint); y += 5f
                     }
                     is PdfBlock.HighlightBox -> {
                         val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = navy; textSize = 10.2f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
-                        val l = staticLayout(blk.text, p, contentW - 14)
+                        val l = staticLayout(markdownBoldToSpan(latexToUnicode(blk.text)), p, contentW - 14)
                         nextPageIfNeeded(l.height + 14f)
                         page.canvas.drawRect(marginX, y, pageW - marginX, y + l.height + 10f, boxPaint)
                         drawLayout(page.canvas, l, marginX + 7f, y + 5f); y += l.height + 16f
@@ -107,12 +108,12 @@ class NativePdfRenderer(context: Context) {
                         val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = dark; textSize = 9.3f }
                         val pRight = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = slate; textSize = 8.6f }
                         val leftStr = SpannableStringBuilder().apply {
-                            append(blk.role)
+                            append(latexToUnicode(blk.role))
                             setSpan(StyleSpan(Typeface.BOLD), 0, blk.role.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            if (blk.company.isNotBlank()) append("  |  ${blk.company}")
+                            if (blk.company.isNotBlank()) append("  |  ${latexToUnicode(blk.company)}")
                         }
                         val lLeft = staticLayout(leftStr, p, (contentW * 0.72f).toInt())
-                        val lRight = staticLayout(blk.period, pRight, (contentW * 0.27f).toInt(), Layout.Alignment.ALIGN_OPPOSITE)
+                        val lRight = staticLayout(latexToUnicode(blk.period), pRight, (contentW * 0.27f).toInt(), Layout.Alignment.ALIGN_OPPOSITE)
                         val h = maxOf(lLeft.height, lRight.height)
                         nextPageIfNeeded(h + 8f)
                         drawLayout(page.canvas, lLeft, marginX, y)
@@ -122,10 +123,10 @@ class NativePdfRenderer(context: Context) {
                         val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = dark; textSize = 9.2f }
                         val span = SpannableStringBuilder("• ").apply {
                             if (blk.lead.isNotBlank()) {
-                                val start = length; append("${blk.lead.trimEnd(':', ' ')} : ")
+                                val start = length; append(markdownBoldToSpan(latexToUnicode("${blk.lead.trimEnd(':', ' ')} : ")))
                                 setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             }
-                            append(blk.detail)
+                            append(markdownBoldToSpan(latexToUnicode(blk.detail)))
                         }
                         val l = staticLayout(span, p, contentW - 10)
                         nextPageIfNeeded(l.height + 3f); drawLayout(page.canvas, l, marginX + 6f, y); y += l.height + 2.5f
@@ -137,7 +138,7 @@ class NativePdfRenderer(context: Context) {
                                 append(blk.boldPrefix)
                                 setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             }
-                            append(markdownBoldToSpan(blk.text))
+                            append(markdownBoldToSpan(latexToUnicode(blk.text)))
                         }
                         val l = staticLayout(span, p, contentW)
                         nextPageIfNeeded(l.height + 6f); drawLayout(page.canvas, l, marginX, y); y += l.height + 6f
