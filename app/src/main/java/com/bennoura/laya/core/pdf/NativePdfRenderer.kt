@@ -184,7 +184,8 @@ class NativePdfRenderer(context: Context) {
                         }
                         val headerLayouts = makeLayouts(blk.headers, headerPaint)
                         val headerHeight = rowHeight(headerLayouts)
-                        nextPageIfNeeded(headerHeight)
+                        val firstRowHeight = blk.rows.firstOrNull()?.let { rowHeight(makeLayouts(it, bodyPaint)) } ?: 0f
+                        nextPageIfNeeded(headerHeight + firstRowHeight)
                         drawRow(headerLayouts, true)
                         blk.rows.forEach { cells ->
                             val layouts = makeLayouts(cells, bodyPaint)
