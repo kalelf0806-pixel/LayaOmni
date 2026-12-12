@@ -13,24 +13,26 @@ internal object SavedChatArchiveCodec {
             "### $title\n${escapeBody(entry.body)}"
         }
 
-    fun decode(markdownBody: String): List<ChatEntry> =
-        markdownBody
+    fun decode(markdownBody: String): List<ChatEntry> {
+        val blocks = markdownBody
             .split(Regex("(?=^### )", RegexOption.MULTILINE))
             .map { it.trimStart('\n', '\r') }
             .filter { it.isNotBlank() }
-            .map { block ->
-                val newline = block.indexOf('\n')
-                val header = (if (newline >= 0) block.substring(0, newline) else block)
-                    .removePrefix("### ")
-                    .trim()
-                val rawBody = if (newline >= 0) block.substring(newline + 1).removePrefix("\n") else ""
-                val body = rawBody.removeSuffix("\n\n")
-                ChatEntry(
-                    isUser = header.startsWith("Toi"),
-                    title = header,
-                    body = unescapeBody(body)
-                )
-            }
+        return blocks.mapIndexed { index, block ->
+            val newline = block.indexOf('\n')
+            val header = (if (newline >= 0) block.substring(0, newline) else block)
+                .removePrefix("### ")
+                .trim()
+            val rawBody = if (newline >= 0) block.substring(newline + 1).removePrefix("\n") else ""
+            // Only non-final blocks carry the two-newline message separator.
+            val body = if (index < blocks.lastIndex) rawBody.removeSuffix("\n\n") else rawBody
+            ChatEntry(
+                isUser = header.startsWith("Toi"),
+                title = header,
+                body = unescapeBody(body)
+            )
+        }
+    }
 
     private fun escapeBody(body: String): String =
         body.replace("\\", "\\\\").replace("\n### ", "\n\\### ")
