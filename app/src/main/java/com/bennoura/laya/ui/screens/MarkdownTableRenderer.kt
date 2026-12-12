@@ -109,6 +109,7 @@ fun MarkdownMessageContent(
     }
 }
 
+@Suppress("DEPRECATION")
 @Composable
 fun MarkdownCodeCard(language: String, source: String, modifier: Modifier = Modifier) {
     val clipboard = LocalClipboardManager.current
@@ -382,7 +383,7 @@ private fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
                     val checklistLine = lines[index++].trim()
                     val isChecked = checklistLine.startsWith("- [x]", true)
                     val label = checklistLine.removePrefix("- [ ]").removePrefix("- [x]").removePrefix("- [X]").trim()
-                    items += label to isChecked
+                    items.add(label to isChecked)
                 }
                 blocks += MarkdownBlock.Checklist(items)
             }
@@ -426,7 +427,10 @@ private fun parseMarkdownCells(line: String): List<String> =
 private fun parseMermaidNodes(source: String): List<String> {
     val nodePattern = Regex("""([A-Za-z0-9_]+)\s*(?:\[([^]]+)]|\(([^)]+)\)|\{([^}]+)})?""")
     val nodes = linkedMapOf<String, String>()
-    source.lines().filterNot { it.trim().startsWith("flowchart") || it.trim().startsWith("graph") || it.trim().startsWith("%%") }
+    source.lines().filterNot {
+        it.trim().startsWith("flowchart") || it.trim().startsWith("graph") ||
+            it.trim().startsWith("%%") || it.trim().startsWith("direction")
+    }
         .forEach { line ->
             nodePattern.findAll(line).forEach { match ->
                 val id = match.groupValues[1]
