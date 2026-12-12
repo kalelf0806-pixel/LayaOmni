@@ -189,6 +189,29 @@ class NativePdfRenderer(context: Context) {
         extracted.toString().replace(Regex("\n{3,}"), "\n\n").trim().take(maxChars)
     }
 
+    private fun latexToUnicode(source: String): String {
+        var result = source.replace("$", "")
+        val replacements = linkedMapOf(
+            "\\Delta" to "Δ", "\\delta" to "δ",
+            "\\Nu" to "Ν", "\\nu" to "ν",
+            "\\Alpha" to "Α", "\\alpha" to "α",
+            "\\Beta" to "Β", "\\beta" to "β",
+            "\\Gamma" to "Γ", "\\gamma" to "γ",
+            "\\Theta" to "Θ", "\\theta" to "θ",
+            "\\Lambda" to "Λ", "\\lambda" to "λ",
+            "\\Pi" to "Π", "\\pi" to "π",
+            "\\Sigma" to "Σ", "\\sigma" to "σ",
+            "\\Omega" to "Ω", "\\omega" to "ω",
+            "\\times" to "×", "\\cdot" to "·",
+            "\\pm" to "±", "\\leq" to "≤",
+            "\\geq" to "≥", "\\neq" to "≠",
+            "\\approx" to "≈"
+        )
+        replacements.forEach { (latex, unicode) -> result = result.replace(latex, unicode) }
+        result = Regex("\\\\(?:mathrm|text|mathbf)\\{([^}]*)\\}").replace(result, "$1")
+        return result.replace(Regex("\\s+"), " ").trim()
+    }
+
     private fun markdownBoldToSpan(s: String): CharSequence {
         val sb = SpannableStringBuilder(); var idx = 0
         for (m in Regex("""\*\*(.+?)\*\*""").findAll(s)) {
