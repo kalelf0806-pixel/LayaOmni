@@ -3,6 +3,7 @@ package com.bennoura.laya.core.ai
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -25,10 +26,10 @@ internal object WebSearchEngine {
 
     internal fun buildTavilyRequest(query: String, apiKey: String): Request {
         val payload = kotlinx.serialization.json.buildJsonObject {
-            put("query", query.trim())
-            put("search_depth", "basic")
-            put("max_results", 4)
-            put("include_answer", true)
+            put("query", JsonPrimitive(query.trim()))
+            put("search_depth", JsonPrimitive("basic"))
+            put("max_results", JsonPrimitive(4))
+            put("include_answer", JsonPrimitive(true))
         }.toString()
         return Request.Builder()
             .url(TAVILY_URL)
