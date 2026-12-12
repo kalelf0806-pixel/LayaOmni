@@ -592,7 +592,7 @@ $transcript"""
                     val existingFile = previous?.filePath?.takeIf { it.isNotBlank() }?.let(::File)
                     val needsFile = c.storageGuard.isStorageReady && (existingFile == null || !existingFile.exists())
                     if (sameContent && !needsFile) return@runCatching
-                    val savedAt = if (sameContent) previous!!.savedAt else System.currentTimeMillis()
+                    val savedAt = if (sameContent) previous.savedAt else System.currentTimeMillis()
                     // Room est la source de vérité : l'archive reste disponible
                     // même si le stockage partagé n'est pas encore autorisé.
                     c.upsertSavedChat(SavedChatEntity(id, title, md, previous?.filePath.orEmpty(), savedAt))
