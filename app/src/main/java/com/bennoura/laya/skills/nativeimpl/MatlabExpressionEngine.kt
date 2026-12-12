@@ -35,11 +35,11 @@ object MatlabExpressionEngine {
     }
 
     fun toMarkdown(v:Value):String=when(v){
-        is Scalar->"**Résultat :** \${fmt(v.value)}"
+        is Scalar->"**Résultat :** ${fmt(v.value)}"
         is Matrix->buildString{
-            append("| ").append((1..v.columnCount).joinToString(" | "){"C$it"}).append(" |\\n")
-            append("| ").append((1..v.columnCount).joinToString(" | "){"---"}).append(" |\\n")
-            v.rows.forEach{append("| ").append(it.joinToString(" | "){fmt(it)}).append(" |\\n")}
+            append("| ").append((1..v.columnCount).joinToString(" | "){"C$it"}).append(" |\n")
+            append("| ").append((1..v.columnCount).joinToString(" | "){"---"}).append(" |\n")
+            v.rows.forEach{append("| ").append(it.joinToString(" | "){fmt(it)}).append(" |\n")}
         }.trimEnd()
     }
     private fun fmt(x:Double)=if(abs(x)<1e-12)"0" else String.format(Locale.US,"%.8g",x)
@@ -78,7 +78,7 @@ object MatlabExpressionEngine {
         var p=0;private fun peek()=t[p];private fun take()=t[p++]
         private fun accept(k:K,s:String?=null)=if(peek().k==k&&(s==null||peek().s==s)){p++;true}else false
         private fun need(k:K,msg:String){require(accept(k)){msg}}
-        fun parse():Value{val v=expr(0);require(peek().k==K.END){"Jeton inattendu : \${peek().s}"};return v}
+        fun parse():Value{val v=expr(0);require(peek().k==K.END){"Jeton inattendu : ${peek().s}"};return v}
         private fun expr(min:Int):Value{
             var a=prefix()
             while(true){
@@ -100,7 +100,7 @@ object MatlabExpressionEngine {
                 if(name.equals("pi",true))return Scalar(PI);if(name=="e")return Scalar(E)
                 if(accept(K.LP)){val args=mutableListOf<Value>();if(!accept(K.RP)){args+=expr(0);while(accept(K.COMMA))args+=expr(0);need(K.RP,"Parenthèse manquante après $name.")};return function(name.lowercase(),args)}
                 return vars[name]?:error("Variable inconnue : $name")
-            };error("Expression attendue près de '\${peek().s}'.")
+            };error("Expression attendue près de '${peek().s}'.")
         }
         private fun matrixLiteral():Value{
             val rows=mutableListOf<List<Double>>();var row=mutableListOf<Double>()
