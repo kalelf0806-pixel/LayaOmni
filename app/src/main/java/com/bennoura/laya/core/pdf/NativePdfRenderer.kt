@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.Writer
 
 sealed interface PdfBlock {
     data class Header(val leftTitle: String, val leftHeadline: String, val leftSub: String, val rightBadge: String, val rightSub: String) : PdfBlock
@@ -167,8 +168,24 @@ class NativePdfRenderer(context: Context) {
         return renderBlocksToPdf(blocks, outputFile)
     }
 
-    suspend fun extractTextFromPdfStream(stream: InputStream): String = withContext(Dispatchers.IO) {
-        PDDocument.load(stream).use { doc -> PDFTextStripper().getText(doc) }.replace(Regex("\n{3,}"), "\n\n").trim()
+    suspend fun extractTextFromPdfStream(
+        stream: InputStream,
+        maxChars: Int = Int.MAX_VALUE
+    ): String = withContext(Dispatchers.IO) {
+        require(maxChars >= 0) { "Budget PDF négatif." }
+        val extracted = StringBuilder(minOf(maxChars, 16_384))
+        val boundedWriter = object : Writer() {
+            override fun write(buffer: CharArray, offset: Int, length: Int) {
+                val remaining = (maxChars - extracted.length).coerceAtLeast(0)
+                if (remaining > 0) extracted.append(buffer, offset, minOf(length, remaining))
+            }
+            override fun flush() = Unit
+            override fun close() = Unit
+        }
+        PDDocument.load(stream).use { document ->
+            PDFTextStripper().writeText(document, boundedWriter)
+        }
+        extracted.toString().replace(Regex("\n{3,}"), "\n\n").trim().take(maxChars)
     }
 
     private fun markdownBoldToSpan(s: String): CharSequence {

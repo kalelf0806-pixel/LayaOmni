@@ -664,7 +664,7 @@ $transcript"""
                 runCatching {
                     val att = when {
                         mime == "application/pdf" || name.endsWith(".pdf", true) -> {
-                            val extracted = cr.openInputStream(uri)?.use { c.pdfRenderer.extractTextFromPdfStream(it) }.orEmpty().take(remainingTextBudget)
+                            val extracted = cr.openInputStream(uri)?.use { c.pdfRenderer.extractTextFromPdfStream(it, remainingTextBudget) }.orEmpty()
                             remainingTextBudget = (remainingTextBudget - extracted.length).coerceAtLeast(0)
                             PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = extracted)
                         }
