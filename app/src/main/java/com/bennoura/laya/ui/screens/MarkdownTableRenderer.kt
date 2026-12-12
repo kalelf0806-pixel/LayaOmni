@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -184,8 +183,8 @@ private fun MarkdownCallout(kind: CalloutKind, text: String, textStyle: TextStyl
         shape = RoundedCornerShape(10.dp),
         color = accent.copy(alpha = 0.10f)
     ) {
-        Row(verticalAlignment = Alignment.Stretch) {
-            Box(Modifier.width(4.dp).fillMaxHeight().background(accent))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(4.dp).height(56.dp).background(accent))
             Column(Modifier.weight(1f).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(icon, null, tint = accent, modifier = Modifier.size(17.dp))
