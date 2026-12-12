@@ -366,24 +366,28 @@ fun AssistantScreen(vm: LayaViewModel) {
                                         textStyle = MaterialTheme.typography.bodyMedium
                                     )
                                     is MsgPart.Code -> {
-                                        var collapsed by remember { mutableStateOf(false) }
-                                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                            Row(
-                                                Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(part.lang.ifBlank { "Code" }.uppercase(), style = MaterialTheme.typography.labelMedium)
-                                                Row {
-                                                    IconButton(onClick = { vm.saveCodeBlock(part.lang, part.code) }, modifier = Modifier.size(32.dp)) {
-                                                        Icon(Icons.Default.Download, stringResource(R.string.assistant_code_save), Modifier.size(18.dp))
-                                                    }
-                                                    IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(32.dp)) {
-                                                        Icon(if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp))
+                                        if (part.lang.equals("mermaid", ignoreCase = true)) {
+                                            MarkdownMermaidDiagram(part.code)
+                                        } else {
+                                            var collapsed by remember { mutableStateOf(false) }
+                                            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                                Row(
+                                                    Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(part.lang.ifBlank { "Code" }.uppercase(), style = MaterialTheme.typography.labelMedium)
+                                                    Row {
+                                                        IconButton(onClick = { vm.saveCodeBlock(part.lang, part.code) }, modifier = Modifier.size(32.dp)) {
+                                                            Icon(Icons.Default.Download, stringResource(R.string.assistant_code_save), Modifier.size(18.dp))
+                                                        }
+                                                        IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(32.dp)) {
+                                                            Icon(if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp))
+                                                        }
                                                     }
                                                 }
+                                                if (!collapsed) MarkdownCodeCard(part.lang, part.code)
                                             }
-                                            if (!collapsed) MarkdownCodeCard(part.lang, part.code)
                                         }
                                     }
                                 }
