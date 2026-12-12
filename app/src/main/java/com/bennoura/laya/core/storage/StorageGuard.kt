@@ -18,8 +18,8 @@ data class FolderStats(val name: String, val path: String, val fileCount: Int, v
  * ni `cacheDir` pour les données de l'app). Les seules exceptions, imposées
  * par Android et hors de ce fichier, sont le Keystore + les SharedPreferences
  * chiffrées du coffre (stockage privé sécurisé du système, pas des fichiers
- * utilisateur) et `filesDir/crash_boot.txt` (diagnostic de crash précoce,
- * demandé explicitement).
+ * utilisateur). Les diagnostics de session sont écrits dans `Logs/system_session.log`
+ * uniquement lorsque l'accès au stockage partagé est accordé.
  *
  * TANT QUE `MANAGE_EXTERNAL_STORAGE` N'EST PAS ACCORDÉE :
  * - [isStorageReady] vaut false ;
@@ -33,7 +33,7 @@ data class FolderStats(val name: String, val path: String, val fileCount: Int, v
  *
  * Trois espaces, trois rôles, aucun mélange :
  * - SYSTÈME   : `LayaOmni/System/` — paramètres non secrets
- *   (`laya_settings.json`, `prompts/`) et journaux (`laya_debug.log`).
+ *   (`laya_settings.json`, `prompts/`). Les diagnostics sont dans `LayaOmni/Logs/`.
  * - SANDBOX   : `LayaOmni/Sandbox/` — zone isolée d'exécution des
  *   compétences / workflows générés dynamiquement. `Sandbox/Staging/` est
  *   la zone de quarantaine (Étape 3) : rien n'y est exécuté en production
