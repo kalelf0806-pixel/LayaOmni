@@ -61,7 +61,7 @@ class LayaApplication : Application() {
         val storage = runCatching { StatFs(root.absolutePath) }.getOrNull()
         val storageReady = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
         val packageInfo = packageManager.getPackageInfo(packageName, 0)
-        val version = if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode.toString() else packageInfo.versionCode.toString()
+        val version = packageInfo.longVersionCode.toString()
         val sqliteFiles = runCatching {
             if (root.exists()) root.walkTopDown().filter { it.isFile && it.extension.equals("db", true) }
                 .map { "${it.relativeTo(root).path}: présent (${it.length()} octets)" }.toList()
