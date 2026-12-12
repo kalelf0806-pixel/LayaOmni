@@ -50,8 +50,10 @@ class MatlabExpressionEngineTest {
         assertEquals(4.0, scalar("sum(ones(2,2))"), 1e-10)
         assertEquals(5.0, scalar("trace([2 1; 7 3])"), 1e-10)
         assertEquals(5.0, scalar("norm([3; 4])"), 1e-10)
+        assertEquals(4.0, scalar("norm([2 0; 0 4])"), 1e-8)
+        assertEquals(listOf(listOf(0.5, 0.5)), matrix("[1 2] / [2 0; 0 4]").rows)
         assertEquals(2.5, scalar("mean([1 2 3 4])"), 1e-10)
-        assertEquals(1.1180339887, scalar("std([1 2 3 4])"), 1e-8)
+        assertEquals(1.2909944487, scalar("std([1 2 3 4])"), 1e-8)
         assertEquals(listOf(listOf(1.0, 3.0), listOf(2.0, 4.0)), matrix("[1 2; 3 4]'").rows)
     }
 
