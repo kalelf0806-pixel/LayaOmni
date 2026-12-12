@@ -77,8 +77,7 @@ dependencies {
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     implementation(libs.sqlite.bundled)
-    // SQLite 3.50.4 embarqué : FTS5/BM25 indépendants du SQLite système Android.
-    implementation("com.github.requery:sqlite-android:3.50.4")
+    // SQLite AndroidX embarqué : FTS5/BM25 indépendants du SQLite système.
     ksp(libs.room.compiler)
 
     implementation(libs.okhttp)
