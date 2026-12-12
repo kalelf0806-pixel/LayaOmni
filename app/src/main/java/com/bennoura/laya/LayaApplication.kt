@@ -52,6 +52,9 @@ class LayaApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Le service CPython partage le manifeste Application, mais ne doit
+        // pas construire un second AppContainer dans son processus dédié.
+        if (Application.getProcessName().endsWith(":python_sandbox")) return
         installEarlyCrashHandler()
         runCatching { PDFBoxResourceLoader.init(applicationContext) }
         try {
