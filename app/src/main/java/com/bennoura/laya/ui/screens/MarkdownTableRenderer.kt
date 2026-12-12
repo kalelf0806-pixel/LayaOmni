@@ -18,9 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -52,15 +49,15 @@ import androidx.compose.ui.unit.sp
 
 private sealed interface MarkdownBlock {
     data class Paragraph(val text: String) : MarkdownBlock
+    data class Heading(val level: Int, val text: String) : MarkdownBlock
+    data class Bullet(val depth: Int, val text: String) : MarkdownBlock
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MarkdownBlock
     data class Code(val language: String, val source: String) : MarkdownBlock
     data class Math(val source: String) : MarkdownBlock
-    data class Callout(val kind: CalloutKind, val text: String) : MarkdownBlock
     data class Mermaid(val source: String) : MarkdownBlock
     data class Checklist(val items: List<Pair<String, Boolean>>) : MarkdownBlock
 }
 
-private enum class CalloutKind { INFO, WARNING, DANGER }
 
 @Composable
 fun MarkdownMessageContent(
@@ -73,6 +70,24 @@ fun MarkdownMessageContent(
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
         blocks.forEach { block ->
             when (block) {
+                is MarkdownBlock.Heading -> {
+                    val headingStyle = if (block.level == 1) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall
+                    Text(
+                        text = chatMdStyled(renderInlineMath(block.text)),
+                        style = headingStyle.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp)
+                    )
+                }
+                is MarkdownBlock.Bullet -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = (block.depth * 14).dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Text("•", style = textStyle, color = MaterialTheme.colorScheme.primary)
+                        Text(chatMdStyled(renderInlineMath(block.text)), style = textStyle, modifier = Modifier.weight(1f))
+                    }
+                }
                 is MarkdownBlock.Paragraph -> {
                     val rendered = renderInlineMath(block.text)
                     if (rendered.isNotBlank()) {
@@ -166,32 +181,6 @@ private fun MathBlock(source: String) {
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        }
-    }
-}
-
-@Composable
-private fun MarkdownCallout(kind: CalloutKind, text: String, textStyle: TextStyle) {
-    val (accent, icon, title) = when (kind) {
-        CalloutKind.INFO -> Triple(Color(0xFF58A6FF), Icons.Default.Info, "Information")
-        CalloutKind.WARNING -> Triple(Color(0xFFD29922), Icons.Default.WarningAmber, "Attention")
-        CalloutKind.DANGER -> Triple(Color(0xFFF85149), Icons.Default.ErrorOutline, "Sécurité")
-    }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = accent.copy(alpha = 0.10f)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(4.dp).height(56.dp).background(accent))
-            Column(Modifier.weight(1f).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, null, tint = accent, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(title, color = accent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                }
-                SelectionContainer { Text(text, style = textStyle, color = MaterialTheme.colorScheme.onSurface) }
-            }
         }
     }
 }
@@ -359,22 +348,6 @@ private fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
                 while (index < lines.size && lines[index].contains('|')) rows += parseMarkdownCells(lines[index++])
                 blocks += MarkdownBlock.Table(headers, rows)
             }
-            isCalloutStart(line) -> {
-                val callout = mutableListOf<String>()
-                while (index < lines.size && lines[index].trimStart().startsWith(">")) {
-                    callout += lines[index++].trim().removePrefix(">").trim()
-                }
-                val raw = callout.joinToString("\n")
-                val kind = when {
-                    raw.contains("[!DANGER]", true) || raw.contains("sécurité", true) || raw.contains("danger", true) -> CalloutKind.DANGER
-                    raw.contains("[!WARNING]", true) || raw.contains("attention", true) -> CalloutKind.WARNING
-                    else -> CalloutKind.INFO
-                }
-                val body = raw.replace(Regex("""\[!(NOTE|WARNING|DANGER)]""", RegexOption.IGNORE_CASE), "")
-                    .replace(Regex("""^\*\*(Attention|Danger|Sécurité|Note)\s*:?\*\*""", RegexOption.IGNORE_CASE), "")
-                    .trim()
-                blocks += MarkdownBlock.Callout(kind, body)
-            }
             isChecklistLine(line) -> {
                 val items = mutableListOf<String>()
                 while (index < lines.size && isChecklistLine(lines[index])) {
@@ -385,13 +358,27 @@ private fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
                 }
                 blocks += MarkdownBlock.Checklist(items)
             }
+            Regex("""^#{1,3}\s+.+""").matches(line.trim()) -> {
+                val trimmed = line.trim()
+                val level = trimmed.takeWhile { it == '#' }.length
+                blocks += MarkdownBlock.Heading(level, trimmed.drop(level).trim())
+                index++
+            }
+            Regex("""^\s*[-*]\s+.+""").matches(line) -> {
+                while (index < lines.size && Regex("""^\s*[-*]\s+.+""").matches(lines[index])) {
+                    val bullet = lines[index++]
+                    val depth = bullet.takeWhile { it == ' ' }.length / 2
+                    blocks += MarkdownBlock.Bullet(depth, bullet.trim().drop(2).trim())
+                }
+            }
             else -> {
                 val paragraph = mutableListOf<String>()
                 while (index < lines.size &&
                     !lines[index].trim().startsWith("```") &&
                     lines[index].trim() != "$$" &&
                     !isMarkdownTableStart(lines, index) &&
-                    !isCalloutStart(lines[index]) &&
+                    !Regex("""^#{1,3}\\s+.+""").matches(lines[index].trim()) &&
+                    !Regex("""^\\s*[-*]\\s+.+""").matches(lines[index]) &&
                     !isChecklistLine(lines[index])
                 ) {
                     paragraph += lines[index++]
@@ -402,12 +389,6 @@ private fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
     }
     return blocks
 }
-
-private fun isCalloutStart(line: String): Boolean =
-    line.trimStart().startsWith(">") &&
-        (line.contains("[!NOTE]", true) || line.contains("[!WARNING]", true) ||
-            line.contains("[!DANGER]", true) || line.contains("**Attention", true) ||
-            line.contains("**Danger", true) || line.contains("**Sécurité", true))
 
 private fun isChecklistLine(line: String): Boolean =
     line.trimStart().startsWith("- [ ]") || line.trimStart().startsWith("- [x]", true)
