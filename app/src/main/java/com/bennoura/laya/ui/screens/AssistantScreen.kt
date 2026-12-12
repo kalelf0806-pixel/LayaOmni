@@ -45,11 +45,11 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
@@ -67,6 +67,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -109,6 +113,9 @@ import com.bennoura.laya.core.agent.CognitiveStep
 import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.ui.LayaViewModel
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** Pipeline compact d'une bulle (2026-12-10) : infos importantes
  *  uniquement — phase • détail — avec le modèle qui a répondu.
@@ -133,7 +140,6 @@ fun AssistantScreen(vm: LayaViewModel) {
     val clipboardManager = LocalClipboardManager.current
     val chat by vm.chat.collectAsState()
     val savedChats by vm.savedChats.collectAsState()
-    val memEnabled by vm.memoryEnabled.collectAsState()
     val memTraces by vm.memoryTraces.collectAsState()
     val allSkills by vm.allSkills.collectAsState()
     val stagedSkills by vm.stagedSkills.collectAsState()
@@ -141,7 +147,6 @@ fun AssistantScreen(vm: LayaViewModel) {
     val busy by vm.busy.collectAsState()
     val prog by vm.progressText.collectAsState()
     val execMode by vm.execMode.collectAsState()
-    val webSearch by vm.webSearchEnabled.collectAsState()
     val atts by vm.pendingAttachments.collectAsState()
     val activeSkill by vm.activeSkill.collectAsState()
     val skillFunnel by vm.skillFunnel.collectAsState()
@@ -154,11 +159,11 @@ fun AssistantScreen(vm: LayaViewModel) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val listState = rememberLazyListState()
     val funnelListState = rememberLazyListState()
 
     var input by remember { mutableStateOf("") }
-    var showSaved by remember { mutableStateOf(false) }
     var showMemory by remember { mutableStateOf(false) }
     var showToolsModal by remember { mutableStateOf(false) }
     var editingIdx by remember { mutableStateOf<Int?>(null) }
@@ -192,7 +197,55 @@ fun AssistantScreen(vm: LayaViewModel) {
     LaunchedEffect(skillFunnel) {
         if (skillFunnel != null) funnelListState.scrollToItem(0)
     }
+    var previousBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) {
+        if (busy) previousBusy = true
+        else if (previousBusy) {
+            previousBusy = false
+            vm.archiveCurrentConversation()
+        }
+    }
 
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = Color(0xFF101010),
+                drawerContentColor = MaterialTheme.colorScheme.onSurface
+            ) {
+                Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Laya", style = MaterialTheme.typography.titleLarge)
+                    Button(onClick = { vm.newConversation(); scope.launch { drawerState.close() } }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("+ Nouvelle discussion")
+                    }
+                    OutlinedButton(onClick = { showToolsModal = true; scope.launch { drawerState.close() } }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Outils (${allSkills.size})")
+                    }
+                    HorizontalDivider()
+                    Text("Discussions", style = MaterialTheme.typography.titleMedium)
+                    if (savedChats.isEmpty()) Text("Aucune discussion archivée.", style = MaterialTheme.typography.bodySmall)
+                    else LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(savedChats, key = { it.id }) { sc ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).clickable {
+                                    vm.loadSavedChatIntoChat(sc)
+                                    scope.launch { drawerState.close() }
+                                }.padding(vertical = 6.dp)) {
+                                    Text(sc.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(sc.savedAt)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = { vm.deleteArchivedConversation(sc.id) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Default.Delete, "Supprimer l'archive", Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
         SingleChoiceSegmentedButtonRow(
             modifier = Modifier.fillMaxWidth().height(34.dp)
@@ -213,26 +266,11 @@ fun AssistantScreen(vm: LayaViewModel) {
             }
         }
         Spacer(Modifier.height(4.dp))
-        TelemetryBar(vm)
+        TelemetryBar(vm, onMenuClick = { scope.launch { drawerState.open() } }, traceCount = memTraces.size, onTracesClick = { vm.refreshMemoryTraces(); showMemory = true })
 
         capitalizationCandidates.forEach { candidate ->
             Spacer(Modifier.height(6.dp))
             CapitalizationCard(candidate, vm)
-        }
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(end = 16.dp),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
-        ) {
-            item { FilterChip(selected = webSearch, onClick = { vm.toggleWebSearch() }, label = { Text(stringResource(R.string.assistant_web)) }) }
-            item { AssistChip(onClick = { editingIdx = null; vm.newConversation() }, label = { Text("+ ${stringResource(R.string.assistant_new)}") }) }
-            item { AssistChip(onClick = { showToolsModal = true }, label = { Text(stringResource(R.string.assistant_tools, allSkills.size)) }) }
-            item { FilterChip(selected = memEnabled, onClick = { vm.toggleMemoryEnabled() }, label = { Text(stringResource(R.string.assistant_memory)) }) }
-            item { AssistChip(onClick = { vm.memorizeCurrentChat() }, enabled = !busy && chat.isNotEmpty(), label = { Text(stringResource(R.string.assistant_memorize)) }) }
-            item { AssistChip(onClick = { vm.refreshMemoryTraces(); showMemory = true }, label = { Text(stringResource(R.string.assistant_traces, memTraces.size)) }) }
-            item { AssistChip(onClick = { vm.saveConversationToDb() }, label = { Text(stringResource(R.string.assistant_save_db)) }) }
-            item { AssistChip(onClick = { showSaved = true }, label = { Text(stringResource(R.string.assistant_archives, savedChats.size)) }) }
         }
 
         // Statut Live visible : la raison d'un échec ne doit plus être invisible.
@@ -647,6 +685,7 @@ fun AssistantScreen(vm: LayaViewModel) {
             }
         }
     }
+    }
 
     if (showToolsModal) {
         var toolQuery by remember { mutableStateOf("") }
@@ -805,53 +844,4 @@ fun AssistantScreen(vm: LayaViewModel) {
         )
     }
 
-    var previewArchive by remember { mutableStateOf<com.bennoura.laya.core.db.SavedChatEntity?>(null) }
-
-    if (showSaved) {
-        AlertDialog(
-            onDismissRequest = { showSaved = false },
-            title = { Text(stringResource(R.string.assistant_archives_title)) },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    itemsIndexed(savedChats, key = { _, sc -> sc.id }) { _, sc ->
-                        Card(onClick = { previewArchive = sc }, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(sc.title, style = MaterialTheme.typography.titleSmall)
-                                    Text(sc.markdownBody.take(110), style = MaterialTheme.typography.bodySmall)
-                                }
-                                IconButton(onClick = { vm.deleteSavedChat(sc) }, modifier = Modifier.size(30.dp)) { Icon(Icons.Default.Delete, stringResource(R.string.cockpit_staging_delete), Modifier.size(18.dp)) }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showSaved = false }) { Text(stringResource(R.string.assistant_close)) } }
-        )
-    }
-
-    previewArchive?.let { sc ->
-        AlertDialog(
-            onDismissRequest = { previewArchive = null },
-            title = { Text(sc.title) },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    item {
-                        MarkdownMessageContent(
-                            markdown = sc.markdownBody,
-                            modifier = Modifier.fillMaxWidth(),
-                            textStyle = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = { vm.copyText(ctx, sc.title, sc.markdownBody) }) { Text(stringResource(R.string.assistant_archive_copy)) }
-                    Button(onClick = { val target = sc; previewArchive = null; showSaved = false; vm.loadSavedChatIntoChat(target) }) { Text(stringResource(R.string.assistant_archive_load)) }
-                }
-            },
-            dismissButton = { TextButton(onClick = { previewArchive = null }) { Text(stringResource(R.string.assistant_close)) } }
-        )
-    }
 }
