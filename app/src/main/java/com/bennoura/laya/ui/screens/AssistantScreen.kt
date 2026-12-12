@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
@@ -91,10 +92,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -125,8 +128,10 @@ private fun formatPipeline(steps: List<CognitiveStep>): String {
     return sb.toString().take(240)
 }
 
+@Suppress("DEPRECATION")
 @Composable
 fun AssistantScreen(vm: LayaViewModel) {
+    val clipboardManager = LocalClipboardManager.current
     val chat by vm.chat.collectAsState()
     val savedChats by vm.savedChats.collectAsState()
     val memEnabled by vm.memoryEnabled.collectAsState()
@@ -184,7 +189,7 @@ fun AssistantScreen(vm: LayaViewModel) {
     }
 
     LaunchedEffect(chat.size) {
-        if (chat.isNotEmpty()) listState.animateScrollToItem(chat.lastIndex)
+        if (chat.isNotEmpty()) listState.scrollToItem(chat.lastIndex)
     }
     LaunchedEffect(skillFunnel) {
         if (skillFunnel != null) funnelListState.scrollToItem(0)
@@ -289,15 +294,35 @@ fun AssistantScreen(vm: LayaViewModel) {
                     ) {
                         // Pipeline du tour, en très petits caractères :
                         // infos importantes + modèle, en haut de la bulle.
-                        if (!item.isUser && item.pipelineSteps.isNotEmpty()) {
-                            Text(
-                                text = formatPipeline(item.pipelineSteps),
-                                fontSize = 9.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        if (!item.isUser) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (item.pipelineSteps.isNotEmpty()) {
+                                    Text(
+                                        text = formatPipeline(item.pipelineSteps),
+                                        fontSize = 9.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                                IconButton(
+                                    onClick = { clipboardManager.setText(AnnotatedString(item.body)) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.ContentCopy,
+                                        "Copier toute la réponse",
+                                        Modifier.size(15.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(2.dp))
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
