@@ -309,8 +309,10 @@ def appliquer_jbig2(doc, xref, donnees_jb2, info):
     doc.xref_set_key(xref, "DecodeParms", "null")
     doc.xref_set_key(xref, "BitsPerComponent", "1")
     doc.xref_set_key(xref, "ColorSpace", "/DeviceGray")
-    # JBIG2 : bit 1 = pixel noir ; sans ce Decode, page inversee.
-    doc.xref_set_key(xref, "Decode", "[1 0]")
+    # JBIG2 stocke noir=1, mais les lecteurs PDF inversent deja en
+    # interne : Decode doit rester le defaut [0 1], sinon double
+    # inversion selon le lecteur.
+    doc.xref_set_key(xref, "Decode", "[0 1]")
     doc.xref_set_key(xref, "Width", str(info["width"]))
     doc.xref_set_key(xref, "Height", str(info["height"]))
 
