@@ -18,6 +18,23 @@ done
 [ -d "$REPO/.git" ] || { echo "ERREUR : depot Git introuvable : $REPO"; exit 1; }
 mkdir -p "$PHONE"
 
+echo "=== 0/5 Normalisation des noms sur le telephone (espaces -> _) ==="
+python3 - "$PHONE" <<'PYEOF'
+import os, sys
+phone = sys.argv[1]
+for root, dirs, names in os.walk(phone):
+    if os.path.relpath(root, phone).split(os.sep)[0] == "Keys":
+        dirs[:] = []
+        continue
+    for n in names:
+        if " " in n:
+            old = os.path.join(root, n)
+            new = os.path.join(root, n.replace(" ", "_"))
+            if not os.path.exists(new):
+                os.rename(old, new)
+                print("renomme :", n, "->", os.path.basename(new))
+PYEOF
+
 echo "=== 1/5 GitHub -> clone Termux (main fait foi) ==="
 cd "$REPO"
 git fetch --all --prune --quiet
