@@ -474,7 +474,14 @@ def traiter_pdf(source, chemin_relatif, dossier_sortie):
                     pass
             scores.append((poids, i))
         choisies = sorted({0} | {i for _, i in sorted(scores, reverse=True)[:5]})
-        doc.select(choisies)
+        # Nouveau document : doc.select() garde les ressources partagees
+        # du livre entier (echantillon Revivre a 130 Mio pour 6 pages).
+        # insert_pdf ne copie que les ressources des pages choisies.
+        nouveau = pymupdf.open()
+        for i in choisies:
+            nouveau.insert_pdf(doc, from_page=i, to_page=i)
+        doc.close()
+        doc = nouveau
         note_reparation = (note_reparation +
             f"; echantillon pages {[c + 1 for c in choisies]}").strip("; ")
         pages_avant = len(doc)
@@ -770,7 +777,12 @@ def main():
             ecrire_rapport()
             continue
         try:
-            if chemin.suffix.lower() == ".epub":
+            if chemin.suffix.lower() == ".epub" and ECHANTILLON:
+                r = {"source": rel, "statut": "IGNORE_ECHANTILLON",
+                     "note": "EPUB non echantillonne : plafond images "
+                             "a decider, traitement complet seulement"}
+                print("   IGNORE en mode echantillon (EPUB)", flush=True)
+            elif chemin.suffix.lower() == ".epub":
                 r = traiter_epub(chemin, rel, sortie)
             else:
                 r = traiter_pdf(chemin, rel, sortie)
