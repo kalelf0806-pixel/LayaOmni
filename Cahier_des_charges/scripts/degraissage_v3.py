@@ -822,10 +822,8 @@ def traiter_epub(source, chemin_relatif, dossier_sortie):
         temporaire.unlink(missing_ok=True)
         shutil.copyfile(source, chemin_sortie)
         taille_apres = taille_avant
-        note_reparation = (note_reparation +
-            "; original conserve, copie plus lourde").strip("; ")
         statut = "ORIGINAL_CONSERVE"
-        problemes = []
+        problemes = ["original conserve, copie plus lourde"]
     elif problemes:
         temporaire.rename(dossier_sortie / (nom_sortie[:-4] + "__a_verifier" + nom_sortie[-4:]))
         statut = "A_VERIFIER"
@@ -860,6 +858,8 @@ def main():
                     help="livres entiers (defaut : echantillons)")
     ap.add_argument("--livres", nargs="*", default=None,
                     help="chemins relatifs a traiter (defaut : lot test)")
+    ap.add_argument("--tous", action="store_true",
+                    help="tous les PDF/EPUB de la source, sortie Bibliotheque_Laya")
     args = ap.parse_args()
     global ECHANTILLON
     ECHANTILLON = not args.complet
@@ -867,8 +867,16 @@ def main():
           else "COMPLET", flush=True)
     source = Path(args.source)
     sortie = Path(args.sortie)
+    if args.tous and args.sortie == str(SORTIE):
+        sortie = Path("/storage/emulated/0/Download/LayaOmni_dev/Bibliotheque_Laya")
     sortie.mkdir(parents=True, exist_ok=True)
-    livres = args.livres or LOT_TEST
+    if args.tous:
+        livres = sorted(str(p.relative_to(source)) for p in source.rglob("*")
+                        if p.suffix.lower() in (".pdf", ".epub")
+                        and ".cache" not in str(p))
+        print(f"{len(livres)} livres trouves", flush=True)
+    else:
+        livres = args.livres or LOT_TEST
 
     # Espace libre : exiger au moins le plus gros livre + 500 Mio de marge.
     tailles = []
