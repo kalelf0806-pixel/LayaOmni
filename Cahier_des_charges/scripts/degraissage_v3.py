@@ -278,6 +278,20 @@ def convertir_ccitt_jbig2(doc, xref, info, dossier_temp):
         else:
             pix = pymupdf.Pixmap(doc, xref)
             pix.save(entree)
+        # Polarite : l'extraction CCITT peut sortir inverse (fond noir,
+        # texte blanc). Une page est majoritairement blanche : si
+        # l'image est majoritairement noire, on l'inverse avant JBIG2.
+        try:
+            from PIL import Image, ImageOps
+            with Image.open(entree) as im:
+                gris = im.convert("L")
+                histo = gris.histogram()
+                total = sum(histo)
+                sombres = sum(histo[:128])
+                if total and sombres > 0.55 * total:
+                    ImageOps.invert(gris).save(entree)
+        except Exception:
+            pass
         r = subprocess.run([jbig2, "-p", str(entree)],
                            capture_output=True, timeout=300)
         if r.returncode != 0 or not r.stdout:
