@@ -219,7 +219,22 @@ Décisions du 13 décembre 2026 :
 - **Journal de bord** : mis à jour à chaque arrêt du développement, puis
   synchronisé aux trois endroits.
 
-## 6. Reste à faire, dans l'ordre
+## 6. Plan de développement décidé par Kal le 13 décembre 2026
+
+1. **Nettoyer tous les fichiers sources** : dégraissage PDF en v6,
+   vérification fidélité/doublons des textes extraits, structure unique
+   synchronisée téléphone/GitHub/Dropbox.
+2. **Constituer la ou les BDD** selon la mémoire hybride (section 5 du
+   journal, Architecture v0.2 section 8), en regardant le code de LayaOmni
+   et ses écrans (screens). La structure doit s'adapter au but final :
+   robot humanoïde qui apprend, comprend, analyse, évolue, et gardera sa
+   structure bien après la mort de Kal (Architecture v0.2, sections 1,
+   2.10, 19 : Charte fondamentale de continuité, valeurs conservées
+   au-delà de sa vie, évolution intellectuelle sans abandon des valeurs).
+3. **Développer LayaOmni** selon les cahiers des charges et la vision du
+   projet de Kal.
+
+## 7. Reste à faire, dans l'ordre
 
 1. Installer l'alias `sync-laya` dans Termux et lancer
    `sync-layaomni.sh` une première fois : téléphone et Dropbox passent à
@@ -247,7 +262,7 @@ Décisions du 13 décembre 2026 :
 7. Vérification finale : inventaire et empreintes aux trois endroits,
    fichier par fichier, et mise à jour de ce journal.
 
-## 7. Historique des sessions
+## 8. Historique des sessions
 
 ### 13 décembre 2026
 
@@ -293,7 +308,7 @@ Décisions du 13 décembre 2026 :
   espaces, documentation `.md` propre déposée directement dans GitHub ou
   Dropbox, plus de téléchargement de fichiers dans la discussion.
 
-## 8. Reprise rapide pour Muse
+## 9. Reprise rapide pour Muse
 
 Si tu reprends ce projet sans contexte :
 
