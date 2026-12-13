@@ -43,6 +43,7 @@ Parametres valides par Kal le 2026-12-13 :
   dans le rapport, jamais presentee comme bonne.
 """
 import argparse
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import csv
 import io
 import os
@@ -850,6 +851,34 @@ def traiter_epub(source, chemin_relatif, dossier_sortie):
 
 # ---------------------------------------------------------------- main
 
+def _init_worker(echantillon):
+    global ECHANTILLON
+    ECHANTILLON = echantillon
+
+
+def traiter_un(tache):
+    source, rel, sortie = tache
+    chemin = Path(source) / rel
+    sortie = Path(sortie)
+    if not chemin.exists():
+        return {"source": rel, "statut": "INTROUVABLE"}
+    try:
+        if chemin.suffix.lower() == ".epub" and ECHANTILLON:
+            return {"source": rel, "statut": "IGNORE_ECHANTILLON",
+                    "note": "EPUB complet seulement"}
+        if chemin.suffix.lower() == ".epub":
+            return traiter_epub(chemin, rel, sortie)
+        return traiter_pdf(chemin, rel, sortie)
+    except Exception as e:
+        try:
+            shutil.copyfile(chemin, sortie / chemin.name)
+        except Exception:
+            pass
+        return {"source": rel, "sortie": chemin.name,
+                "statut": "ERREUR_ORIGINAL_CONSERVE",
+                "note": f"{type(e).__name__}: {e}"}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", default=str(SOURCE))
@@ -858,6 +887,8 @@ def main():
                     help="livres entiers (defaut : echantillons)")
     ap.add_argument("--livres", nargs="*", default=None,
                     help="chemins relatifs a traiter (defaut : lot test)")
+    ap.add_argument("--jobs", type=int, default=1,
+                    help="livres en parallele (defaut 1, conseille 4)")
     ap.add_argument("--tous", action="store_true",
                     help="tous les PDF/EPUB de la source, sortie Bibliotheque_Laya")
     args = ap.parse_args()
@@ -916,52 +947,39 @@ def main():
             for r in resultats:
                 w.writerow({c: r.get(c, "") for c in champs})
 
-    for i, rel in enumerate(livres, 1):
-        if rel in deja:
-            print(f"[{i}/{len(livres)}] deja fait, ignore : {rel}", flush=True)
-            continue
-        chemin = source / rel
-        print(f"[{i}/{len(livres)}] {rel}", flush=True)
-        if not chemin.exists():
-            print("   INTROUVABLE, passe.", flush=True)
-            resultats.append({"source": rel, "statut": "INTROUVABLE"})
-            ecrire_rapport()
-            continue
-        try:
-            if chemin.suffix.lower() == ".epub" and ECHANTILLON:
-                r = {"source": rel, "statut": "IGNORE_ECHANTILLON",
-                     "note": "EPUB non echantillonne : plafond images "
-                             "a decider, traitement complet seulement"}
-                print("   IGNORE en mode echantillon (EPUB)", flush=True)
-            elif chemin.suffix.lower() == ".epub":
-                r = traiter_epub(chemin, rel, sortie)
-            else:
-                r = traiter_pdf(chemin, rel, sortie)
-        except KeyboardInterrupt:
-            print("\nInterrompu par toi. Relance le script : "
-                  "il reprendra ou il s'est arrete.")
-            ecrire_rapport()
-            return 130
-        except Exception as e:
-            try:
-                shutil.copyfile(chemin, sortie / chemin.name)
-            except Exception:
-                pass
-            r = {"source": rel, "sortie": chemin.name,
-                 "statut": "ERREUR_ORIGINAL_CONSERVE",
-                 "note": f"{type(e).__name__}: {e}"}
-            print(f"   ERREUR : {r['note']}", flush=True)
-        resultats.append(r)
+    a_faire = [rel for rel in livres if rel not in deja]
+    print(f"{len(deja)} deja faits, {len(a_faire)} a traiter, "
+          f"{args.jobs} en parallele", flush=True)
+    faits = len(deja)
+    try:
+        if args.jobs > 1:
+            with ProcessPoolExecutor(max_workers=args.jobs,
+                                     initializer=_init_worker,
+                                     initargs=(ECHANTILLON,)) as pool:
+                futurs = {pool.submit(traiter_un,
+                                      (str(source), rel, str(sortie))): rel
+                          for rel in a_faire}
+                for fut in as_completed(futurs):
+                    r = fut.result()
+                    faits += 1
+                    resultats.append(r)
+                    ecrire_rapport()
+                    print(f"[{faits}/{len(livres)}] {r.get('statut')} "
+                          f"{r.get('source')} -> {r.get('sortie','')} "
+                          f"({r.get('taille_avant_mio','?')} -> "
+                          f"{r.get('taille_apres_mio','?')} Mio)", flush=True)
+        else:
+            for rel in a_faire:
+                r = traiter_un((str(source), rel, str(sortie)))
+                faits += 1
+                resultats.append(r)
+                ecrire_rapport()
+                print(f"[{faits}/{len(livres)}] {r.get('statut')} "
+                      f"{r.get('source')} -> {r.get('sortie','')}", flush=True)
+    except KeyboardInterrupt:
+        print("\nInterrompu. Relance : reprise automatique.")
         ecrire_rapport()
-        if r.get("statut") in ("OK", "A_VERIFIER", "ECHANTILLON"):
-            print(f"   {r['statut']} : {r['taille_avant_mio']} -> "
-                  f"{r['taille_apres_mio']} Mio "
-                  f"(-{r['gain_pourcent']} %), "
-                  f"images reduites {r['images_reduites']}/"
-                  f"{r['images_vues']}, {r['duree_s']} s -> {r['sortie']}",
-                  flush=True)
-            if r.get("note"):
-                print(f"   note : {r['note']}", flush=True)
+        return 130
 
     ok = [r for r in resultats
           if r.get("statut") in ("OK", "ECHANTILLON")
