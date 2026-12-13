@@ -367,6 +367,9 @@ def traiter_images_pdf(doc, dossier_temp):
         if info.get("smask"):
             stats["images_ignorees"] += 1
             continue
+        if "Indexed" in str(info.get("cs-name", "")):
+            stats["images_ignorees"] += 1
+            continue
         # Noir et blanc CCITT : JBIG2 generique sans perte.
         if "CCITTFaxDecode" in filtre or info.get("bpc", 8) < 8:
             jb2 = convertir_ccitt_jbig2(doc, xref, info, dossier_temp)
@@ -599,7 +602,7 @@ def traiter_pdf(source, chemin_relatif, dossier_sortie):
     if taille_apres >= taille_avant and not ECHANTILLON:
         problemes.append("copie pas plus petite que l'original")
     if problemes:
-        temporaire.rename(dossier_sortie / (nom_sortie + ".a_verifier"))
+        temporaire.rename(dossier_sortie / (nom_sortie[:-4] + "__a_verifier" + nom_sortie[-4:]))
         statut = "A_VERIFIER"
     else:
         temporaire.replace(chemin_sortie)
@@ -701,7 +704,7 @@ def traiter_epub(source, chemin_relatif, dossier_sortie):
     if taille_apres >= taille_avant and not ECHANTILLON:
         problemes.append("copie pas plus petite que l'original")
     if problemes:
-        temporaire.rename(dossier_sortie / (nom_sortie + ".a_verifier"))
+        temporaire.rename(dossier_sortie / (nom_sortie[:-4] + "__a_verifier" + nom_sortie[-4:]))
         statut = "A_VERIFIER"
     else:
         temporaire.replace(chemin_sortie)
