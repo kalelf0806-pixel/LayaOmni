@@ -12,8 +12,8 @@
 > (`Download/Sauvegarde_pour_Laya/Cahier_des_charges/JOURNAL_DE_BORD.md`) et
 > Dropbox (`Cahier_des_charges/JOURNAL_DE_BORD.md`).
 
-Dernière mise à jour : 13 décembre 2026, 14 h 21 (Europe/Paris), par Muse
-avec Kal.
+Dernière mise à jour : 13 décembre 2026, 14 h 30 (Europe/Paris), par Muse
+avec Kal. Fusion dans `main` effectuée, voir sections 3, 6 et 7.
 
 ## 1. Le projet
 
@@ -104,9 +104,9 @@ Trois branches existent. Audit fait le 13 décembre 2026 :
 
 | Branche | Dernier commit | État |
 |---|---|---|
-| `main` | `784741437f91` (10 déc. 2026) | Ancienne version, sans `cognition-core`, `safety-core` ni `docs/` |
-| `cognitive-foundation-v1` | `529b844e8b2d` (10 déc. 2026) | `main` + 1 commit : `docs/COGNITIVE_MODEL_CONTRACT_V1.md` (11 459 octets) |
-| `cognitive-memory-audit-v1` | `83a4dccf24ed` (13 déc. 2026) | **Version la plus aboutie** |
+| `main` | `0f30b103a0d8` (13 déc. 2026) | **Version de référence**, après fusion de la branche audit (pull request n° 2) |
+| `cognitive-foundation-v1` | `529b844e8b2d` (10 déc. 2026) | Ancien `main` + 1 commit, contenu repris et étendu dans `main` ; à supprimer |
+| `cognitive-memory-audit-v1` | `e01d5b909f30` (13 déc. 2026) | Fusionnée dans `main` ; à supprimer |
 
 Faits vérifiés :
 
@@ -120,20 +120,28 @@ Faits vérifiés :
 - Dernier commit de la version aboutie au moment de l'audit :
   `83a4dccf24ed33fb227dfc000ecbc29d11d93b87`, « docs: add cognitive memory
   and navigation master plans v0.1 », 13 décembre 2026 à 14 h 08.
-  **Ne pas perdre ce commit ni ceux qui le précèdent.**
+  **Ne pas perdre ce commit ni ceux qui le précèdent.** Il est bien présent
+  dans l'historique de `main` après fusion, vérifié le 13 décembre 2026.
 
 Décision de Kal, 13 décembre 2026 : **la version la plus aboutie devient le
 véritable `main`, et on supprime les branches en trop.** Une seule branche de
 référence : `main`.
 
-Ordre d'exécution prévu :
+Exécution, 13 décembre 2026 :
 
-1. Compléter la branche audit (ajouter l'Architecture v0.1, voir section 6).
-2. Fusionner `cognitive-memory-audit-v1` dans `main` par pull request.
-3. Vérifier que `main` contient bien le dernier commit de la branche audit.
-4. Supprimer `cognitive-memory-audit-v1` et `cognitive-foundation-v1`.
-   Note : le connecteur GitHub de Muse n'a pas d'outil de suppression de
-   branche ; cette étape se fait dans l'interface GitHub ou par Kal.
+1. Journal de bord ajouté à la racine de la branche audit
+   (commit `e01d5b909f304a385aaf54d8d60d130b0fe87a81`), README mis à jour
+   pour y renvoyer.
+2. Pull request n° 2 créée, `cognitive-memory-audit-v1` vers `main`
+   (790 commits, 163 fichiers), puis fusionnée. Commit de fusion sur
+   `main` : `0f30b103a0d891c966ab06f4e63a0a87b44d6d99`.
+3. Vérifié après fusion : `main` contient `e01d5b909f30`, `83a4dccf24ed`
+   et tout l'historique audit ; racine avec `JOURNAL_DE_BORD.md`, `app/`,
+   `cognition-core/`, `safety-core/`, `docs/`.
+4. Reste à supprimer `cognitive-memory-audit-v1` et
+   `cognitive-foundation-v1`. Le connecteur GitHub de Muse n'a pas d'outil
+   de suppression de branche ; cette étape se fait dans l'interface GitHub
+   par Kal (dépôt, Branches, corbeille en face de chaque branche).
 
 ## 4. Documents : emplacements et empreintes vérifiées
 
@@ -184,11 +192,12 @@ Décisions du 13 décembre 2026 :
 
 ## 6. Reste à faire, dans l'ordre
 
-1. Ajouter `LayaOmni_Architecture_Cognitive_v0.1.md` (téléphone,
-   `memoire/`, 26 194 octets) à GitHub `docs/architecture/` et à Dropbox,
-   pour que l'archive historique citée par la v0.2 soit partout.
-2. Fusionner `cognitive-memory-audit-v1` dans `main`, vérifier que `main`
-   contient le dernier commit, puis supprimer les deux branches en trop.
+1. Supprimer les branches `cognitive-memory-audit-v1` et
+   `cognitive-foundation-v1` dans l'interface GitHub (fusion déjà faite et
+   vérifiée, voir section 3).
+2. Ajouter `LayaOmni_Architecture_Cognitive_v0.1.md` (téléphone,
+   `memoire/`, 26 194 octets) à GitHub `docs/architecture/` sur `main` et à
+   Dropbox, pour que l'archive historique citée par la v0.2 soit partout.
 3. Copier les deux plans directeurs Markdown dans le téléphone :
    mémoire dans `Cahier_des_charges/memoire/`, navigation dans
    `Cahier_des_charges/Navigation/`.
@@ -222,6 +231,12 @@ Décisions du 13 décembre 2026 :
   branches en trop, synchronisation téléphone/GitHub/Dropbox avec la même
   structure, PDF sur le téléphone pour l'instant, BDDs téléphone et Dropbox,
   journal de bord à jour à chaque arrêt.
+- Journal de bord créé à la racine, README mis à jour pour y renvoyer
+  (commit `e01d5b909f30` sur la branche audit).
+- Pull request n° 2 fusionnée : `main` est maintenant la version la plus
+  aboutie, commit de fusion `0f30b103a0d8`, présence des commits
+  `e01d5b909f30` et `83a4dccf24ed` vérifiée dans `main`. Suppression des
+  deux branches en trop à faire par Kal dans l'interface GitHub.
 
 ## 8. Reprise rapide pour Muse
 
