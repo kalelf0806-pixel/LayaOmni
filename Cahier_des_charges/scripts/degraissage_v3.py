@@ -72,7 +72,7 @@ QUALITE_JPEG = 88
 LONGUEUR_NOM_MAX = 60
 # Cote long maximum pour les images EPUB (pas de taille affichee fiable) :
 # 1800 px ~ 200 DPI sur 9 pouces, largement lisible sur telephone/robot.
-EPUB_COTE_MAX = 2400
+EPUB_COTE_MAX = 1400  # valide par Kal 2026-12-13, JPEG q80
 ECHANTILLON = True  # --complet pour desactiver
 
 # Lot test : representatif des cas reels mesures au diagnostic.
@@ -639,6 +639,8 @@ def traiter_epub(source, chemin_relatif, dossier_sortie):
         temporaire = dossier_sortie / (nom_sortie + ".part")
         with zipfile.ZipFile(temporaire, "w", zipfile.ZIP_DEFLATED) as sortie:
             for item in z.infolist():
+                if item.filename.lower().endswith(".js"):
+                    continue  # JavaScript inutile et risque, retire
                 donnees = z.read(item.filename)
                 ext = Path(item.filename).suffix.lower()
                 if ext in (".jpg", ".jpeg", ".png") and len(donnees) > 30 * 1024:
@@ -656,8 +658,7 @@ def traiter_epub(source, chemin_relatif, dossier_sortie):
                             else:
                                 if im.mode not in ("RGB", "L", "CMYK"):
                                     im = im.convert("RGB")
-                                im.save(buf, "JPEG", quality=QUALITE_JPEG,
-                                        optimize=True)
+                                im.save(buf, "JPEG", quality=80, optimize=True)
                             nouveau = buf.getvalue()
                             if len(nouveau) < 0.90 * len(donnees):
                                 donnees = nouveau
