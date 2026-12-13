@@ -231,8 +231,20 @@ Décisions du 13 décembre 2026 :
    vérifié, pour ne garder que `Cahier_des_charges/`.
 4. Identifier le contrôle automatique en échec (« Check status » rouge
    0/1 sur `main`).
-5. Étudier la réduction de taille des PDF et le sort des copies allégées.
-6. Vérification finale : inventaire et empreintes aux trois endroits,
+5. Dégraisser `Cognitive_Neuroscience.pdf` en v6 : 881 images, 398,7 Mo,
+   dont 829 images sans perte pour 390,7 Mo (inventaire v5). Remplacer par
+   JPEG qualité 80 plafonné à 200 ppi, test d'abord sur les pages 608,
+   629, 630, 799 et 1288. Script `degraisser_pdf.sh` à créer dans
+   `Cahier_des_charges/scripts/`.
+6. Refaire/optimiser les BDD selon la mémoire hybride choisie :
+   Architecture v0.2 section 8 (relationnel transactionnel, graphe,
+   lexical, sémantique/vectoriel, documentaire, provenance/versionnement,
+   index reconstructibles), rappel hybride de
+   `docs/COGNITIVE_RETRIEVAL_AND_LOTERRE_IMPORT_V1.md` (cosinus, lexical,
+   conceptuel, mode dégradé), défauts listés dans
+   `docs/COGNITIVE_MEMORY_AUDIT_V1.md`. D'abord inventaire et audit des
+   schémas des 4 BDD actuelles, avant toute reconstruction.
+7. Vérification finale : inventaire et empreintes aux trois endroits,
    fichier par fichier, et mise à jour de ce journal.
 
 ## 7. Historique des sessions
