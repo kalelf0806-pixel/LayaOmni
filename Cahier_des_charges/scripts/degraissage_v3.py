@@ -320,7 +320,7 @@ def appliquer_jbig2(doc, xref, donnees_jb2, info):
 def traiter_images_pdf(doc, dossier_temp):
     stats = {"images_vues": 0, "images_reduites": 0,
              "images_ignorees": 0, "octets_avant": 0, "octets_apres": 0,
-             "jbig2": 0, "jpx": 0, "jpeg": 0}
+             "jbig2": 0, "jpx": 0, "jpeg": 0, "png": 0}
     tailles = tailles_affichees(doc)
     page0 = doc[0] if len(doc) else None
     if page0 is None:
@@ -358,12 +358,6 @@ def traiter_images_pdf(doc, dossier_temp):
         if taille_brute < 30 * 1024:
             stats["images_ignorees"] += 1
             continue
-        # JPEG deja bien compresse : recompresser ne gagne rien
-        # (cas Maladies psychologiques, 10 min pour 0 %).
-        if info.get("ext") == "jpeg" and info.get("width") and info.get("height"):
-            if taille_brute / (info["width"] * info["height"]) < 0.35:
-                stats["images_ignorees"] += 1
-                continue
         if info.get("smask"):
             stats["images_ignorees"] += 1
             continue
@@ -411,8 +405,13 @@ def traiter_images_pdf(doc, dossier_temp):
             stats["images_ignorees"] += 1
             continue
         stats["images_reduites"] += 1
+        # Classer sur la signature reelle : les captures Flate ressortent
+        # en PNG sans perte, elles etaient comptees a tort comme JPX
+        # (cas Programmation Android : "JPX 23" etaient 23 PNG).
         if nouveau[:2] == b"\xff\xd8":
             stats["jpeg"] += 1
+        elif nouveau[:4] == b"\x89PNG":
+            stats["png"] += 1
         else:
             stats["jpx"] += 1
         stats["octets_avant"] += taille_brute
@@ -469,6 +468,86 @@ def ouvrir_pdf(source, dossier_temp):
                 f"(erreur d'origine : {e}) ; sortie qpdf : "
                 f"{(r.stderr or r.stdout)[:300]}")
         return doc, f"repare par qpdf (erreur d'origine : {e})"
+
+
+def copie_structurelle(source, dossier_sortie, nom_sortie, titre, auteur):
+    """Repli sans conversion d'images : pages vides retirees, boites
+    normalisees, polices subsetees, finition qpdf si elle gagne.
+
+    Sert quand la passe complete ressort plus lourde que l'original
+    (cas Programmation Android, +0,5 %) : on ne livre jamais une copie
+    plus lourde sans avoir essaye ce repli. Retourne (chemin, taille)
+    d'un fichier temporaire verifie, ou (None, 0) si la verification
+    (pages, mots, sommaire) echoue.
+    """
+    doc, _ = ouvrir_pdf(source, dossier_sortie)
+    pages_avant = len(doc)
+    mots_avant = compter_mots(doc)
+    sommaire_avant = len(doc.get_toc())
+    vides = pages_vraiment_vides(doc)
+    if vides and len(vides) < len(doc):
+        toc = doc.get_toc()
+        doc.delete_pages(vides)
+        if toc:
+            supprimees = sorted(vides)
+            nouveau = []
+            for niveau, t, page in toc:
+                avant = sum(1 for p in supprimees if p < page - 1)
+                nouveau.append([niveau, t,
+                                max(1, min(page - avant, len(doc)))])
+            try:
+                doc.set_toc(nouveau)
+            except Exception:
+                pass
+    else:
+        vides = []
+    meta = dict(doc.metadata or {})
+    meta["title"] = titre
+    if auteur:
+        meta["author"] = auteur
+    try:
+        doc.set_metadata(meta)
+    except Exception:
+        pass
+    for page in doc:
+        try:
+            if page.mediabox != page.cropbox:
+                page.set_mediabox(page.cropbox)
+        except Exception:
+            pass
+    try:
+        doc.subset_fonts()
+    except Exception:
+        pass
+    temporaire = dossier_sortie / (nom_sortie + ".structurel.part")
+    doc.save(temporaire, garbage=4, deflate=True, deflate_images=True,
+             deflate_fonts=True, use_objstms=1)
+    doc.close()
+    qpdf = shutil.which("qpdf")
+    if qpdf:
+        candidat = dossier_sortie / (nom_sortie + ".structurel.qpdf.part")
+        subprocess.run(
+            [qpdf, "--warning-exit-0", "--object-streams=generate",
+             "--compress-streams=y", "--recompress-flate",
+             str(temporaire), str(candidat)],
+            capture_output=True, text=True)
+        if candidat.exists() and candidat.stat().st_size > 0:
+            if candidat.stat().st_size < temporaire.stat().st_size:
+                candidat.replace(temporaire)
+            else:
+                candidat.unlink()
+    verif = pymupdf.open(temporaire)
+    ok = (len(verif) == pages_avant - len(vides)
+          and (not mots_avant
+               or abs(compter_mots(verif) - mots_avant)
+               <= max(10, mots_avant * 0.001))
+          and (not sommaire_avant
+               or len(verif.get_toc()) >= sommaire_avant))
+    verif.close()
+    if not ok:
+        temporaire.unlink(missing_ok=True)
+        return None, 0
+    return temporaire, temporaire.stat().st_size
 
 
 def traiter_pdf(source, chemin_relatif, dossier_sortie):
@@ -591,6 +670,33 @@ def traiter_pdf(source, chemin_relatif, dossier_sortie):
     vides_restantes = len(pages_vraiment_vides(verif))
     verif.close()
     taille_apres = temporaire.stat().st_size
+    # Copie plus lourde que l'original : repli structurel seul avant
+    # de declarer A_VERIFIER (promis apres le cas Android +0,5 %).
+    if (taille_apres >= taille_avant and not ECHANTILLON
+            and stats_images["images_reduites"]):
+        repli, taille_repli = copie_structurelle(
+            source, dossier_sortie, nom_sortie, titre, auteur)
+        if repli and taille_repli < taille_apres:
+            repli.replace(temporaire)
+            taille_apres = taille_repli
+            stats_images["images_ignorees"] = stats_images["images_vues"]
+            stats_images["images_reduites"] = 0
+            for cle in ("jbig2", "jpx", "jpeg", "png"):
+                stats_images[cle] = 0
+            note_reparation = (note_reparation +
+                "; repli structurel seul, passe images plus lourde"
+                ).strip("; ")
+            verif = pymupdf.open(temporaire)
+            pages_apres = len(verif)
+            mots_apres = compter_mots(verif)
+            sommaire_apres = len(verif.get_toc())
+            vides_restantes = len(pages_vraiment_vides(verif))
+            verif.close()
+        else:
+            if repli:
+                repli.unlink(missing_ok=True)
+            note_reparation = (note_reparation +
+                "; repli structurel essaye sans gain").strip("; ")
     problemes = []
     if pages_apres != pages_avant - len(vides):
         problemes.append(f"pages {pages_avant}->{pages_apres} "
@@ -600,8 +706,16 @@ def traiter_pdf(source, chemin_relatif, dossier_sortie):
     if sommaire_avant and sommaire_apres < sommaire_avant:
         problemes.append(f"sommaire {sommaire_avant}->{sommaire_apres}")
     if taille_apres >= taille_avant and not ECHANTILLON:
-        problemes.append("copie pas plus petite que l'original")
-    if problemes:
+        # Plus lourde que l'original : on conserve l'original tel quel,
+        # sous le nom charte. Jamais de copie degradee plus grosse.
+        temporaire.unlink(missing_ok=True)
+        shutil.copyfile(source, chemin_sortie)
+        taille_apres = taille_avant
+        note_reparation = (note_reparation +
+            "; original conserve, copie plus lourde").strip("; ")
+        statut = "ORIGINAL_CONSERVE"
+        problemes = []
+    elif problemes:
         temporaire.rename(dossier_sortie / (nom_sortie[:-4] + "__a_verifier" + nom_sortie[-4:]))
         statut = "A_VERIFIER"
     else:
@@ -627,7 +741,8 @@ def traiter_pdf(source, chemin_relatif, dossier_sortie):
             note_reparation,
             f"formats: JBIG2 {stats_images.get('jbig2', 0)}, "
             f"JPX {stats_images.get('jpx', 0)}, "
-            f"JPEG {stats_images.get('jpeg', 0)}"] + problemes if x),
+            f"JPEG {stats_images.get('jpeg', 0)}, "
+            f"PNG {stats_images.get('png', 0)}"] + problemes if x),
     }
 
 
@@ -702,8 +817,16 @@ def traiter_epub(source, chemin_relatif, dossier_sortie):
     except Exception as e:
         problemes.append(f"reouverture impossible : {e}")
     if taille_apres >= taille_avant and not ECHANTILLON:
-        problemes.append("copie pas plus petite que l'original")
-    if problemes:
+        # Plus lourde que l'original : on conserve l'original tel quel,
+        # sous le nom charte. Jamais de copie degradee plus grosse.
+        temporaire.unlink(missing_ok=True)
+        shutil.copyfile(source, chemin_sortie)
+        taille_apres = taille_avant
+        note_reparation = (note_reparation +
+            "; original conserve, copie plus lourde").strip("; ")
+        statut = "ORIGINAL_CONSERVE"
+        problemes = []
+    elif problemes:
         temporaire.rename(dossier_sortie / (nom_sortie[:-4] + "__a_verifier" + nom_sortie[-4:]))
         statut = "A_VERIFIER"
     else:
