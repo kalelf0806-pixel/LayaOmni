@@ -157,6 +157,8 @@ def diagnose_pdf(path, row):
         largest = (0, 0)
 
         for index in indexes:
+            if not RAPIDE and doc.page_count > 500 and index and index % 250 == 0:
+                print("  %s : page %d/%d" % (path.name, index, doc.page_count), flush=True)
             page = doc.load_page(index)
             text = page.get_text("text") or ""
             stripped = text.strip()
@@ -168,6 +170,28 @@ def diagnose_pdf(path, row):
             except Exception:
                 page_images = []
             image_occurrences += len(page_images)
+
+            # Densite via get_image_info sans xrefs : beaucoup plus rapide
+            # que get_image_rects image par image (qui bloquait plusieurs
+            # minutes sur un dictionnaire visuel de 960 pages).
+            try:
+                for info in page.get_image_info(xrefs=False):
+                    bbox = info.get("bbox") or (0, 0, 0, 0)
+                    width = info.get("width") or 0
+                    height = info.get("height") or 0
+                    dpi = 0
+                    if bbox[2] > bbox[0] and width:
+                        dpi = max(dpi, width / ((bbox[2] - bbox[0]) / 72.0))
+                    if bbox[3] > bbox[1] and height:
+                        dpi = max(dpi, height / ((bbox[3] - bbox[1]) / 72.0))
+                    if dpi:
+                        dpi_max = max(dpi_max, round(dpi))
+                        if dpi > 200:
+                            over_200dpi += 1
+                        if dpi > 300:
+                            over_300dpi += 1
+            except Exception:
+                pass
 
             if len(stripped) <= 2 and not page_images:
                 # Candidate vide : verifier dessins vectoriels, liens,
@@ -222,23 +246,6 @@ def diagnose_pdf(path, row):
                     largest = (width, height)
                 if max(width, height) > 2000:
                     over_2000px += 1
-                # Densite reelle : pixels divises par la taille affichee.
-                try:
-                    rects = page.get_image_rects(xref)
-                except Exception:
-                    rects = []
-                dpi = 0
-                for rect in rects:
-                    if rect.width > 0 and width:
-                        dpi = max(dpi, width / (rect.width / 72.0))
-                    if rect.height > 0 and height:
-                        dpi = max(dpi, height / (rect.height / 72.0))
-                if dpi:
-                    dpi_max = max(dpi_max, round(dpi))
-                    if dpi > 200:
-                        over_200dpi += 1
-                    if dpi > 300:
-                        over_300dpi += 1
 
         scanned_pages = len(sample_indexes(doc.page_count)) if RAPIDE else doc.page_count
         average = round(total_chars / scanned_pages, 1) if scanned_pages else 0
@@ -457,9 +464,43 @@ def main():
     print("Livres/fichiers trouves:", len(files))
     print("Lecture seule. Aucun livre ne sera modifie.")
     started = time.time()
-    rows = []
 
-    for number, path in enumerate(files, 1):
+    # Reprise : les lignes deja dans le CSV ne sont pas refaites. On peut
+    # donc interrompre (Ctrl+C), mettre le script a jour et relancer.
+    rows_by_path = {}
+    if CSV_OUT.is_file():
+        try:
+            with CSV_OUT.open(newline="", encoding="utf-8-sig") as f:
+                for old in csv.DictReader(f):
+                    if old.get("chemin_relatif"):
+                        row = {field: old.get(field, "") for field in FIELDS}
+                        for field in ("taille_octets",):
+                            try:
+                                row[field] = int(row[field])
+                            except Exception:
+                                row[field] = 0
+                        for field in ("taille_mio", "part_images_pourcent"):
+                            try:
+                                row[field] = float(row[field])
+                            except Exception:
+                                pass
+                        rows_by_path[row["chemin_relatif"]] = row
+        except Exception as exc:
+            print("CSV existant illisible, reprise ignoree:", exc)
+            rows_by_path = {}
+    current = {str(p.relative_to(ROOT)) for p in files}
+    rows_by_path = {k: v for k, v in rows_by_path.items() if k in current}
+    todo = [p for p in files if str(p.relative_to(ROOT)) not in rows_by_path]
+    if rows_by_path:
+        print("Reprise: %d deja diagnostiques, %d restants" % (
+            len(rows_by_path), len(todo)))
+
+    def ordered_rows():
+        return [rows_by_path[str(p.relative_to(ROOT))]
+                for p in files if str(p.relative_to(ROOT)) in rows_by_path]
+
+    done_this_run = 0
+    for path in todo:
         relative = path.relative_to(ROOT)
         size = path.stat().st_size
         real_type, magic_error = magic_type(path)
@@ -486,12 +527,24 @@ def main():
         else:
             row["nature_probable"] = "type_a_identifier"
 
-        rows.append(row)
-        if number % 25 == 0 or number == len(files):
-            write_csv(rows)
-            print("%d/%d - %s ecoulees" % (
-                number, len(files), time.strftime("%H:%M:%S", time.gmtime(time.time() - started))
+        rows_by_path[str(relative)] = row
+        done_this_run += 1
+        done = len(rows_by_path)
+        if done_this_run % 10 == 0 or done == len(files):
+            write_csv(ordered_rows())
+        if done_this_run % 25 == 0 or done == len(files):
+            elapsed = time.time() - started
+            eta = ""
+            if done_this_run and done < len(files):
+                remaining = elapsed / done_this_run * (len(files) - done)
+                eta = ", reste estime %s" % time.strftime(
+                    "%H:%M:%S", time.gmtime(remaining))
+            print("%d/%d - %s ecoulees%s" % (
+                done, len(files),
+                time.strftime("%H:%M:%S", time.gmtime(elapsed)), eta,
             ), flush=True)
+
+    rows = ordered_rows()
 
     # Empreinte seulement pour les fichiers de meme taille : c'est la seule
     # preuve d'un doublon exact, sans hacher toute la bibliotheque.
@@ -503,6 +556,8 @@ def main():
     if candidates:
         print("Verification des doublons exacts:", len(candidates), "fichiers de meme taille")
     for row, path in candidates:
+        if row["sha256_si_meme_taille"]:
+            continue
         try:
             row["sha256_si_meme_taille"] = sha256(path)
         except OSError as exc:
