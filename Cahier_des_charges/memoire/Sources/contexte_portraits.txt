@@ -1,0 +1,815 @@
+56-For Henry and Sam
+57-R.B.I.
+58-For Tamara, Alexander, Nicholas, and Marianne
+59-G.R.M.
+60-For Silas and Simi
+61-D.S.B.
+62-For Tyler, Alexandra, Connor, Samantha, and Evangeline
+63-E.A.P.
+64---- PAGE 7 ---
+65-About the Authors
+66:A headshot of Michael Gazzaniga, smiling. He is bald with a white fringe of hair. He wears
+67-rimless eyeglasses.
+68-Michael S. Gazzaniga was the founding director of the SAGE Center for the Study of the Mind,
+69-and is Distinguished Professor Emeritus of Psychological and Brain Sciences, at the University of
+70-California, Santa Barbara. He received a PhD from the California Institute of Technology in 1964,
+71-where he worked with Roger Sperry and had primary responsibility for initiating human split-brain
+72---- PAGE 8 ---
+73-research. He has carried out extensive studies on both subhuman primate and human behavior and
+74-cognition. He established the Program in Cognitive Neuroscience at Cornell Medical School, the Center
+75-for Cognitive Neuroscience at Dartmouth College, and the Center for Neuroscience at the University of
+76-California, Davis. He is the founding editor of the Journal of Cognitive Neuroscience and also a founder
+77-of the Cognitive Neuroscience Society. For 20 years he directed the Summer Institute in Cognitive
+78-Neuroscience, and he serves as editor in chief of the major reference text The Cognitive Neurosciences.
+79-He was a member of the President’s Council on Bioethics from 2001 to 2009. He is a member of the
+80-American Academy of Arts and Sciences, the National Academy of Medicine, and the National
+81-Academy of Sciences.
+82:A headshot of Richard Ivry, with a slight smile. He has a high forehead and salt-and-pepper
+83-gray hair.
+84-Richard B. Ivry is a Distinguished Professor of Psychology and Neuroscience at the University of
+85-California, Berkeley. He received his PhD from the University of Oregon in 1986, working with Steven
+86-Keele on a series of studies that helped bring the methods of cognitive neuroscience into the domain of
+87---- PAGE 9 ---
+88-motor control. His research program focuses on human performance, asking how cortical and
+89-subcortical networks in the brain select, initiate, and control movements. At Berkeley, he was a founding
+90-member of the Helen Wills Neuroscience Institute and has served as director of the Institute of
+91-Cognitive and Brain Sciences and chair of the Department of Psychology. He was an associate editor for
+92-the Journal of Cognitive Neuroscience and senior editor at eLife. His research accomplishments have
+93-been recognized with numerous awards, including the Troland Award from the National Academy of
+94-Sciences, the William James Fellow Award for lifetime achievement from the Association for
+95-Psychological Science, and election to the American Academy of Arts and Sciences.
+96:A headshot of George R. Mangun, smiling. He has graying brown hair with a receding hairline
+97-He is wearing metal-rimmed eyeglasses.
+98-George R. Mangun is the founding and co-director of the Center for Mind and Brain, and
+99-Distinguished Professor of Psychology and Neurology, at the University of California, Davis. He
+100-received his PhD in neuroscience from the University of California, San Diego in 1987. His research
+101-into brain attention mechanisms involves pioneering studies of multimodal brain imaging in cognitive
+102---- PAGE 10 ---
+103-neuroscience. He founded and directed the Center for Cognitive Neuroscience at Duke University, and
+104-the Center for Mind and Brain at the University of California, Davis, where he was also Dean of Social
+105-Sciences. He was the editor of Cognitive Brain Research, a senior editor of the Journal of Cognitive
+106-Neuroscience, and the founding editor of Frontiers in Cognition, and he was a member of the founding
+107-committee of the Cognitive Neuroscience Society. Among other awards, Mangun received a
+108-Distinguished Scientist Lecture Award from the American Psychological Association, an NIMH Senior
+109-Scientist Award, a Fulbright U.S. Distinguished Scholar Award, and the Society for Neuroscience Award
+110-for Education in Neuroscience. He is an elected fellow of the Association for Psychological Science and
+111-the American Association for the Advancement of Science.
+112:A headshot of Dani Bassett, with a slight smile. Her brown-blonde hair is cut short.
+113-Dani S. Bassett is the J. Peter Skirkanich Professor at the University of Pennsylvania, with
+114-appointments in Bioengineering, Electrical and Systems Engineering, Physics and Astronomy, and
+115-Neurology and Psychiatry. Bassett received a BS in physics from Penn State University and a PhD in
+116---- PAGE 11 ---
+117-physics from the University of Cambridge as an NIH Oxford–Cambridge Scholar. Bassett is best known
+118-for blending neural and systems engineering to identify fundamental mechanisms of cognition and
+119-disease in human brain networks. They have received multiple prestigious awards, including the
+120-American Psychological Association’s “Rising Star” award (2012), the Alfred P. Sloan Research
+121-Fellowship (2014), and a MacArthur Fellow Genius Grant (2014). Bassett has also been named one of
+122-Web of Science’s most Highly Cited Researchers for 4 years running. They are the author of more than
+123-450 peer-reviewed publications as well as numerous book chapters and teaching materials. They
+124-recently co-authored Curious Minds: The Power of Connection (MIT Press) with philosopher and twin
+125-Perry Zurn.
+126:A headshot of Elizabeth Phelps, smiling. Her chestnut-brown hair is shoulder length.
+127-Elizabeth A. Phelps is the Pershing Square Professor of Human Neuroscience at Harvard
+128-University. She received her PhD from Princeton University and served on the faculty of Yale
+129-University and New York University. Her laboratory has earned widespread acclaim for its
+130-groundbreaking research on how the human brain processes emotion, particularly as it relates to learning
+131---- PAGE 12 ---
+132-and memory. She is the recipient of career achievement awards from the Cognitive Neuroscience
+133-Society, the Social and Affective Neuroscience Society, the Association for Psychological Science, and
+134-the Brain and Behavior Research Foundation, and she received a Mentor Award from the Association
+135-for Psychological Science. She is a fellow of the Society of Experimental Psychologists and the
+136-American Academy of Arts and Sciences, and was a founding board member of the International
+--
+596-globe are aware of this new edition; and to copy editor Susan McColl, whose sharp eye for detail made
+597-every page of this book better.
+598-Community and Reviewer
+599-Acknowledgments: Cognitive Neuroscience,
+600-Sixth Edition
+601-Writing and revising a textbook is a community effort, which means we rely on the generous
+602-contributions and feedback of colleagues from across the nation and the world. Without them, cognitive
+603-neuroscience would not be where it is today. We are extremely grateful to all of the following reviewers,
+604-who took time from their busy schedules to review the manuscript of the Sixth Edition at various phases
+605-of development.
+606:Headshot of Stefano Anzellotti
+607-Stefano AnzellottiBoston College
+608:Headshot of Assaf Harel
+609-Assaf HarelWright State University
+610:Headshot of Chris Ashwin
+611---- PAGE 28 ---
+612-Chris AshwinUniversity of Bath
+613:Headshot of Almut Hupbach
+614-Almut HupbachLehigh University
+615:Headshot of Megan Boudewyn
+616-Megan Boudewyn University of California, Santa Cruz
+617:Headshot of Anna Kosovicheva
+618-Anna KosovichevaUniversity of Toronto, Mississauga
+619:Headshot of Amanda Chicoli
+620-Amanda Chicoli University of Maryland
+621---- PAGE 29 ---
+622:Headshot of Nicole Long
+623-Nicole LongUniversity of Virginia
+624:Headshot of Franco Delogu
+625-Franco Delogu Lawrence Technological University
+626:Headshot of Steven Neese
+627-Steven NeeseCornell College
+628:Headshot of Rutvik H. Desai
+629-Rutvik H. DesaiUniversity of South Carolina
+630---- PAGE 30 ---
+631:Headshot of Vinay Parikh
+632-Vinay ParikhTemple University
+633:Headshot of Anna Drummey
+634-Anna DrummeyVillanova University
+635:Headshot of Alessandra M. Passarotti
+636-Alessandra M. PassarottiUniversity of Illinois, Chicago
+637:Headshot of Dominic S. Fareri
+638-Dominic S. Fareri Adelphi University
+639---- PAGE 31 ---
+640:Headshot of Lauren D. Petley
+641-Lauren D. PetleyClarkson University
+642:Headshot of Samantha J. Fede
+643-Samantha J. FedeAuburn University
+644:Headshot of Jennifer Robinson
+645-Jennifer RobinsonAuburn University
+646:Headshot of Jocelyn Folk
+647-Jocelyn FolkKent State University
+648---- PAGE 32 ---
+649:Headshot of Jesse Sargent
+650-Jesse SargentFrancis Marion University
+651:Headshot of Isabel Gauthier
+652-Isabel GauthierVanderbilt University
+653:Headshot of Hilary E. Stebbins
+654-Hilary E. StebbinsUniversity of Mary Washington
+655:Headshot of Nicola Gregory
+656-Nicola GregoryBournemouth University
+657---- PAGE 33 ---
+658:Headshot of Chunyue Teng
+659-Chunyue TengLawrence University
+660:Headshot of Catherine Hanson
+661-Catherine HansonRutgers University
+662:Headshot of Jill D. Waring
+663-Jill D. WaringSaint Louis University
+664:Headshot of Stephen José Hanson
+665-Stephen José HansonRutgers University
+666---- PAGE 34 ---
+667:Headshot of Robert W. Wiley
+668-Robert W. WileyUniversity of North Carolina, Greensboro
+669:Headshot of Jong-Sun Yoon
+670-Jong-Sung YoonUniversity of South Dakota
+671:Headshot of Weiwei Zhang
+672-Weiwei ZhangUniversity of California, Riverside
+673-Another important reviewer of the Sixth Edition, not shown above, is Eunice Chen, Temple
+674-University.
+675-Reviewers of Previous Editions
+676-Finally, we are indebted to the many scientists and personal friends who reviewed earlier editions of
+677-this book. Some reviewed our words and critiqued our thoughts. Others allowed us to interview them.
+678-To all those listed below who reviewed previous editions and/or media, we offer our deep gratitude and
+679-thanks.
+680-Laura Hieber Adery, Vanderbilt University
+681-Eyal Aharoni, Georgia State University
+--
+1329-of blood, swabbed her neck wounds with turpentine, and cared for her through the night. The next
+1330-morning, feeling more chipper, she asked for a beer. Five days later, she was back to her old self
+1331-(Molnár, 2004; Zimmer, 2004; Figure 1.1).
+1332---- PAGE 54 ---
+1333-An illustration showing the resurrection of Anne Green. In the top left, two figures lie in bed,
+1334-with one saying, Behold God’s Providence. An open coffin is below the bed. On the right, a
+1335-woman is hanging by a noose from a wooden pole with a ladder. Two men are handling the
+1336-hanging corpse, and a woman is kneeling in front of them praying.
+1337-FIGURE 1.1 An artistic rendition of the miraculous resurrection of Anne Greene in 1650.
+1338---- PAGE 55 ---
+1339:A portrait of Thomas Willis.
+1340-FIGURE 1.2 Thomas Willis (1621–1675), a founder of clinical neuroscience.
+1341-Thomas Willis (Figure 1.2) owed much to Anne Greene and the fame brought to him by the events
+1342-of her resurrection. (Unfortunately, like many others in the history of science, this story shows how
+1343-science sometimes progresses via the unjust treatment of people from marginalized groups, including
+1344-women, children, the poor, and people of color.) With Willis’s growing fame came money and prestige
+1345-that allowed him to publish his work and disseminate his ideas. Over time, Willis became one of the
+1346-best-known doctors of his era: He coined the term neurology, and he was the first anatomist to link
+1347-specific brain damage—that is, changes in brain structure—to specific behavioral deficits and to
+1348-theorize how the brain transfers information. He drew these conclusions after treating patients
+1349-throughout their lives and performing autopsies on them after their deaths.
+--
+1423-as an object, an “it” that could be studied scientifically. Egyptologist Henri Frankfort called this leap
+1424-“breathtaking,” suggesting that scholars of the time “proceeded, with preposterous boldness, on an
+1425-entirely unproved assumption. They held that the universe is an intelligible whole. In other words, they
+1426-presumed that a single order underlies the chaos of our perceptions and, furthermore, that we are able to
+1427-comprehend that order” (Frankfort et al., 1977). The pre-Socratic Greek philosopher Thales, presaging
+1428-modern cognitive neuroscience, rejected supernatural explanations of phenomena and proclaimed that
+1429-every event had a natural cause. But on the subject of cognition, the early Greeks were limited in what
+1430-they could say: They lacked the methodology to systematically explore the brain and its thoughts (the
+1431-mind) through experimentation.
+1432---- PAGE 59 ---
+1433:A portrait of Rene Descartes.
+1434-FIGURE 1.4 René Descartes (1596–1650). Portrait by Frans Hals.
+1435-Over the past 2,500 years, an underlying tension has remained between two ideas concerning the
+1436-brain and the conscious mind. Thales represents one perspective, known as mind–brain monism, which
+1437-posits that cognition is produced by physical entities alone, specifically the flesh-and-blood brain. René
+1438-Descartes (Figure 1.4), a 17th-century French philosopher, mathematician, and scientist, is known for
+1439-the other perspective. He believed that the body (including the brain) had material properties and
+1440-worked like a machine, whereas the mind was nonmaterial and thus did not follow the laws of nature
+1441---- PAGE 60 ---
+1442-(that is, Newton’s laws of physics). Even so, he thought the two interacted: The mind could influence
+1443-the body and, through “the passions,” the body could influence the mind. Descartes had a difficult time
+--
+1471-and asking yourself a couple of questions. “Does the blob work as a single entity? Or is the blob
+1472-composed of individual parts carrying out specific functions in a coordinated manner, so that the blob just
+1473-looks as if it were acting as a single entity?” From a distance, the city of New York (another type of blob)
+1474-appears as an integrated whole, but it is actually composed of millions of individual processors—that is,
+1475-people. Perhaps people, in turn, are made of smaller, more specialized units.
+1476-This central issue—whether the mind is enabled by the whole brain working in concert or by
+1477-specialized parts of the brain working at least partly independently—is what fuels much of modern
+1478-research in cognitive neuroscience. As we’ll see, the dominant view has fluctuated over the years, and it
+1479-continues to change today.
+1480---- PAGE 62 ---
+1481:A portrait of Franz Joseph Gall.
+1482-FIGURE 1.5 Franz Joseph Gall (1758–1828), one of the founders of phrenology.
+1483-Thomas Willis foreshadowed cognitive neuroscience with the notion that isolated brain damage
+1484-(biology) could affect behavior (psychology), but his insights slipped from view. It took another century
+1485-for Willis’s ideas to resurface. A young German physician and neuroanatomist, Franz Joseph Gall (Figure
+1486-1.5), expanded on Willis’s ideas. After studying numerous patients, Gall became convinced that the brain
+1487-is the organ of the mind and that innate faculties are localized in specific regions of the cerebral cortex.
+1488-He thought the brain was organized around some 35 or more specific functions, ranging from cognitive
+1489-basics such as language and color perception to more ephemeral capacities such as affection and a moral
+1490-sense, and that each was supported by specific brain regions. These ideas were well received, and Gall
+1491-took his theory on the road, lecturing throughout Europe.
+--
+1522-phrenology, 1888.
+1523-Gall, apparently, was not politically astute. When asked to read the skull of Napoleon Bonaparte, he
+1524-did not ascribe to it the noble characteristics that the future emperor was sure he possessed. When Gall
+1525-later applied to the French Academy of Sciences in Paris, Napoleon decided phrenology needed closer
+1526-scrutiny and ordered the academy to obtain scientific evidence of its validity. Although Gall was a
+1527-physician and neuroanatomist, he was not a scientist. He observed correlations and sought only to
+1528-confirm, not disprove, them; in other words, he did not have causal evidence, nor did he undertake causal
+1529-experiments or causal reasoning. The academy asked physiologist Marie-Jean-Pierre Flourens (Figure
+1530-1.7) to see whether he could come up with any causal evidence to validate Gall’s theory.
+1531---- PAGE 67 ---
+1532:A portrait of Marie-Jean-Pierre Flourens.
+1533-a
+1534---- PAGE 68 ---
+1535-An illustration of a pigeon deprived of its cerebral hemispheres. The pigeon has its eyes
+1536-closed and is cocking its head to the left.
+1537-b
+1538-FIGURE 1.7(a) Marie-Jean-Pierre Flourens (1794–1867), who supported the idea later termed the
+1539-aggregate field theory. (b) The posture of a pigeon deprived of its cerebral hemispheres, as described
+1540-by Flourens.
+1541-Flourens set to work. He destroyed parts of the brains of pigeons and rabbits to observe what
+1542-happened. He was the first to show that certain parts of the brain were responsible for certain functions.
+--
+1550-essentially one faculty.” The theory of localized brain functions, known as localizationism, fell out of
+1551-favor. But only for a short while.
+1552-New evidence started trickling in from across Europe, and the pendulum slowly swung back to the
+1553-localizationist view. In 1836, a neurologist from Montpellier (in the south of France), Marc Dax, provided
+1554-one of the first pieces of evidence. He sent a report to the French Academy of Sciences about three
+1555-patients, noting that each had similar speech disturbances and similar left-hemisphere lesions (damage)
+1556-found at autopsy. At the time, a report from the provinces got short shrift in Paris, and it would be another
+1557-30 years before anyone took much notice of Dax’s observation that speech can be disrupted by a specific
+1558-lesion in the left hemisphere.
+1559---- PAGE 69 ---
+1560:A portrait of John Hughlings Jackson.
+1561-FIGURE 1.8 John Hughlings Jackson (1835–1911), an English neurologist who was one of the first
+1562-to recognize the localizationist view.
+1563-Meanwhile, in England, the neurologist John Hughlings Jackson (Figure 1.8) began to publish his
+1564-observations on the behavior of people with brain injury. He noticed that during the start of their seizures,
+1565-some patients with epilepsy moved in characteristic ways; the atypical firing of neurons in their brains
+1566-produced jerks in muscles that progressed in the same orderly pattern from one body part to another. This
+1567-phenomenon led Jackson to propose a topographic organization in the cerebral cortex: A map of the body
+1568-was represented across a particular cortical area, where one part represented the foot, another the lower
+1569-leg, and so on (see Box 1.1). The validity of this map was confirmed over a half century later by Wilder
+1570-Penfield.
+--
+1604-Jackson made these observations, he concluded that many regions of the brain contribute to a given
+1605-behavior.
+1606-Back in Paris, the well-known and respected physician Paul Broca (Figure 1.9a) published, in 1861,
+1607-the results of his autopsy of a patient who had been nicknamed Tan (his real name was Leborgne)—some
+1608-might argue the most famous neurological case in history. Tan had developed aphasia: He could
+1609-understand language, but “tan” was the only word he could utter. Broca found that Tan had a syphilitic
+1610-lesion in his left-hemisphere inferior frontal lobe. This region is now called Broca’s area. The impact of
+1611-this finding was huge. Here was a specific aspect of language that was impaired by a specific lesion. Soon
+1612-Broca had a series of patients suffering from similar problems.
+1613---- PAGE 71 ---
+1614:A portrait of Paul Broca.
+1615-a
+1616---- PAGE 72 ---
+1617-An illustration of the human brain showing the speech centers marked and connected.
+1618-Wernicke’s sensory speech center, labeled A, is in the middle; Broca’s area for speech, labeled
+1619-B, is to the left; and Wenicke’s area concerned with language comprehension and meaning,
+1620-labeled P c, is to the right.
+1621-b
+1622-FIGURE 1.9(a) Paul Broca (1824–1880). (b) The connections between the speech centers, from
+1623-Carl Wernicke’s 1876 article on aphasia. A = Wernicke’s sensory speech center; B = Broca’s area for
+1624-speech; Pc = Wernicke’s area concerned with language comprehension and meaning.
+--
+1656-Brodmann had. To a large extent, these investigators discovered that various cytoarchitectonically
+1657-described brain areas do indeed represent functionally distinct brain regions.
+1658-Despite this groundbreaking work in cytoarchitectonics, the revolution in our understanding of the
+1659-nervous system was taking place elsewhere. In Italy and Spain, an intense struggle was going on between
+1660-two brilliant neuroanatomists. The work of one led to the insights of the other. Camillo Golgi (Figure
+1661-1.11), an Italian physician, developed one of the most famous cell stains in the history of the world: the
+1662-silver method for staining neurons—la reazione nera, “the black reaction”—which impregnated
+1663-individual neurons with silver chromate. This stain permits visualization of individual neurons in their
+1664-entirety.
+1665---- PAGE 74 ---
+1666:A portrait of Camillo Golgi.
+1667-a
+1668---- PAGE 75 ---
+1669-Golgi’s drawings of different types of ganglion cells in dogs and cats. Each cell has a
+1670-central point with jagged lines branching out in all directions, with some of the lines forking
+1671-multiple times. Lines from different cells meet at several points.
+1672-b
+1673---- PAGE 76 ---
+1674-FIGURE 1.11(a) Camillo Golgi (1843–1926), cowinner of the 1906 Nobel Prize in Physiology or
+1675-Medicine. (b) Golgi’s drawings of different types of ganglion cells in dogs and cats.
+1676-Using Golgi’s method, the Spanish pathologist Santiago Ramón y Cajal (Figure 1.12) went on to find
+1677-that, contrary to the view of Golgi and others, neurons are discrete entities. Golgi had believed the whole
+1678-brain was a syncytium, a continuous mass of tissue that shares a common cytoplasm. Ramón y Cajal,
+1679-sometimes called the founder of modern neuroscience, was the first to identify the unitary nature of
+1680-neurons and to articulate what came to be known as the neuron doctrine, the concept that the nervous
+1681-system is composed of individual cells. He also recognized that the transmission of electrical information
+1682-went in only one direction, from the dendrites down to the axonal tip (Figure 1.13).
+1683:A portrait of Santiago Ramón y Cajal.
+1684---- PAGE 77 ---
+1685-a
+1686-
+1687---- PAGE 78 ---
+1688-Ramon y Cajal’s drawing of the afferent inflow to the mammalian cortex. Several roughly
+1689-parallel lines begin at the bottom left corner of the page, move to the right, and then move
+1690-upwards. The further left the lines are, the taller they reach before branching out into thick
+1691-clusters of jagged lines. The final line disrupts this pattern, however, and reaches all the way t
+1692-the top, forking all the way.
+1693-b
+--
+1702-the nervous system in 1837. The German physician and physicist Hermann von Helmholtz (Figure 1.15)
+1703-realized that electrical current in the cell was not a by-product of cellular activity, but rather the medium
+1704-that was carrying information along the axon of a nerve cell. He was also the first to suggest that
+1705-invertebrates would be good models for studying vertebrate brain mechanisms. British physiologist Sir
+1706-Charles Sherrington vigorously researched the neuron’s behavior and coined the term synapse to describe
+1707-the junction between two neurons. With Golgi, Ramón y Cajal, and these other bright minds, the neuron
+1708-doctrine was born—a discovery whose importance was highlighted by two Nobel Prizes in Physiology or
+1709-Medicine: the 1906 prize shared by Golgi and Ramón y Cajal, and the 1932 prize awarded to Sherrington
+1710-along with colleague Edgar Adrian.
+1711---- PAGE 79 ---
+1712:A portrait of Jan Evangelista Purkinje.
+1713-a
+1714---- PAGE 80 ---
+1715-An illustration of a Purkinje cell of the cerebellum. The cell body has a large network of
+1716-branching dendrites above it, and a small branching network of axons below it.
+1717-b
+1718-FIGURE 1.14(a) Jan Evangelista Purkinje (1787–1869), who described the first nerve cell in the
+1719-nervous system. (b) A Purkinje cell of the cerebellum.
+1720---- PAGE 81 ---
+1721:A portrait of Hermann Ludwig von Helmholtz.
+1722-a
+1723---- PAGE 82 ---
+1724-An illustration showing Helmholtz’s apparatus for measuring the velocity of neuronal
+1725-conduction, with the different parts marked with letters. The apparatus has a stand at the left
+1726-from which a vessel is suspended. It is then connected to other parts at right.
+1727-b
+1728-FIGURE 1.15(a) Hermann von Helmholtz (1821–1894). (b) Helmholtz’s apparatus for measuring
+1729-the velocity of neuronal conduction.
+1730-As the 20th century progressed, the localizationist views were mediated by those who saw that, even
+1731-though particular neuronal locations might serve independent functions, the network of these locations
+--
+1791-associationist view. Psychological associationists believed that the aggregate of a person’s experience
+1792-determined the course of their mental development.
+1793-One of the first scientists to study associationism was the German psychologist Hermann Ebbinghaus,
+1794-who, in the late 1800s, decided that complex processes like memory could be measured and analyzed. He
+1795-took his lead from the great psychophysicists Gustav Fechner and Ernst Heinrich Weber, who were hard at
+1796-work relating the physical properties of things such as light and sound to the psychological experiences
+1797-they produce in the observer. These measurements were rigorous and reproducible. Ebbinghaus was one
+1798-of the first to understand that more internal mental processes, such as memory, could also be measured
+1799-(refer to Chapter 9).
+1800---- PAGE 85 ---
+1801:A portrait of Edward L. Thorndike.
+1802-FIGURE 1.16 Edward L. Thorndike (1874–1949).
+1803-Even more influential to shaping the associationist view was a 1911 monograph by the American
+1804-psychologist Edward Thorndike (Figure 1.16). In it, he described his observations that when a response
+1805-was followed by a reward, it would be stamped into the organism as a habitual response. If no reward
+1806-followed a response, the response would disappear. Thus, rewards provided a mechanism for establishing
+1807-a more adaptive response.
+1808---- PAGE 86 ---
+1809-Associationism became the psychological explanation for behavior, and soon the American behavioral
+1810-psychologist John B. Watson (Figure 1.17) dominated the field. He proposed that psychology could be
+1811-objective only if it were based on observable behavior. He rejected Ebbinghaus’s methods and declared
+1812-that all talk of mental processes, which cannot be publicly observed, should be avoided. These ideas
+1813-evolved into the methodological stance of behaviorism.
+1814:A portrait of John B. Watson.
+1815-a
+1816---- PAGE 87 ---
+1817-A photo of a man wearing a mask and facing a baby, who looks shocked. A woman is
+1818-seated next to the baby and watching.
+1819-b
+1820-FIGURE 1.17(a) John B. Watson (1878–1958). (b) Watson and “Little Albert,” the focus of study in
+1821-one of Watson’s fear-conditioning experiments.
+1822-Behaviorism became committed to an idea, widely popularized by Watson, that any baby could be
+1823-turned into an adult who could do anything from tightrope walking to neurosurgery. Learning was the key,
+1824-and everybody had the same neural equipment with which to learn. Appealing to the American sense of
+1825-equality, American psychology was giddy with this idea of the brain as a blank slate on which to build
+1826-through learning and experience. Though disciples of the blank slate and behaviorism were well
+1827-intentioned, a behaviorist–associationist bias had crept in; every prominent psychology department at
+1828-every university in the country was run by people who held this view. Behaviorism persisted despite the
+1829-already well-established position—first articulated by Descartes, Leibniz, Immanuel Kant, Charles
+1830-Darwin, and others—that complexity is built into the human organism. Sensory information is merely
+1831-data on which preexisting mental structures act. This idea, which dominates psychology today, was
+1832-blithely asserted in that golden age, and later forgotten or ignored.
+1833---- PAGE 88 ---
+1834:A scanned Canadian stamp with a portrait of Neurosurgeon Wilder Penfield.
+1835-FIGURE 1.18 Wilder Penfield (1891–1976).
+1836-Psychologists in Britain and Canada did not share the behaviorist bias, however, and Montreal became
+1837-a hot spot for new ideas on how biology shapes cognition and behavior. In 1928, Wilder Penfield (Figure
+1838-1.18), an American who had studied neuropathology with Sherrington at Oxford, became Montreal’s first
+1839-neurosurgeon. In collaboration with Herbert Jasper, Penfield invented the Montreal procedure for treating
+1840-epilepsy, in which he surgically destroyed the neurons in the brain that produced the seizures. To
+1841-determine which cells to destroy, he stimulated various parts of the brain with electrical probes and
+1842-observed the results on the patients—who were awake, lying on the operating table under only local
+1843-anesthesia. From these observations, he was able to create maps of the sensory and motor cortices in the
+1844-brain (Penfield & Jasper, 1954), confirming the topographic predictions of John Hughlings Jackson from
+1845-over half a century earlier.
+1846---- PAGE 89 ---
+1847:A portrait of Donald O. Hebb.
+1848-FIGURE 1.19 Donald O. Hebb (1904–1985).
+1849-Penfield was joined by Nova Scotian psychologist Donald Hebb (Figure 1.19) to study the effects of
+1850-brain surgery and injury on neural function. Hebb became convinced that the workings of the brain
+1851-explained behavior, and that the psychology and biology of an organism were inseparable. Although this
+1852-idea is accepted now, Hebb was a maverick at the time.
+1853-In 1949, Hebb published a book, The Organization of Behavior: A Neuropsychological Theory, that
+1854-rocked the psychological world. In it he postulated that learning had a biological basis. The well-known
+1855-neuroscience mantra “cells that fire together, wire together” is a distillation of his proposal that neurons
+1856-can combine together into a single processing unit, and that the connection patterns of these units
+1857-comprise the ever-changing algorithms that determine the brain’s response to a stimulus. He pointed out
+1858-that the brain is active all the time, and that inputs from the outside only modify the ongoing activity. His
+1859-theory was subsequently used in the design of artificial neural networks.
+1860---- PAGE 90 ---
+1861:A portrait of Brenda Milner.
+1862-FIGURE 1.20 Brenda Milner (1918–).
+1863-British neuroscientist Brenda Milner (Figure 1.20) developed a set of behavioral studies on Penfield’s
+1864-patients, both before and after their surgery. When postsurgical patients began to complain about mild
+1865-memory loss, Milner became interested and was the first to provide anatomical and physiological proof of
+1866-multiple memory systems, including episodic memory (memory for events) and procedural memory
+1867-(memory for performing actions and skills). She went on to uncover the role of the frontal lobes in
+1868-processing memory and organizing information. For these and a range of other contributions, Milner is
+1869-sometimes called the founder of neuropsychology.
+1870---- PAGE 91 ---
+1871:A portrait of George. A. Miller.
+1872-FIGURE 1.21 George A. Miller (1920–2012).
+1873-The true end of the dominance of behaviorism and stimulus–response psychology in the United States
+1874-did not come until the late 1950s, when psychologists began to think in terms of cognition, not just
+1875-behavior. George Miller (Figure 1.21), who had been a confirmed behaviorist, had a change of heart in
+1876-the 1950s. In 1951, he had written an influential book entitled Language and Communication and noted in
+1877-the preface, “The bias is behavioristic.” Eleven years later, in 1962, he wrote another book, called
+1878-Psychology: The Science of Mental Life—a title signaling a complete rejection of the idea that psychology
+1879-should study only behavior.
+1880-On reflection, Miller determined that the exact date of his rejection of behaviorism and his cognitive
+1881-awakening was September 11, 1956, during the second Symposium on Information Theory, held at the
+--
+1888-the founder of information theory), and many others were in attendance.
+1889---- PAGE 92 ---
+1890-Big things were also happening in psychology. Signal detection and computer techniques, developed
+1891-in World War II to help the U.S. Department of Defense detect submarines, were now being applied by
+1892-psychologists James Tanner and John Swets to study perception. In 1956, Miller published his classic and
+1893-entertaining paper “The Magical Number Seven, Plus or Minus Two,” in which he described an
+1894-experiment revealing how much information we can keep in short-term memory: about seven items.
+1895-Miller concluded that the brain, among other things, is an information processor and, breaking the bonds
+1896-of behaviorism, he realized that the contents of the mind could be studied, thereby setting into motion the
+1897-“cognitive revolution.”
+1898:A portrait of Noam Chomsky.
+1899-FIGURE 1.22 Noam Chomsky (1928–).
+1900---- PAGE 93 ---
+1901-That same year, Miller also came across a preliminary version of the linguist Noam Chomsky’s ideas
+1902-on syntactic theories (Figure 1.22; for a review, see Chomsky, 2006). In an article titled “Three Models
+1903-for the Description of Language,” Chomsky showed how the sequential predictability of speech follows
+1904-from adherence to grammatical, not probabilistic, rules. For example, although children are exposed to
+1905-only a finite set of word orders, they can come up with a sentence and word order they have never heard
+1906-before. They did not assemble that new sentence using associations made from previous exposure to word
+1907-orders. Chomsky’s deep message, which Miller gleaned, was that learning theory—associationism, then
+1908-heavily championed by the behaviorist B. F. Skinner—could in no way explain how children learned
+1909-language. The complexity of language was built into the brain, and it ran on rules and principles that
+1910-transcended all people and all languages. It was innate and it was universal.
+1911-Thus, on September 11, 1956, after a year of exploration, Miller realized that, although behaviorism
+1912-had important theories to offer, it could not explain all learning. He then set out with Chomsky to
+1913-understand the psychological implications of Chomsky’s theories by using psychological testing methods,
+1914-and the field of cognitive psychology was born. Miller’s ultimate goal, quickly shared by others, was to
+1915-understand how the brain works as an integrated whole—to understand the workings of the brain and the
+1916-conscious mind it produces. A few years later the new field of cognitive neuroscience was born.
+1917:A portrait of Patricia Goldman-Rakic.
+1918-FIGURE 1.23 Patricia Goldman-Rakic (1937–2003).
+1919---- PAGE 94 ---
+1920-A hallmark of cognitive neuroscience is that it is draws from different disciplines. Miller had stuck his
+1921-nose into the worlds of linguistics and computer science and had come out with revelations for
+1922-psychology and neuroscience. In the same vein, in the 1970s Patricia Goldman-Rakic (Figure 1.23) put
+1923-together a multidisciplinary team of people working in biochemistry, anatomy, electrophysiology,
+1924-pharmacology, and behavior. She was curious about one of Brenda Milner’s memory systems, working
+1925-memory, and chose to ignore the behaviorists’ claim that the higher cognitive function of the prefrontal
+1926-cortex could not be studied. As a result, she produced the first description of the circuitry of the prefrontal
+1927-cortex and how it relates to working memory (Goldman-Rakic, 1987).
+--
+2031-(known) laws of nature, such as statistical and causal mechanical explanations. Statistical explanations
+2032-focus on how variables are conditionally dependent on one another. For example, neuroscientist Antonia
+2033-Kaczkurkin developed a statistical explanation when she observed a statistical relationship between
+2034-youth’s internalizing symptoms (for example, sadness, anxiety, and loneliness) and structural
+2035-characteristics of their brains (▼ Kaczkurkin et al., 2020). In contrast to statistical explanations, causal
+2036-mechanistic explanations draw on causal processes and causal interactions. For example, do changes in
+2037-brain structure cause changes in anxiety? If so, we may have excavated a causal explanation.
+2038---- PAGE 97 ---
+2039-Behind the CITATION
+2040---- PAGE 98 ---
+2041:A portrait of Antonia Kaczkurkin.
+2042---- PAGE 99 ---
+2043-Q & A With Antonia Kaczkurkin
+2044-Antonia Kaczkurkin, PhD, received her MA and PhD degrees in clinical psychology from the
+2045-University of Minnesota. She was a postdoctoral fellow at the University of Pennsylvania before
+2046-joining Vanderbilt University as an assistant professor in psychology in the College of Arts and
+2047-Science. Her research integrates multimodal measures, including neuroimaging and
+2048-psychophysiology, to develop a comprehensive understanding of the basic mechanisms underlying
+2049-anxiety and depressive disorders.
+2050-Q. Your paper “Neurostructural Heterogeneity in Youths with Internalizing Symptoms” offers
+2051-an excellent example of the research paradigms that set your work apart from other research
+--
+2112-each. One way to define a causal explanation is to use James Woodward’s interventionist account,
+2113-wherein “C causes E if and only if there is a possible intervention that changes C such that under that
+2114-intervention, E would change.” A causal explanation, then, is an explanation that exhibits or traces this
+2115-sort of dependence and answers the question, “What if things had been different?” (Woodward, 2004,
+2116-2018). We saw this type of approach earlier in this chapter. Recall that Flourens attempted to provide
+2117-causal evidence for Gall’s theory. Flourens found that the cerebellum (C) causes equilibrium (E) because
+2118-there is an intervention (surgery) that changes C (by removing it) such that under that intervention, E
+2119-would change (equilibrium disappeared). Flourens’s work therefore provided a causal explanation for
+2120-the capacity to maintain equilibrium.
+2121---- PAGE 101 ---
+2122:A portrait of Mazviita Chirimuuta.
+2123-FIGURE 1.24 Mazviita Chirimuuta, contemporary philosopher of science, University of
+2124-Pittsburgh.
+2125-Not all explanations need be causal. Non-causal explanations also arise from conceptual, logical,
+2126-mathematical, and statistical connections or relations. Formally, a non-causal explanation can be defined
+2127-by negation: Such explanations “do not work by describing contextually relevant features of the world’s
+2128-network of causal relations” (Lange, 2018). In neuroscience, an example of a non-causal explanation has
+2129-been studied in some depth by philosopher Mazviita Chirimuuta at the University of Pittsburgh
+2130-(Chirimuuta, 2017; Figure 1.24). Visit your ebook to see a conversation with Mazviita Chirimuuta on
+2131-the role of philosophy in science.
+2132-The phenomenon to be explained is the function of a retinal circuit, and the explanatory account is
+2133-an algorithm (Chirimuuta, 2018). Is the circuit a causal explanation for the algorithm? No. Rather, the
+2134-circuit implements the algorithm. In other words, the circuit is a non-causal explanation for the
+2135-algorithm.
+2136---- PAGE 102 ---
+2137:A portrait of Celeste Kidd.
+2138---- PAGE 103 ---
+2139-FIGURE 1.25 Celeste Kidd, developmental cognitive neuroscientist, UC Berkeley.
+2140-The drive to explain, to find connections, and to build networks of knowledge is characteristic of
+2141-human curiosity (Zurn et al., 2022). How does this curiosity begin in a mind, and can we develop a
+2142-framework for understanding it so that we know how to think about the myriad findings on the mind and
+2143-brain presented in this textbook? Our desire to know is often triggered by the observation that our
+2144-understanding is incomplete, whether that incomplete understanding is based on missing relations
+2145-(“connects to”) or missing pieces (X, Y). As Celeste Kidd (Figure 1.25), a professor of psychology at
+2146-UC Berkeley and colleagues showed, our curiosity is greatest when we think missing information is
+2147-close by and, therefore, that it might be reachable (Wade & Kidd, 2019). This piquing of our curiosity
+--
+2207-that nevertheless produce effective predictions are referred to as explanatory fictions by Alisa Bokulich
+2208-at Boston University. Bokulich is a philosopher of science whose work in thought experiments,
+2209-representations, and data models is particularly relevant to contemporary neuroscience.
+2210-Description, explanation, and prediction can be distinguished from one another, but they are not
+2211-always completely independent. The right description can in fact explain (Scriven, 1962). Sometimes,
+2212-an explanation can make a prediction. And, sometimes, predictions are built on explanations and derive
+2213-their power from explanatory models. In other words, in the real world there may be important ways in
+2214-which description, explanation, and prediction overlap (Watts et al., 2018). Hence in studying cognitive
+2215-neuroscience, examining the potentially complex interrelations between these three approaches to
+2216-inquiry is essential.
+2217:A portrait of Lauren N. Ross.
+2218-FIGURE 1.26 Lauren N. Ross, philosopher of science, UC Irvine.
+2219-How do contemporary cognitive neuroscientists determine the type of cause they are searching for?
+2220-This is a question that Lauren Ross, a philosopher of science at UC Irvine, has spent significant time
+2221-thinking about. Historically, there has been a significant focus on one particular type of cause called
+2222-mechanism (Craver & Tabery, 2019). Common to several current conceptions of mechanism are four
+2223-basic features: (1) a phenomenon, (2) parts, (3) causings, and (4) organization (Craver & Tabery, 2019).
+2224-Some biological phenomena can be understood as a mechanical system—such as a car engine (Ross,
+2225-2021). Like brains, car engines have different parts, organized in a particular way that produce different
+2226---- PAGE 106 ---
+2227-phenomena. For example, the mechanism underlying the generation of energy is combustion of fuel in
+--
+2344-phenomenon’s outcome.
+2345-structuring cause
+2346-A cause that structures the realization of some phenomenon, such as neural activity patterns.
+2347-triggering cause
+2348-A cause that triggers a sequence of events that compose a process.
+2349---- PAGE 109 ---
+2350-1.6 The Changing Landscape of
+2351-Cognitive Neuroscience
+2352-
+2353---- PAGE 110 ---
+2354:A portrait of Alexa Irene Canady.
+2355-FIGURE 1.27 Alexa Irene Canady (1950–), first Black woman neurosurgeon in the United States.
+2356-In this chapter, we have attempted to present the history of the development of cognitive
+2357-neuroscience fairly, but the reality is that, for many centuries, the prime contributors to the field were
+2358-European men, partly due to social injustices that precluded women, people of color, and other groups
+2359-from participating in scientific research. There have been exceptions, however, and the field is slowly
+2360-changing. For example, Dorothy Klenke Nash (1898–1976) was the first female neurosurgeon in the
+2361-United States and remained the only one until 1960. In 1953, Clarence Sumner Greene Sr. became the
+2362-first Black neurosurgeon, and it wasn’t until 1981 that Alexa Irene Canady (Figure 1.27) became the
+2363-first Black woman neurosurgeon in the United States.
+2364---- PAGE 111 ---
+2365:A portrait of Audrey S. Penn.
+2366-FIGURE 1.28 Audrey S. Penn (1934–), the first Black woman to direct a National Institute of
+2367-Health.
+2368-In this chapter’s historical account, we’ve now arrived at the time when many of the greatest minds
+2369-in cognitive neuroscience are women, including Brenda Milner, Patricia Goldman-Rakic, and many
+2370-others. In 1988, Audrey S. Penn (Figure 1.28) became the first Black woman to direct one of the
+2371-National Institutes of Health—specifically, the National Institute of Neurological Disorders and Stroke,
+2372---- PAGE 112 ---
+2373-which provides significant support to the field of cognitive neuroscience. The presence of these women
+2374-and people of color in the field has been and continues to be an important catalyst for ongoing efforts to
+2375-increase the field’s inclusivity.
+--
+4692-provided by the sensory areas.
+4693-Cortical Limbic Areas
+4694-While most of the limbic system’s structures are subcortical, the limbic areas of the cortex lie on the
+4695-ventral and medial surfaces of the cerebral hemispheres and include the amygdala, the piriform cortex, the
+4696-septal area, the substantia innominata, and the hippocampal formation. These areas have the greatest
+4697-number of reciprocal interconnections with the hypothalamus. Like the paralimbic areas, the limbic areas
+4698-are major contributors to behavior via the roles they play in processing emotion, arousal, motivation, and
+4699-memory.
+4700-Behind the CITATION
+4701---- PAGE 220 ---
+4702:A photo portrait of Taraz Lee.
+4703-Q & A With Taraz Lee
+4704-Taraz Lee, PhD, is a professor in the Department of Psychology at the University of Michigan
+4705-and the director there of the Cognition, Control, and Action Laboratory. He received a BS in
+4706-symbolic systems from Stanford University and a PhD in Psychology from UC Berkeley. His
+4707-research focuses on understanding the interaction between cognitive control processes (such as
+4708-working memory and attention) and lower-level sensory and motor processing, using a combination
+4709-of computational modeling, noninvasive brain stimulation, and neuroimaging.
+4710-Q. In the cited study, to determine whether there is a competitive interaction between explicit
+4711-and implicit memory systems you used transcranial magnetic stimulation to disrupt the functioning
+4712-of either the dorsolateral prefrontal cortex (PFC) or the ventrolateral PFC, and then asked
+--
+12558-Further examination revealed some puzzling features of his perceptual deficits. He was shown the two
+12559-paintings in Figure 5.34 and was asked to describe them. With the Monet he looked puzzled, declaring he
+12560-saw no definable forms, just an abstract blend of colors and shapes, similar to the deficits he experienced
+12561-at home. Yet when he was shown the Picasso, he readily identified the figure in the painting as a woman
+12562-or young girl.
+12563---- PAGE 555 ---
+12564-A detail from Claude Monet’s Luncheon on the Grass showing a man wearing a hat, paint
+12565-in a hazy manner.
+12566-a
+12567---- PAGE 556 ---
+12568:Pablo Picasso’s Weeping Woman, a portrait of a crying woman painted out of sharp,
+12569-colorful shapes.
+12570-b
+12571-FIGURE 5.34 Two portraits.(a) Detail from Luncheon on the Grass, painted in the 1860s by the
+12572-French impressionist Claude Monet (not to be confused with a similarly titled painting by Edouard
+12573-Manet). (b) Pablo Picasso’s Weeping Woman, painted in 1937 during his cubist period. © 2008
+12574-Estate of Pablo Picasso/Artists Right Society (ARS), New York.
+12575-This dissociation is compelling, for most people would readily agree the Monet is more realistic.
+12576-While Monet painted gradual changes in contrast and color, Picasso painted the parts of his work as
+12577---- PAGE 557 ---
+12578-separate units, with sharp contrasts in brightness and vivid colors. P.T.’s neurologist thought P.T.’s deficit
+--
+13786-the ventral pathway or an occipitoparietal site to disrupt processing along the dorsal pathway. (b)
+13787-While scene perception was easier overall, performance on this task was reduced following OPA
+13788-stimulation relative to the control condition, stimulation over the vertex (midline). In contrast, LOC
+13789-stimulation disrupted object perception. LOC = lateral occipital cortex; OPA = occipital place area;
+13790-TMS = transcranial magnetic stimulation.
+13791---- PAGE 604 ---
+13792-These studies underscore that spatial processing in the dorsal pathway can be exploited not just to tell
+13793-us where something is, but also to tell us what it is, with the latter likely emerging through interactions
+13794-with activity along the ventral pathway.
+13795-Behind the CITATION
+13796:A portrait of Marlene Behrmann.
+13797-Q & A With Marlene Behrmann
+13798-Marlene Behrmann, PhD, is Professor of Ophthalmology at the University of Pittsburgh.
+13799-Trained as a clinical speech pathologist, she began studying the human cortical visual system during
+13800---- PAGE 605 ---
+13801-her doctoral research. Questions about hemispheric organization, cortical interactivity and
+13802-dynamics, and plasticity are major themes of her research program.
+13803-Q. In your research lab at the University of Pittsburgh, you work not only with healthy adults
+13804-with no history of neurological disease, but also with participants who have visual processing
+13805-disorders such as congenital prosopagnosia (a deficit in the ability to recognize faces). What are the
+13806-benefits of such a holistic sampling approach?
+--
+16309---- PAGE 711 ---
+16310-7.1 Selective Attention and the
+16311-Anatomy of Attention
+16312-At the end of the 19th century, the great American psychologist William James (Figure 7.2) made an
+16313-astute observation:
+16314-Every one knows what attention is. It is the taking possession by the mind, in clear and vivid
+16315-form, of one out of what seem several simultaneously possible objects or trains of thought.
+16316-Focalization, concentration, of consciousness are of its essence. It implies withdrawal from some
+16317-things in order to deal effectively with others, and is a condition which has a real opposite in the
+16318-confused, dazed, scatterbrained state. (W. James, 1890)
+16319:A portrait of William James and Henry James.
+16320-FIGURE 7.2 William James (1842–1910, on the right), with his younger brother, Henry James, th
+16321-novelist.
+16322-James insightfully captured key characteristics of attentional phenomena that are under investigation
+16323-today. “The taking possession by the mind” suggests that we can choose the focus of attention; that is, it
+16324-can be voluntary. “One out of what seem several simultaneously possible objects or trains of thought”
+16325-refers to the inability to attend to many things at once, and hence the selective aspects of attention.
+16326---- PAGE 712 ---
+16327-Regarding the limited capacity in attention, James noted, “It implies withdrawal from some things in
+16328-order to deal effectively with others.”
+16329-As articulate as James’s writings were, little was known about the behavioral, computational, or
+--
+21029-Learning how to produce the action in an optimal manner—becoming an expert—takes us to a
+21030-different level of skill (▼ Yarrow, Brown, & Krakauer, 2009). Becoming an expert fine-tunes the
+21031-system to make the movement in the most efficient and skillful manner. Not only does this require
+21032-lots of physical practice; it also requires cognitive abilities such as persistence, attention, and self-
+21033-control. Motor skill also involves honing perceptual skills. LeBron James’s success on the basketball
+21034-court is due to his extraordinary motor skills, and to his ability to rapidly recognize the position of
+21035-his teammates and opponents. His pattern recognition abilities enable him to quickly determine
+21036-whether he should drive to the basket or pull up and pass to an open teammate.
+21037-Behind the CITATION
+21038---- PAGE 933 ---
+21039:A photo portrait of John Krakauer.
+21040-Q & A With John Krakauer
+21041-John Krakauer, PhD, is John C. Malone Professor, Professor of Neurology, Neuroscience, and
+21042-Physical Medicine and Rehabilitation, and Director of the Brain, Learning, Animation, and
+21043-Movement Lab (www.BLAM-lab.org) at The Johns Hopkins University School of Medicine. His
+21044-book, Broken Movement: The Neurobiology of Motor Recovery after Stroke, was published by the
+21045-MIT Press in 2017.
+21046-Q. In “Inside the Brain of an Elite Athlete: The Neural Processes That Support High
+21047-Achievement in Sports,” you unpack some of the neural underpinnings of what distinguishes elite
+21048-athletes from others. Can you tell us about one salient finding from this review?
+21049-A. I think the most salient aspect of the review is essentially negative: We do not know how to map
+--
+23634-knowledge about objects, have extensive damage to the anterior temporal lobes.
+23635-While recognition clearly entails the retrieval of memory content, some non-mnemonic processes may
+23636-also track with successful retrieval (see M. B. Miller & Dobbins, 2014). ▼ Roberto Cabeza and
+23637-colleagues (2008) of Duke University have proposed a functional parallel between more widespread
+23638-parietal activations during retrieval and visuospatial attention. Their attention-to-memory model argues
+23639-that the dorsal regions of the superior parietal lobule are necessary for a top-down search of episodic
+23640-memory for specific content and that the ventral regions of the inferior parietal lobule are critical to
+23641-capturing attention once the salient content is identified.
+23642-Behind the CITATION
+23643---- PAGE 1045 ---
+23644:A photo portrait of Roberto Cabeza.
+23645---- PAGE 1046 ---
+23646-Q & A With Roberto Cabeza
+23647-Roberto Cabeza, PhD, is originally from Buenos Aires, Argentina. For many years he lived in
+23648-Japan, where he received his PhD from the University of Tsukuba. He is currently a professor of
+23649-psychology and neuroscience at Duke University, and a core member at the Center for Cognitive
+23650-Neuroscience. He is also an elected fellow of the Society of Experimental Psychologists.
+23651-Q. In your cited study, “Parietal Cortex and Episodic Memory: An Attentional Account,” you
+23652-sought to unravel a fascinating scientific puzzle: Why is it that parietal lesions do not typically yield
+23653-severe episodic memory deficits even though parietal activations are some of the most frequent in
+23654-functional neuroimaging studies of episodic memory? Can you briefly summarize your findings?
+--
+33222-cluttered kitchen (weak evidence). Julie infers she is getting a puppy. Participants are then asked if this
+33223-inference makes Julie happy or sad (▼ Koster-Hale, Richardson, Velez, Asaba, Young, & Saxe, 2017).
+33224-The researchers found that the pattern of response in the rTPJ coded whether the formation of belief in
+33225-the other person (that is, Julie thinks she’s getting a puppy) is based on strong or weak evidence. In
+33226-contrast, the vmPFC coded the valence of the response resulting from this inference. Consistent with their
+33227-prior study, this research suggests that the rTPJ may be specifically involved in weighing the evidence for
+33228-a mental state or belief, whereas the MPFC may be involved in weighing motivational or other personal
+33229-characteristics.
+33230-Behind the CITATION
+33231---- PAGE 1405 ---
+33232:A photographic portrait of Rebecca Saxe.
+33233-Q & A With Rebecca Saxe
+33234-Rebecca Saxe, PhD, is the John W. Jarve (1978) Professor of Brain and Cognitive Sciences and
+33235-the Associate Dean of Science at MIT. She studies the development and neural basis of human
+33236-cognition, focusing on social cognition. Saxe obtained her BA from Oxford University, her PhD
+33237-from MIT, and was a Harvard Junior Fellow before joining the MIT faculty in 2006. A member of
+33238-the American Academy of Arts and Sciences, she has received the Troland Award from the National
+33239-Academy of Sciences, a Guggenheim fellowship, and the MIT Committed to Caring Award for
+33240-graduate mentorship.
+33241---- PAGE 1406 ---
+33242-An M R I of a parent kissing a child’s forehead.
+--
+34469-bedside and using a frequency-ordered French alphabet, she would go through the alphabet until Bauby
+34470-blinked at the correct letter, which she wrote down. It took 200,000 blinks to write The Diving Bell and
+34471-the Butterfly, a book describing his conscious experience as he lay paralyzed (Figure 14.4). Though he
+34472-described feeling stiffness and pain, and dearly missing playful and spontaneous interactions with his
+34473-children, Bauby continued,
+34474-My mind takes flight like a butterfly. There is so much to do. You can wander off in space or in
+34475-time, set out for Tierra del Fuego or for King Midas’s court. You can visit the woman you love, slide
+34476-down beside her and stroke her still-sleeping face. You can build castles in Spain, steal the Golden
+34477-Fleece, discover Atlantis, realize your childhood dreams and adult ambitions. (Bauby, 1997, p. 5)
+34478---- PAGE 1449 ---
+34479:A portrait of a healthy Jean-Dominique Bauby.
+34480-a
+34481---- PAGE 1450 ---
+34482-A photo showing Jean-Dominique Bauby in a hospital bed, looking up at a woman next to
+34483-the bed who is taking notes.
+34484-b
+34485-FIGURE 14.4 Jean-Dominique Bauby, (a) before stroke and (b) afterward with locked-in syndrome
+34486-while describing his experience to an amanuensis.
+34487-Arousal Regulation
+34488-Sleep and wakefulness are regulated by a complex interplay of neurotransmitters, neuropeptides, and
+34489-hormones released by structures located in the basal forebrain, hypothalamus, and brainstem. The
+--
+41081-WEINER, K. S., BARNETT, M. A., LORENZ, S., CASPERS, J., STIGLIANI, A., AMUNTS, K., ZILLES, K.,
+41082-FISCHL, B., & GRILL-SPECTOR, K. (2017). The cytoarchitecture of domain-specific regions in human
+41083-high-level visual cortex. Cerebral Cortex, 27(1), 146–161. https://doi.org/10.1093/cercor/bhw361
+41084-WEISKRANTZ, L. (1956). Behavioral changes associated with ablation of the amygdaloid complex
+41085-in monkeys. Journal of Comparative and Physiological Psychology, 49(4), 381–391.
+41086-https://doi.org/10.1037/h0088009
+41087-WEISKRANTZ, L. (1986). Blindsight: A case study and implications. Oxford University Press.
+41088-WEISKRANTZ, L., WARRINGTON, E. K., SANDERS, M. D., & MARSHALL, J. (1974). Visual capacity in
+41089-the hemianopic field following a restricted occipital ablation. Brain, 97(4), 709–728.
+41090-https://doi.org/10.1093/brain/97.1.709
+41091:WENINGER, A., & ARLOTTA, P. (2023). A family portrait of human brain cells. Science, 382(6667),
+41092-168–169. https://doi.org/10.1126/science.adk4857
+41093-WHALEN, P. J. (1998). Fear, vigilance, and ambiguity: Initial neuroimaging studies of the human
+41094-amygdala. Current Directions in Psychological Science, 7(6), 177–188. https://doi.org/10.1111/1467-
+41095-8721.ep10836912
+41096-WHALEN, P. J. (2007). The uncertainty of it all. Trends in Cognitive Sciences, 11(12), 499–500.
+41097-https://doi.org/10.1016/j.tics.2007.08.016
+41098-WHALEN, P. J., KAGAN, J., COOK, R. G., DAVIS, F. C., KIM, H., POLIS, S., MCLAREN, D. G.,
+41099-SOMERVILLE, L. H., MCLEAN, A. A., MAXWELL, J. S., & JOHNSTONE, T. (2004). Human amygdala
+41100-responsivity to masked fearful eye whites. Science, 306(5704), 2061.
+41101-https://doi.org/10.1126/science.1103617
