@@ -6,3 +6,10 @@ app/build/
 local.properties
 *.apk
 *.aab
+# Livres et bases : telephone + Dropbox, jamais GitHub (voir JOURNAL_DE_BORD.md)
+*.pdf
+*.epub
+*.db
+# Cles : telephone uniquement
+Cahier_des_charges/Keys/*
+!Cahier_des_charges/Keys/README.md

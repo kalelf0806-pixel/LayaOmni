@@ -41,7 +41,7 @@ git fetch origin main --prune --quiet
 if [ -n "$(git status --porcelain)" ]; then
   echo "Travail local non commite detecte : sauvegarde dans bricolage-$STAMP"
   git checkout -b "bricolage-$STAMP" --quiet
-  git add -A && git commit -m "bricolage local sauvegarde avant sync $STAMP" --quiet
+  git add -A -- ':!*.pdf' ':!*.epub' ':!*.db' && git commit -m "bricolage local sauvegarde avant sync $STAMP" --quiet
 fi
 git checkout main --quiet
 git reset --hard origin/main --quiet
