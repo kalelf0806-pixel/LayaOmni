@@ -929,7 +929,7 @@ def main():
     if rapport_csv.exists():
         with open(rapport_csv, newline="", encoding="utf-8") as f:
             for ligne in csv.DictReader(f):
-                if ligne.get("statut") == "OK" and \
+                if ligne.get("statut") in ("OK", "ORIGINAL_CONSERVE", "ERREUR_ORIGINAL_CONSERVE") and \
                         (sortie / ligne.get("sortie", "")).exists():
                     deja[ligne["source"]] = ligne
     resultats = list(deja.values())
