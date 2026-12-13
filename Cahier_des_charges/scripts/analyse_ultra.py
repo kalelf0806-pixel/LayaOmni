@@ -225,27 +225,57 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default=str(BASE))
     ap.add_argument("--sortie", default=str(SORTIE))
+    ap.add_argument("--un-fichier", action="store_true",
+                    help="mode enfant : un seul fichier, JSON sur stdout")
     ap.add_argument("fichiers", nargs="*")
     args = ap.parse_args()
     base, sortie = Path(args.base), Path(args.sortie)
     sortie.mkdir(parents=True, exist_ok=True)
     cibles = args.fichiers or LOT9
-    resultats = []
-    for rel in cibles:
+    if args.un_fichier:
+        rel = cibles[0]
         chemin = Path(rel) if Path(rel).is_absolute() else base / rel
-        print(f"Analyse : {rel}", flush=True)
         entree = {"chemin": rel, "existe": chemin.exists()}
         if chemin.exists():
             entree["taille_octets"] = chemin.stat().st_size
             entree["taille_mio"] = round(chemin.stat().st_size / 1048576, 2)
             try:
-                if chemin.suffix.lower() == ".epub":
-                    entree.update(analyser_epub(chemin))
-                else:
-                    entree.update(analyser_pdf(chemin))
+                entree.update(analyser_epub(chemin)
+                              if chemin.suffix.lower() == ".epub"
+                              else analyser_pdf(chemin))
             except Exception as e:
                 entree["erreur"] = f"{type(e).__name__}: {e}"
+        print("JSON_RESULTAT:" + json.dumps(entree, ensure_ascii=False))
+        return
+    # Isolation : un fichier qui plante ou bloque MuPDF ne tue pas les
+    # autres. Chaque analyse tourne en sous-processus avec delai max.
+    resultats = []
+    for rel in cibles:
+        print(f"Analyse : {rel}", flush=True)
+        try:
+            p = subprocess.run(
+                [sys.executable, __file__, "--base", str(base),
+                 "--sortie", str(sortie), "--un-fichier", rel],
+                capture_output=True, text=True, timeout=240)
+            ligne = [l for l in p.stdout.splitlines()
+                     if l.startswith("JSON_RESULTAT:")]
+            if ligne:
+                entree = json.loads(ligne[-1][len("JSON_RESULTAT:"):])
+                avert = [l for l in (p.stdout + p.stderr).splitlines()
+                         if "MuPDF error" in l]
+                if avert:
+                    entree["avertissements_mupdf"] = avert[:20]
+            else:
+                entree = {"chemin": rel, "erreur":
+                          f"sous-processus code {p.returncode}: "
+                          f"{(p.stderr or p.stdout)[-500:]}"}
+        except subprocess.TimeoutExpired:
+            entree = {"chemin": rel,
+                      "erreur": "delai 240 s depasse, fichier bloque"}
         resultats.append(entree)
+        print(f"  -> {entree.get('pages', '?')} pages, "
+              f"erreur={entree.get('erreur') or entree.get('erreur_ouverture', 'aucune')}",
+              flush=True)
     (sortie / "analyse_ultra.json").write_text(
         json.dumps(resultats, ensure_ascii=False, indent=1), encoding="utf-8")
     with open(sortie / "analyse_ultra.csv", "w", newline="", encoding="utf-8") as f:
