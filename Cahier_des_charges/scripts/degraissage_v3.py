@@ -513,6 +513,25 @@ def traiter_pdf(source, chemin_relatif, dossier_sortie):
         doc.set_metadata(nouvelles_meta)
     except Exception:
         pass
+    # Loups structurels (audit 2026-12-13) : pages recadrees dont la
+    # MediaBox depasse la zone affichee (contenu hors cadre conserve),
+    # polices embarquees completes non subsetees.
+    boites = 0
+    for page in doc:
+        try:
+            if page.mediabox != page.cropbox:
+                page.set_mediabox(page.cropbox)
+                boites += 1
+        except Exception:
+            pass
+    if boites:
+        note_reparation = (note_reparation +
+            f"; boites normalisees {boites}").strip("; ")
+    try:
+        doc.subset_fonts()
+        note_reparation = (note_reparation + "; polices subsetees").strip("; ")
+    except Exception:
+        pass
     tome = detecter_tome(chemin_relatif, titre)
     nom_sortie = nom_charte(titre, auteur, ".pdf", tome)
     if ECHANTILLON:
