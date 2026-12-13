@@ -11,7 +11,13 @@ IN="$1"; [ -f "$IN" ] || IN="$SRC/$1"
 [ -f "$IN" ] || { echo "ERREUR : introuvable : $1"; exit 1; }
 {
 echo "===== $(basename "$IN") : $(stat -c%s "$IN") octets ====="
-echo "--- type reel (magic bytes) ---"; file "$IN"
+echo "--- type reel (magic bytes) ---"
+python3 - "$IN" <<'PYEOF'
+import sys
+with open(sys.argv[1],"rb") as f: head=f.read(16)
+print("magic :", head[:8])
+print("PDF" if head.startswith(b"%PDF") else "ZIP/EPUB" if head.startswith(b"PK") else "autre")
+PYEOF
 case "$IN" in
 *.pdf|*.PDF)
   echo "--- metadonnees pdfinfo ---"; pdfinfo "$IN" 2>/dev/null
