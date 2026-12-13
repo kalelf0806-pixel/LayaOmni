@@ -943,7 +943,12 @@ def main():
             ecrire_rapport()
             return 130
         except Exception as e:
-            r = {"source": rel, "statut": "ERREUR",
+            try:
+                shutil.copyfile(chemin, sortie / chemin.name)
+            except Exception:
+                pass
+            r = {"source": rel, "sortie": chemin.name,
+                 "statut": "ERREUR_ORIGINAL_CONSERVE",
                  "note": f"{type(e).__name__}: {e}"}
             print(f"   ERREUR : {r['note']}", flush=True)
         resultats.append(r)
