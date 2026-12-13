@@ -2,6 +2,7 @@ package com.bennoura.laya.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -16,7 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -103,21 +104,23 @@ class MainActivity : ComponentActivity() {
 
                 Scaffold(
                     topBar = {
-                        TopAppBar(
-                            title = { Text(stringResource(R.string.app_name)) },
-                            actions = {
-                                Button(
-                                    onClick = { vm.emergencyStopAll() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.padding(end = 8.dp)
-                                ) {
-                                    Icon(Icons.Default.Stop, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(if (busy) stringResource(R.string.main_stop_active) else stringResource(R.string.main_stop))
+                        if (tab != 0) {
+                            TopAppBar(
+                                title = { Text(stringResource(R.string.app_name)) },
+                                actions = {
+                                    Button(
+                                        onClick = { vm.emergencyStopAll() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(end = 8.dp)
+                                    ) {
+                                        Icon(Icons.Default.Stop, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (busy) stringResource(R.string.main_stop_active) else stringResource(R.string.main_stop))
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     },
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
@@ -134,6 +137,7 @@ class MainActivity : ComponentActivity() {
                     Column(
                         Modifier
                             .fillMaxSize()
+                            .then(if (tab == 0) Modifier.statusBarsPadding() else Modifier)
                             .padding(padding)
                             .consumeWindowInsets(padding)
                             .imePadding()
@@ -146,7 +150,7 @@ class MainActivity : ComponentActivity() {
                                 Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(stringResource(R.string.main_files_banner), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                     Button(onClick = {
-                                        runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }
+                                        runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, "package:${ctx.packageName}".toUri())) }
                                             .onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
                                     }) { Text(stringResource(R.string.main_files_enable)) }
                                 }

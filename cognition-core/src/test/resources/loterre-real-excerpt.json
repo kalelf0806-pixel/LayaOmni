@@ -1,0 +1,122 @@
+{
+  "context": {
+    "uri": "@id",
+    "lang": "@language",
+    "value": "@value",
+    "Concept": "skos:Concept",
+    "prefLabel": "skos:prefLabel",
+    "altLabel": "skos:altLabel",
+    "hiddenLabel": "skos:hiddenLabel",
+    "definition": "skos:definition",
+    "broader": "skos:broader",
+    "narrower": "skos:narrower",
+    "related": "skos:related",
+    "exactMatch": "skos:exactMatch",
+    "deprecated": "owl:deprecated",
+    "domain": "inist:domain",
+    "semCategory": "inist:semCategory",
+    "inScheme": "skos:inScheme"
+  },
+  "total_noeuds": 5,
+  "noeuds": {
+    "http://data.loterre.fr/ark:/67375/P66-DBQ2D6HP-T": {
+      "uri": "http://data.loterre.fr/ark:/67375/P66-DBQ2D6HP-T",
+      "type": "Concept",
+      "created": {"type":"http://www.w3.org/2001/XMLSchema#date","value":"2021-06-24"},
+      "modified": {"type":"http://www.w3.org/2001/XMLSchema#date","value":"2025-02-26"},
+      "deprecated": {"type":"http://www.w3.org/2001/XMLSchema#boolean","value":"true"},
+      "exactMatch": {"uri":"http://purl.obolibrary.org/obo/BFO_0000030"},
+      "hiddenLabel": [{"lang":"en","value":"objects"},{"lang":"fr","value":"objets"}],
+      "prefLabel": [{"lang":"en","value":"object"},{"lang":"fr","value":"objet"}],
+      "inScheme": {"uri":"http://data.loterre.fr/ark:/67375/P66"},
+      "broader": {"uri":"http://data.loterre.fr/ark:/67375/P66-N6GDMC82-T"}
+    },
+    "http://data.loterre.fr/ark:/67375/P66-T0LMM8FT-M": {
+      "uri": "http://data.loterre.fr/ark:/67375/P66-T0LMM8FT-M",
+      "type": "Concept",
+      "deprecated": {"type":"http://www.w3.org/2001/XMLSchema#boolean","value":"true"},
+      "definition": [
+        {"lang":"en","value":"Anatomical structure with a specific function."},
+        {"lang":"fr","value":"Structure anatomique exerçant une fonction spécifique."}
+      ],
+      "exactMatch": [
+        {"uri":"http://data.loterre.fr/ark:/67375/2CX-SRGV5WB5-K"},
+        {"uri":"http://purl.obolibrary.org/obo/UBERON_0000062"},
+        {"uri":"http://purl.org/sig/ont/fma/fma67498"},
+        {"uri":"https://en.wikipedia.org/wiki/Organ_(anatomy)"},
+        {"uri":"https://fr.wikipedia.org/wiki/Organe"},
+        {"uri":"https://www.wikidata.org/wiki/Q712378"}
+      ],
+      "hiddenLabel": [{"lang":"fr","value":"organes"},{"lang":"en","value":"organs"}],
+      "prefLabel": [{"lang":"en","value":"organ"},{"lang":"fr","value":"organe"}],
+      "inScheme": {"uri":"http://data.loterre.fr/ark:/67375/P66"},
+      "broader": {"uri":"http://data.loterre.fr/ark:/67375/P66-C4BRZDKH-W"}
+    },
+    "http://data.loterre.fr/ark:/67375/P66-ZSMR5965-W": {
+      "uri": "http://data.loterre.fr/ark:/67375/P66-ZSMR5965-W",
+      "type": "Concept",
+      "altLabel": [
+        {"lang":"en","value":"emotion processing"},
+        {"lang":"en","value":"emotional process"},
+        {"lang":"fr","value":"traitement émotionnel"},
+        {"lang":"fr","value":"état émotionnel"}
+      ],
+      "definition": [
+        {"lang":"en","value":"A process that realizes an emotion."},
+        {"lang":"fr","value":"Processus qui réalise une émotion."}
+      ],
+      "hiddenLabel": [
+        {"lang":"en","value":"emotion processes"},
+        {"lang":"fr","value":"processus émotionnels"}
+      ],
+      "prefLabel": [{"lang":"en","value":"emotion process"},{"lang":"fr","value":"processus émotionnel"}],
+      "inScheme": {"uri":"http://data.loterre.fr/ark:/67375/P66"},
+      "broader": {"uri":"http://data.loterre.fr/ark:/67375/P66-RV949J4G-9"},
+      "narrower": {"uri":"http://data.loterre.fr/ark:/67375/P66-JJV6GSWP-1"},
+      "related": [
+        {"uri":"http://data.loterre.fr/ark:/67375/P66-C5ZPF04J-R"},
+        {"uri":"http://data.loterre.fr/ark:/67375/P66-J6P7BVWC-2"},
+        {"uri":"http://data.loterre.fr/ark:/67375/P66-JJM51Q6H-4"}
+      ]
+    },
+    "http://data.loterre.fr/ark:/67375/P66-M9G3M45V-3": {
+      "uri": "http://data.loterre.fr/ark:/67375/P66-M9G3M45V-3",
+      "type": "Concept",
+      "domain": [
+        {"lang":"fr","value":"Multidisciplinaire"},
+        {"lang":"en","value":"Multidisciplinary"}
+      ],
+      "semCategory": [
+        {"lang":"en","value":"Animal"},
+        {"lang":"fr","value":"Animal"},
+        {"lang":"fr","value":"Homme"},
+        {"lang":"en","value":"Human"}
+      ],
+      "prefLabel": [
+        {"lang":"en","value":"developmental process"},
+        {"lang":"fr","value":"processus développemental"}
+      ],
+      "inScheme": {"uri":"http://data.loterre.fr/ark:/67375/P66"},
+      "broader": {"uri":"http://data.loterre.fr/ark:/67375/P66-RV949J4G-9"},
+      "narrower": [
+        {"uri":"http://data.loterre.fr/ark:/67375/P66-C5T6XKTC-T"},
+        {"uri":"http://data.loterre.fr/ark:/67375/P66-D5HX1ZR6-W"}
+      ],
+      "related": {"uri":"http://data.loterre.fr/ark:/67375/P66-RBGX2487-F"}
+    }
+    ,
+    "http://data.loterre.fr/ark:/67375/P66-Multidisciplinaire": {
+      "uri": "http://data.loterre.fr/ark:/67375/P66-Multidisciplinaire",
+      "type": "ConceptGroup",
+      "superGroup": {"uri":"http://data.loterre.fr/ark:/67375/P66-DomainGroup"},
+      "inScheme": {"uri":"http://data.loterre.fr/ark:/67375/P66"},
+      "prefLabel": [
+        {"lang":"fr","value":"Multidisciplinaire"},
+        {"lang":"en","value":"Multidisciplinary"}
+      ],
+      "member": [
+        {"uri":"http://data.loterre.fr/ark:/67375/P66-M9G3M45V-3"}
+      ]
+    }
+  }
+}

@@ -8,29 +8,21 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.util.Locale
 import kotlin.math.*
 
 /**
- * 1. Calculateur Scientifique & Ingenieur deterministe (0 token, 0 RAM)
+ * Calculateur scientifique déterministe : toutes les expressions sont
+ * évaluées localement par MatlabExpressionEngine, sans appel au modèle.
  */
-class MathCalcNativeSkill : NativeSkill {
-    override val id = "math_calc"
+class MatlabCalcNativeSkill : NativeSkill {
+    override val id = "matlab_calc"
 
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult {
         val raw = input.trim()
-        if (raw.isBlank()) {
-            return SkillResult.Markdown(
-                "Calculateur Ingénieur (0-Token)",
-                "Exemples :\n- `sqrt(144) + 2^10 * sin(pi/6)`\n- `0xFF` ou `255 en hex bin`\n- `convertis 20 dBm en mW`\n- `convertis 100 Mbps en Mo/s`\n- `stats 12 15 18 22 30`"
-            )
-        }
-        // CORRECTIF 2026-12-09 : aucune suppression de préfixe par mot-clé
-        // (l'ancien `^(calc|calcule|calculer)` coupait « calc » dans
-        // « calcule » et laissait « ule 42 * 18 »). L'expression est
-        // EXTRAITE par sa forme : seuls les jetons mathématiques
-        // (nombres, opérateurs, parenthèses, fonctions de la grammaire
-        // de l'évaluateur) sont retenus, dans l'ordre où ils apparaissent.
+        if (raw.isBlank()) return SkillResult.Markdown(
+            "Calculateur Ingénieur (0-Token)",
+            "Exemples :\n- `[1 2; 3 4] * [5; 6]`\n- `A = [1 2; 3 4]; det(A)`\n- `inv(A)`, A \\ b, `eig(A)`, `fft([1 2 3 4])`\n- `eye(3)`, `zeros(2,3)`, `ones(2,2)`\n- `sqrt(144) + 2^10 * sin(pi/6)`\n- `convertis 20 dBm en mW`"
+        )
         return runCatching {
             if (CONVERSION_PATTERN.containsMatchIn(raw)) return@runCatching handleConversion(raw)
             if (Regex("^0x[0-9a-f]+$", RegexOption.IGNORE_CASE).matches(raw)) {
@@ -41,45 +33,39 @@ class MathCalcNativeSkill : NativeSkill {
                 val v = raw.drop(2).toLong(2)
                 return@runCatching SkillResult.Markdown("Conversion Base", "- **Binaire** : `$raw`\n- **Décimal** : `$v`\n- **Hex** : `0x${v.toString(16).uppercase()}`")
             }
-            val cleanExpr = extractMathExpression(raw)
-            val evalRes = runCatching { evalExpr(cleanExpr) }
-            if (evalRes.isSuccess) {
-                val res = evalRes.getOrThrow()
-                val formatted = if (abs(res - res.roundToLong()) < 1e-9 && abs(res) < 1e15) {
-                    val lv = res.roundToLong()
-                    val baseNote = if (lv in 0..1_000_000L) "\n- **Hex** : `0x${lv.toString(16).uppercase()}` | **Bin** : `0b${lv.toString(2)}`" else ""
-                    "- **Expression** : `$cleanExpr`\n- **Résultat exact** : **$lv**$baseNote"
-                } else {
-                    "- **Expression** : `$cleanExpr`\n- **Résultat** : **${String.format(Locale.US, "%.8g", res)}**"
-                }
-                return@runCatching SkillResult.Markdown("Calculateur Ingénieur (0-Token)", formatted, "Moteur Kotlin déterministe")
+            val normalized = raw.replace(Regex("(?i)^(calcule|calculer|résous|resous|évalue|evalue)\\s+"), "")
+            val expression = normalized.replace(
+                Regex("\\b(sqrt|sin|cos|tan|exp|log10|log)\\s+(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+))\\b", RegexOption.IGNORE_CASE)
+            ) { "${it.groupValues[1]}(${it.groupValues[2]})" }
+            val result = runCatching { MatlabExpressionEngine.evaluate(expression) }
+            if (result.isSuccess) {
+                val value = result.getOrThrow()
+                return@runCatching SkillResult.Markdown(
+                    "Calculateur Ingénieur (0-Token)",
+                    "- **Expression** : `$expression`\n\n${MatlabExpressionEngine.toMarkdown(value)}",
+                    "Moteur matriciel Kotlin déterministe"
+                )
             }
-            // Aucune expression évaluable : une simple liste de nombres
-            // (>= 2) devient des statistiques — sans aucun mot-clé.
             val nums = Regex("""-?\d+(?:[.,]\d+)?""").findAll(raw)
                 .mapNotNull { it.value.replace(",", ".").toDoubleOrNull() }.toList()
-            if (nums.size >= 2) return@runCatching handleStats(raw)
-            SkillResult.Error("Aucune expression mathématique trouvée dans « ${raw.take(80)} ».")
+            if (nums.size >= 2 && !looksLikeMatrixOrFunction(raw)) return@runCatching handleStats(raw)
+            SkillResult.Error("Calcul impossible : ${result.exceptionOrNull()?.message ?: "expression invalide"}")
         }.getOrElse { SkillResult.Error("Calcul impossible : ${it.message}") }
     }
 
+    private fun looksLikeMatrixOrFunction(s: String): Boolean =
+        '[' in s || ']' in s || "\\" in s || Regex("""\.\*|\./|\.\^|\b(det|inv|eig|fft|eye|zeros|ones|trace|norm)\s*\(""", RegexOption.IGNORE_CASE).containsMatchIn(s)
+
     companion object {
-        /**
-         * Forme structurelle d'une conversion d'unités : `<nombre> <unité>
-         * <connecteur> <unité>`. Ce n'est pas une détection d'intention
-         * par mot-clé : c'est la grammaire du convertisseur (les unités
-         * supportées sont celles de [convertUnits]).
-         */
         val CONVERSION_PATTERN: Regex =
             Regex("""(-?\d+(?:[.,]\d+)?)\s*([a-zA-Z°/%]+)\s+(?:en|to|->|vers)\s+([a-zA-Z°/%]+)""", RegexOption.IGNORE_CASE)
 
         private val SUPPORTED_UNIT_PAIRS: Set<Pair<String, String>> = setOf(
             "dbm" to "mw", "mw" to "dbm", "dbm" to "w", "w" to "dbm",
             "bar" to "pa", "pa" to "bar", "bar" to "psi", "psi" to "bar",
-            "deg" to "rad", "rad" to "deg",
-            "c" to "f", "°c" to "°f", "f" to "c", "°f" to "°c",
-            "c" to "k", "°c" to "k", "k" to "c", "k" to "°c",
-            "mbps" to "mo/s", "mo/s" to "mbps",
+            "deg" to "rad", "rad" to "deg", "c" to "f", "°c" to "°f",
+            "f" to "c", "°f" to "°c", "c" to "k", "°c" to "k",
+            "k" to "c", "k" to "°c", "mbps" to "mo/s", "mo/s" to "mbps",
             "go" to "mo", "gb" to "mb", "mo" to "go", "mb" to "gb",
             "km/h" to "m/s", "m/s" to "km/h"
         )
@@ -92,38 +78,16 @@ class MathCalcNativeSkill : NativeSkill {
         }
     }
 
-    /**
-     * Extrait l'expression mathématique contenue dans une phrase en
-     * langage naturel, en ne gardant que les jetons de la grammaire de
-     * l'évaluateur : nombres, opérateurs, parenthèses, fonctions
-     * (`sqrt`, `sin`, ...) et constantes (`pi`). Aucun mot n'est coupé :
-     * « calcule 42 * 18 » donne « 42 * 18 », « sqrt(144) + 2^10 »
-     * reste intact.
-     */
-    private fun extractMathExpression(raw: String): String {
-        // Noms longs d'abord (log10 avant log, asin avant sin).
-        val tokenRx = Regex(
-            """(sqrt|cbrt|asin|acos|atan|log10|log2|floor|ceil|round|sin|cos|tan|log|ln|exp|abs)\s*\(|pi\b|\be\b|-?\d+(?:[.,]\d+)?|[+\-*/^%()]|×|÷"""
-        )
-        val tokens = tokenRx.findAll(raw).map { m ->
-            m.value.replace("×", "*").replace("÷", "/").replace(",", ".").trim()
-        }.filter { it.isNotBlank() }.toList()
-        return tokens.joinToString(" ")
-    }
-
     private fun handleStats(numsRaw: String): SkillResult {
         val nums = Regex("""-?\d+(?:[.,]\d+)?""").findAll(numsRaw)
             .mapNotNull { it.value.replace(",", ".").toDoubleOrNull() }.toList().sorted()
         if (nums.isEmpty()) return SkillResult.Error("Aucun nombre détecté pour les statistiques.")
-        val n = nums.size
-        val sum = nums.sum()
-        val mean = sum / n
-        val med = if (n % 2 == 1) nums[n / 2] else (nums[n / 2 - 1] + nums[n / 2]) / 2.0
-        val variance = nums.sumOf { (it - mean).pow(2) } / n
-        val std = sqrt(variance)
+        val n = nums.size; val sum = nums.sum(); val mean = sum / n
+        val median = if (n % 2 == 1) nums[n / 2] else (nums[n / 2 - 1] + nums[n / 2]) / 2.0
+        val variance = nums.sumOf { (it - mean) * (it - mean) } / n
         return SkillResult.Markdown(
             "Statistiques ($n valeurs)",
-            "- **Min / Max** : ${nums.first()} / ${nums.last()}\n- **Somme** : ${"%.4g".format(sum)}\n- **Moyenne** : ${"%.6g".format(mean)}\n- **Médiane** : ${"%.6g".format(med)}\n- **Écart-type (σ)** : ${"%.6g".format(std)}",
+            "- **Min / Max** : ${nums.first()} / ${nums.last()}\n- **Somme** : $sum\n- **Moyenne** : $mean\n- **Médiane** : $median\n- **Écart-type (σ)** : ${kotlin.math.sqrt(variance)}",
             "Moteur Kotlin déterministe"
         )
     }
@@ -131,14 +95,13 @@ class MathCalcNativeSkill : NativeSkill {
     private fun handleConversion(raw: String): SkillResult {
         val m = CONVERSION_PATTERN.find(raw) ?: error("Format attendu : '<valeur> <unité1> en <unité2>'")
         val v = m.groupValues[1].replace(",", ".").toDouble()
-        val u1 = m.groupValues[2].lowercase()
-        val u2 = m.groupValues[3].lowercase()
+        val u1 = m.groupValues[2].lowercase(); val u2 = m.groupValues[3].lowercase()
         val out = convertUnits(v, u1, u2)
         return SkillResult.Markdown("Conversion ($u1 → $u2)", "**$v $u1** = **$out $u2**", "Moteur Kotlin déterministe")
     }
 
     private fun convertUnits(v: Double, u1: String, u2: String): String {
-        val fmt: (Double) -> String = { String.format(Locale.US, "%.6g", it) }
+        val fmt: (Double) -> String = { String.format(java.util.Locale.US, "%.6g", it) }
         return when (u1 to u2) {
             "dbm" to "mw" -> fmt(10.0.pow(v / 10.0))
             "mw" to "dbm" -> fmt(10.0 * log10(v))
@@ -163,95 +126,6 @@ class MathCalcNativeSkill : NativeSkill {
             else -> error("Conversion '$u1 -> $u2' non supportée.")
         }
     }
-
-    private fun evalExpr(s: String): Double {
-        var pos = -1; var ch = 0
-        fun nextChar() { ch = if (++pos < s.length) s[pos].code else -1 }
-        fun eat(charToEat: Int): Boolean {
-            while (ch == ' '.code) nextChar()
-            if (ch == charToEat) { nextChar(); return true }
-            return false
-        }
-        val parser = object {
-        fun parseExpression(): Double {
-            var x = parseTerm()
-            while (true) {
-                x = when {
-                    eat('+'.code) -> x + parseTerm()
-                    eat('-'.code) -> x - parseTerm()
-                    else -> return x
-                }
-            }
-        }
-        fun parseFactor(): Double {
-            if (eat('+'.code)) return parseFactor()
-            if (eat('-'.code)) return -parseFactor()
-            var x: Double
-            val startPos = pos
-            if (eat('('.code)) {
-                x = parseExpression()
-                if (!eat(')'.code)) error("Parenthèse fermante manquante")
-            } else if ((ch in '0'.code..'9'.code) || ch == '.'.code) {
-                if (ch == '0'.code && pos + 1 < s.length && (s[pos + 1] == 'x' || s[pos + 1] == 'X')) {
-                    nextChar(); nextChar()
-                    val hStart = pos
-                    while (ch in '0'.code..'9'.code || ch in 'a'.code..'f'.code || ch in 'A'.code..'F'.code) nextChar()
-                    x = s.substring(hStart, pos).toLong(16).toDouble()
-                } else {
-                    while ((ch in '0'.code..'9'.code) || ch == '.'.code) nextChar()
-                    x = s.substring(startPos, pos).toDouble()
-                }
-            } else if (ch in 'a'.code..'z'.code || ch in 'A'.code..'Z'.code) {
-                while (ch in 'a'.code..'z'.code || ch in 'A'.code..'Z'.code || ch in '0'.code..'9'.code) nextChar()
-                val func = s.substring(startPos, pos).lowercase()
-                x = when (func) {
-                    "pi" -> PI
-                    "e" -> E
-                    else -> {
-                        val arg = parseFactor()
-                        when (func) {
-                            "sqrt" -> sqrt(arg)
-                            "cbrt" -> cbrt(arg)
-                            "abs" -> abs(arg)
-                            "sin" -> sin(arg)
-                            "cos" -> cos(arg)
-                            "tan" -> tan(arg)
-                            "asin" -> asin(arg)
-                            "acos" -> acos(arg)
-                            "atan" -> atan(arg)
-                            "ln" -> ln(arg)
-                            "log", "log10" -> log10(arg)
-                            "log2" -> log2(arg)
-                            "exp" -> exp(arg)
-                            "floor" -> floor(arg)
-                            "ceil" -> ceil(arg)
-                            "round" -> round(arg)
-                            else -> error("Fonction inconnue : $func")
-                        }
-                    }
-                }
-            } else error("Caractère inattendu : '${ch.toChar()}'")
-            if (eat('^'.code)) x = x.pow(parseFactor())
-            return x
-        }
-        fun parseTerm(): Double {
-            var x = parseFactor()
-            while (true) {
-                x = when {
-                    eat('*'.code) -> x * parseFactor()
-                    eat('/'.code) -> x / parseFactor()
-                    eat('%'.code) -> x % parseFactor()
-                    else -> return x
-                }
-            }
-        }
-        }
-
-        nextChar()
-        val v = parser.parseExpression()
-        if (pos < s.length) error("Symbole inattendu : '${ch.toChar()}'")
-        return v
-    }
 }
 
 /**
@@ -271,7 +145,7 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
         val includeChat: Boolean = false
     )
 
-    private val protectedFiles = setOf("config_laya.txt", "laya_settings.json", "laya_memory_fts.db", "suivi_candidatures.csv")
+    private val protectedFiles = setOf("config_laya.txt", "laya_settings.json", "laya_memory_fts.db")
     private val knownExts = setOf("md", "py", "kt", "txt", "json", "csv", "pdf", "sh", "c", "cpp", "h", "sql", "xml", "yaml", "yml", "db", "jpg", "png", "wav", "m4a")
 
     private fun safeResolve(root: File, rawPath: String): File {
@@ -357,7 +231,7 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
                 "find_ext" -> {
                     val ext = opIntent.query.trim().trimStart('.').lowercase()
                     val files = root.walkTopDown()
-                        .filter { it.isFile && !it.parentFile.name.equals("Temp", true) }
+                        .filter { it.isFile && it.parentFile?.name?.equals("Temp", true) != true }
                         .filter { opIntent.includeChat || !it.relativeTo(root).path.startsWith("Chat" + File.separator) }
                         .filter { it.extension.equals(ext, true) }
                         .take(35)
@@ -370,7 +244,7 @@ class FileVaultNativeSkill(private val pdfRenderer: NativePdfRenderer) : NativeS
                     val q = opIntent.query.ifBlank { opIntent.path }.trim().lowercase()
                     val tokens = q.split(Regex("\\s+")).filter { it.length >= 2 }
                     val matches = root.walkTopDown()
-                        .filter { it.isFile && !it.parentFile.name.equals("Temp", true) }
+                        .filter { it.isFile && it.parentFile?.name?.equals("Temp", true) != true }
                         .filter { opIntent.includeChat || !it.relativeTo(root).path.startsWith("Chat" + File.separator) }
                         .mapNotNull { f ->
                             val rel = f.relativeTo(root).path.lowercase()

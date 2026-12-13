@@ -18,8 +18,8 @@ data class FolderStats(val name: String, val path: String, val fileCount: Int, v
  * ni `cacheDir` pour les données de l'app). Les seules exceptions, imposées
  * par Android et hors de ce fichier, sont le Keystore + les SharedPreferences
  * chiffrées du coffre (stockage privé sécurisé du système, pas des fichiers
- * utilisateur) et `filesDir/crash_boot.txt` (diagnostic de crash précoce,
- * demandé explicitement).
+ * utilisateur). Les diagnostics de session sont écrits dans `Logs/system_session.log`
+ * uniquement lorsque l'accès au stockage partagé est accordé.
  *
  * TANT QUE `MANAGE_EXTERNAL_STORAGE` N'EST PAS ACCORDÉE :
  * - [isStorageReady] vaut false ;
@@ -33,7 +33,7 @@ data class FolderStats(val name: String, val path: String, val fileCount: Int, v
  *
  * Trois espaces, trois rôles, aucun mélange :
  * - SYSTÈME   : `LayaOmni/System/` — paramètres non secrets
- *   (`laya_settings.json`, `prompts/`) et journaux (`laya_debug.log`).
+ *   (`laya_settings.json`, `prompts/`). Les diagnostics sont dans `LayaOmni/Logs/`.
  * - SANDBOX   : `LayaOmni/Sandbox/` — zone isolée d'exécution des
  *   compétences / workflows générés dynamiquement. `Sandbox/Staging/` est
  *   la zone de quarantaine (Étape 3) : rien n'y est exécuté en production
@@ -65,10 +65,7 @@ class StorageGuard(context: Context) {
             base.mkdirs()
             listOf(
                 "Chat",
-                "Images",
-                "Videos",
                 "Audio",
-                "Studio",
                 "Keys",
                 "Science/Recherches",
                 "Science/Medical",
@@ -78,6 +75,7 @@ class StorageGuard(context: Context) {
                 "Temp",
                 "System",
                 "System/prompts",
+                "Logs",
                 "Sandbox",
                 "Sandbox/Staging"
             ).forEach { File(base, it).mkdirs() }
@@ -95,6 +93,10 @@ class StorageGuard(context: Context) {
 
     /** Espace Système : paramètres non secrets + journaux. */
     val systemDir: File get() = dir("System")
+
+    /** Journal système unique de session : réécrit à chaque démarrage. */
+    val logsDir: File get() = dir("Logs")
+    val systemSessionLogFile: File get() = File(logsDir, "system_session.log")
 
     /** Espace Sandbox : exécution isolée des compétences / workflows dynamiques. */
     val sandboxDir: File get() = dir("Sandbox")
@@ -127,9 +129,6 @@ class StorageGuard(context: Context) {
     val configTxtFile: File get() = legacyConfigTxtFile
 
     val chatDir: File get() = dir("Chat")
-    val imagesDir: File get() = dir("Images")
-    val videosDir: File get() = dir("Videos")
-    val studioDir: File get() = dir("Studio")
     val audioDir: File get() = dir("Audio")
 
     /** Canal d'import UNIQUEMENT : les clés y sont chiffrées puis effacées. */
@@ -216,110 +215,6 @@ class StorageGuard(context: Context) {
     val tempDir: File get() = dir("Temp")
 
     /**
-     * Prompts de routage sémantique (espace Système, modifiables à chaud).
-     * Même mécanisme que la persona : le texte par défaut est externalisé
-     * dans les assets `laya/prompts/router_local.md` (Gemma Decision) et
-     * `laya/prompts/router_cloud.md` (Gemini Decision / extraction
-     * d'argument), copié ici au premier lancement quand le stockage est
-     * prêt, puis modifiable librement. Zéro prompt de routage en dur
-     * dans le Kotlin. Sans stockage prêt, le fichier est retourné tel
-     * quel, sans aucune écriture.
-     */
-    val routerLocalPromptFile: File get() = File(File(systemDir, "prompts"), "router_local.md").apply {
-        if (isStorageReady && !exists()) {
-            parentFile?.mkdirs()
-            runCatching {
-                appContext.assets.open("laya/prompts/router_local.md").use { input ->
-                    outputStream().use { output -> input.copyTo(output) }
-                }
-            }
-        }
-    }
-    val routerCloudDecisionFile: File get() = File(File(systemDir, "prompts"), "router_cloud_decision.md").apply {
-        if (isStorageReady && !exists()) {
-            parentFile?.mkdirs()
-            runCatching {
-                appContext.assets.open("laya/prompts/router_cloud_decision.md").use { input ->
-                    outputStream().use { output -> input.copyTo(output) }
-                }
-            }
-        } else if (isStorageReady && exists()) {
-            // Migration §9.8 : le prompt par défaut a été renforcé — les
-            // installs existantes qui ont encore l'ancien défaut
-            // (reconnaissable à sa ligne JSON exacte, sans le marqueur
-            // §9.8) reçoivent le nouvel asset ; un prompt personnalisé
-            // n'est jamais écrasé.
-            runCatching {
-                val current = readText(Charsets.UTF_8)
-                if (!current.contains("§9.10") && (current.contains("# §9.8 — prompt renforcé") || current.contains("\"skillId\":\"<id exact de la liste ou vide>\""))) {
-                    appContext.assets.open("laya/prompts/router_cloud_decision.md").use { input ->
-                        outputStream().use { output -> input.copyTo(output) }
-                    }
-                }
-            }
-        }
-    }
-    val routerCloudExtractFile: File get() = File(File(systemDir, "prompts"), "router_cloud_extract.md").apply {
-        if (isStorageReady && !exists()) {
-            parentFile?.mkdirs()
-            runCatching {
-                appContext.assets.open("laya/prompts/router_cloud_extract.md").use { input ->
-                    outputStream().use { output -> input.copyTo(output) }
-                }
-            }
-        } else if (isStorageReady && exists()) {
-            // Migration §9.8 : même mécanisme — l'ancien prompt
-            // d'extraction (choix du skill supposé connu) est remplacé
-            // par le prompt de sélection + extraction ; un prompt
-            // personnalisé n'est jamais écrasé.
-            runCatching {
-                val current = readText(Charsets.UTF_8)
-                if (!current.contains("§9.8") && current.contains("{\"cleanArg\": \"...\", \"imageCount\": 1}")) {
-                    appContext.assets.open("laya/prompts/router_cloud_extract.md").use { input ->
-                        outputStream().use { output -> input.copyTo(output) }
-                    }
-                }
-            }
-        }
-    }
-    /** Prompt d'auto-correction (boucle d'observation) : même mécanisme
-     *  de copie à chaud que les prompts de routage. */
-    val agentCorrectionPromptFile: File get() = File(File(systemDir, "prompts"), "agent_correction.md").apply {
-        if (isStorageReady && !exists()) {
-            parentFile?.mkdirs()
-            runCatching {
-                appContext.assets.open("laya/prompts/agent_correction.md").use { input ->
-                    outputStream().use { output -> input.copyTo(output) }
-                }
-            }
-        }
-    }
-
-    /** Prompt de planification du chaîneur : même mécanisme. */
-    val agentChainPromptFile: File get() = File(File(systemDir, "prompts"), "agent_chain.md").apply {
-        if (isStorageReady && !exists()) {
-            parentFile?.mkdirs()
-            runCatching {
-                appContext.assets.open("laya/prompts/agent_chain.md").use { input ->
-                    outputStream().use { output -> input.copyTo(output) }
-                }
-            }
-        }
-    }
-
-    /** Prompt de commande fichier (FileVault) : même mécanisme. */
-    val fileCommandPromptFile: File get() = File(File(systemDir, "prompts"), "file_command.md").apply {
-        if (isStorageReady && !exists()) {
-            parentFile?.mkdirs()
-            runCatching {
-                appContext.assets.open("laya/prompts/file_command.md").use { input ->
-                    outputStream().use { output -> input.copyTo(output) }
-                }
-            }
-        }
-    }
-
-    /**
      * Lecture stricte du prompt de routage : d'abord le fichier
      * modifiable à chaud (`System/prompts/router_local.md`), sinon
      * l'asset livré. Zéro prompt de repli en dur dans le Kotlin : si
@@ -327,70 +222,17 @@ class StorageGuard(context: Context) {
      * "" et l'appelant renonce à la décision (jamais de texte
      * d'instruction codé ici).
      */
-    fun readRouterLocalPrompt(): String {
-        val fromFile = runCatching { routerLocalPromptFile }.getOrNull()
-            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-        if (fromFile != null) return fromFile
-        return runCatching {
-            appContext.assets.open("laya/prompts/router_local.md").use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    }
+    fun readRouterLocalPrompt(): String = readExternalPrompt("router_local.md")
 
-    /** Même mécanisme que [readRouterLocalPrompt], pour la décision cloud. */
-    fun readRouterCloudDecisionPrompt(): String {
-        val fromFile = runCatching { routerCloudDecisionFile }.getOrNull()
-            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-        if (fromFile != null) return fromFile
-        return runCatching {
-            appContext.assets.open("laya/prompts/router_cloud_decision.md").use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    }
+    fun readRouterCloudDecisionPrompt(): String = readExternalPrompt("router_cloud_decision.md")
 
-    /** Même mécanisme, pour la sélection de skill cloud (§9.8). */
-    fun readRouterCloudExtractPrompt(): String {
-        val fromFile = runCatching { routerCloudExtractFile }.getOrNull()
-            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-        if (fromFile != null) return fromFile
-        return runCatching {
-            appContext.assets.open("laya/prompts/router_cloud_extract.md").use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    }
+    fun readRouterCloudExtractPrompt(): String = readExternalPrompt("router_cloud_extract.md")
 
-    /** Même mécanisme, pour le prompt d'auto-correction de l'agent. */
-    fun readAgentCorrectionPrompt(): String {
-        val fromFile = runCatching { agentCorrectionPromptFile }.getOrNull()
-            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-        if (fromFile != null) return fromFile
-        return runCatching {
-            appContext.assets.open("laya/prompts/agent_correction.md").use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    }
+    fun readAgentCorrectionPrompt(): String = readExternalPrompt("agent_correction.md")
 
-    /** Même mécanisme, pour le prompt de planification du chaîneur. */
-    fun readAgentChainPrompt(): String {
-        val fromFile = runCatching { agentChainPromptFile }.getOrNull()
-            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-        if (fromFile != null) return fromFile
-        return runCatching {
-            appContext.assets.open("laya/prompts/agent_chain.md").use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    }
+    fun readAgentChainPrompt(): String = readExternalPrompt("agent_chain.md")
 
-    /** Même mécanisme, pour le prompt de commande fichier (FileVault). */
-    fun readFileCommandPrompt(): String {
-        val fromFile = runCatching { fileCommandPromptFile }.getOrNull()
-            ?.takeIf { it.exists() }?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            ?.takeIf { it.isNotBlank() }
-        if (fromFile != null) return fromFile
-        return runCatching {
-            appContext.assets.open("laya/prompts/file_command.md").use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
-    }
+    fun readFileCommandPrompt(): String = readExternalPrompt("file_command.md")
 
     /**
      * Helper commun de lecture stricte d'un prompt / schéma externalisé :
@@ -400,12 +242,38 @@ class StorageGuard(context: Context) {
      * l'asset ne sont lisibles.
      */
     private fun readExternalPrompt(fileName: String): String {
-        val file = File(File(systemDir, "prompts"), fileName).apply {
-            if (isStorageReady && !exists()) {
-                parentFile?.mkdirs()
+        val file = File(File(systemDir, "prompts"), fileName)
+        if (isStorageReady) {
+            val current = runCatching { file.takeIf { it.exists() }?.readText(Charsets.UTF_8) }.getOrNull()
+            // Upgrade only the known obsolete router example in an existing external prompt.
+            // Other user edits remain untouched; the shipped asset is the source of truth for new installs.
+            if (fileName == "router_local.md" && current != null) {
+                val oldExample = """{"intent":"SKILL","skillId":"math_calc","cleanArg":"42 * 18","needsMemory":false}"""
+                val newExample = """{"intent":"TEXT_CHAT","skillId":"","cleanArg":"","needsMemory":false}"""
+                var migrated = current.replace(oldExample, newExample)
+                migrated = migrated.replace("« 42 * 18 »", "une expression arithmétique explicite")
+                val antiCopyRule = "- Ne recopie JAMAIS un exemple du prompt dans ta réponse JSON. Les exemples servent uniquement à illustrer le format et ne sont jamais des demandes de l'utilisateur."
+                if (!migrated.contains(antiCopyRule)) {
+                    migrated = migrated.replace(
+                        "## Règles d'extraction de `cleanArg` (pour `SKILL` uniquement)",
+                        "$antiCopyRule\n\n## Règles d'extraction de `cleanArg` (pour `SKILL` uniquement)"
+                    )
+                }
+                if (migrated != current) runCatching { file.writeText(migrated, Charsets.UTF_8) }
+            }
+            val refreshLegacyDefault = when (fileName) {
+                "router_cloud_decision.md" ->
+                    current != null && !current.contains("§9.11") &&
+                        current.contains("# §9.10 — prompt renforcé")
+                "router_cloud_extract.md" ->
+                    current != null && !current.contains("§9.9") && current.contains("§9.8")
+                else -> false
+            }
+            if (!file.exists() || refreshLegacyDefault) {
+                file.parentFile?.mkdirs()
                 runCatching {
                     appContext.assets.open("laya/prompts/$fileName").use { input ->
-                        outputStream().use { output -> input.copyTo(output) }
+                        file.outputStream().use { output -> input.copyTo(output) }
                     }
                 }
             }
@@ -457,12 +325,6 @@ class StorageGuard(context: Context) {
         runCatching { decisionSchemaFile }
         return readExternalPrompt("decision_schema.json")
     }
-
-    /** Lecture stricte du prompt de traduction visuelle. */
-    fun readVisualTranslatePrompt(): String = readExternalPrompt("visual_translate.md")
-
-    /** Lecture stricte du prompt TikTok Studio. */
-    fun readTikTokStudioPrompt(): String = readExternalPrompt("tiktok_studio.md")
 
     /** Lecture stricte du prompt de l'entonnoir de clarification. */
     fun readClarificationFunnelPrompt(): String = readExternalPrompt("clarification_funnel.md")
@@ -529,7 +391,7 @@ class StorageGuard(context: Context) {
     fun inspectSubfolders(): List<FolderStats> {
         val root = rootDir()
         return listOf(
-            "Chat", "Images", "Videos", "Audio", "Studio", "Keys",
+            "Chat", "Audio", "Keys",
             "Science", "Skills", "Memoire", "Unzipped", "Temp", "System", "Sandbox"
         ).map { sub ->
             val f = File(root, sub)

@@ -46,6 +46,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.bennoura.laya.R
 import com.bennoura.laya.skills.science.SciencePipelineEngine
+import com.bennoura.laya.skills.science.ScienceDeliverableType
 import com.bennoura.laya.ui.LayaViewModel
 
 @Composable
@@ -59,6 +60,7 @@ fun ScienceScreen(vm: LayaViewModel) {
     var query by remember { mutableStateOf("") }
     var selectedDeliverables by remember { mutableStateOf(setOf("Synthese_Scientifique")) }
     var selectedSources by remember { mutableStateOf(SciencePipelineEngine.ALL_SOURCES.toSet()) }
+    var expertDebateEnabled by remember { mutableStateOf(false) }
 
     val multiFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.addScienceFiles(uris)
@@ -135,12 +137,19 @@ fun ScienceScreen(vm: LayaViewModel) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
                 items(SciencePipelineEngine.ALL_DELIVERABLES) { t ->
                     val sel = t in selectedDeliverables
-                    FilterChip(selected = sel, onClick = { selectedDeliverables = if (sel && selectedDeliverables.size > 1) selectedDeliverables - t else selectedDeliverables + t }, label = { Text(t.replace("_", " ")) })
+                    FilterChip(selected = sel, onClick = { selectedDeliverables = if (sel && selectedDeliverables.size > 1) selectedDeliverables - t else selectedDeliverables + t }, label = { Text(ScienceDeliverableType.fromId(t).label) })
                 }
             }
 
+            FilterChip(
+                selected = expertDebateEnabled,
+                onClick = { expertDebateEnabled = !expertDebateEnabled },
+                label = { Text("Débat Collège d'Experts (Multi-clés)") },
+                modifier = Modifier.padding(vertical = 2.dp)
+            )
+
             Button(
-                onClick = { vm.runMultiScienceResearch(query, selectedDeliverables.toList(), selectedSources.toList()) },
+                onClick = { vm.runMultiScienceResearch(query, selectedDeliverables.toList(), selectedSources.toList(), expertDebateEnabled) },
                 enabled = !busy && (query.isNotBlank() || localFiles.isNotEmpty()),
                 modifier = Modifier.fillMaxWidth()
             ) {

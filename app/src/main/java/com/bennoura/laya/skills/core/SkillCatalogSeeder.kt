@@ -47,14 +47,16 @@ object SkillCatalogSeeder {
     private suspend fun seedCatalog(dao: SkillDao) {
         dao.insertIgnore(listOf(
             s("polyglot_coder", "Codeur Polyglotte & Hardware GitHub", "Développement & Code", "Navigue dans les dépôts GitHub (EduPOSIX, learn-c, Rust, Python...), cherche les composants via Serial Number, teste et prépare la compilation cible.", native = true),
-            s("elephant_goldfish", "Google Elephant-Goldfish (EGM)", "Méta-Skills & IA", "Éléphant rédige la spec complète, 3 Goldfish sans mémoire l'auditent à froid sans flatterie avant de durcir et valider.", native = true)
-            ,
+            s("elephant_goldfish", "Google Elephant-Goldfish (EGM)", "Méta-Skills & IA", "Éléphant rédige la spec complète, 3 Goldfish sans mémoire l'auditent à froid sans flatterie avant de durcir et valider.", native = true),
+            s("rome_guidance", "Référentiel ROME + Lexique", "Connaissances & Métiers", "Interroge localement les métiers, compétences, savoirs, ressources et risques ROME ainsi que les associations Lexique ; guidage documentaire uniquement, DRAFT / NOT_RUN.", native = true),
+            s("cognition_ref", "Référentiel CogMemo & SOAR", "Sciences Cognitives & Mémoire", "Recherche locale dans concepts CogMemo, ouvrages de référence et index FTS5 cognition_ref.db ; architecture cognitive, mémoire, SOAR et modèles associés, en lecture seule.", native = true, offline = true),
             SkillEntity("conn_github_explorer", "Connecteur GitHub API [MCP_ONLY]", "Connecteurs & MCP", "MODE DÉTECTÉ : MCP_ONLY — Explore dépôts, releases et recherche GitHub sans Termux.", isDynamic = true, workflowJson = """{"mode":"MCP_ONLY","steps":[{"type":"GITHUB_API","target":""},{"type":"LLM_TRANSFORM","promptTemplate":"Synthétise proprement cette réponse JSON GitHub pour '{{input}}' :\n{{prev}}"}]}"""),
             SkillEntity("conn_rss_reader", "Connecteur Flux RSS / Atom [MCP_ONLY]", "Connecteurs & MCP", "MODE DÉTECTÉ : MCP_ONLY — Lit et résume n'importe quel flux RSS/Atom (ex: arXiv cs.AI).", defaultArg = "https://export.arxiv.org/rss/cs.AI", isDynamic = true, workflowJson = """{"mode":"MCP_ONLY","steps":[{"type":"RSS_FEED","target":"https://export.arxiv.org/rss/cs.AI"},{"type":"LLM_TRANSFORM","promptTemplate":"Résume les points clés de ce flux RSS :\n{{prev}}"}]}"""),
             SkillEntity("conn_rest_json", "Connecteur REST API JSON [MCP_ONLY]", "Connecteurs & MCP", "MODE DÉTECTÉ : MCP_ONLY — Appelle une URL JSON publique et structure la réponse.", defaultArg = "https://api.github.com/zen", isDynamic = true, workflowJson = """{"mode":"MCP_ONLY","steps":[{"type":"HTTP_GET","target":"{{input}}"},{"type":"LLM_TRANSFORM","promptTemplate":"Formate et explique cette réponse API :\n{{prev}}"}]}"""),
             SkillEntity("conn_memory_fts", "Connecteur Mémoire Cognitive FTS5 [MCP_ONLY]", "Connecteurs & MCP", "MODE DÉTECTÉ : MCP_ONLY — Interroge Memoire/laya_memory_fts.db par mots-clés FTS5 + BM25.", isDynamic = true, offlineCapable = true, workflowJson = """{"mode":"MCP_ONLY","steps":[{"type":"SQLITE_READ","target":"memory","promptTemplate":"{{input}}"}]}""")
             ,
-            s("math_calc", "Calculateur Scientifique (0-Token)", "Données & Analytics", "Calculs algébriques, trigo, binaire/hexa, stats et conversions d'unités ingénieur (dBm, bar, Mbps) en 0 token.", native = true, offline = true),
+            s("matlab_calc", "MATLAB Calc (0-Token)", "Données & Analytics", "Calculs algébriques, trigo, binaire/hexa, stats et conversions d'unités ingénieur (dBm, bar, Mbps) en 0 token.", native = true, offline = true),
+            s("python_sandbox", "Python local (CPython + NumPy)", "Développement & Code", "Exécute des scripts Python en mémoire dans un processus dédié, avec arrêt sur délai dépassé et filtrage des API réseau Python.", native = true, offline = true),
             s("laya_files", "Gestionnaire Fichiers (Sandbox LayaOmni)", "Android & Système", "Liste, cherche, lit, modifie, renomme et exporte en PDF des fichiers strictement dans Download/LayaOmni/.", native = true, offline = true),
             s("device_sensors", "Capteurs & Caméras (0-Token)", "Android & Système", "Boussole, accéléromètre, baromètre, lumière ambiante et objectifs caméra détectés (50 Mpx, Macro) en 0 token.", native = true, offline = true),
             s("agent_chain", "Chaîneur Multi-Outils (Max 3 étapes)", "Méta-Skills & IA", "Décompose et enchaîne 2 à 3 outils/connecteurs puis synthétise ou exporte le résultat en PDF.", native = true),
@@ -64,7 +66,6 @@ object SkillCatalogSeeder {
             s("zip_extractor", "Dézippeur & Archiveur Natif (0-Token)", "Android & Système", "Décompresse tout .zip partagé/sélectionné dans Unzipped/, compresse des dossiers et injecte les docs dans l'IA.", native = true, offline = true),
             s("agri_farm", "Moteur Agricole & Saisonnier Dynamique", "Vie Quotidienne", "Calculs astronomiques hors-ligne + fiches culturales apprises via Web/IA et stockées en mémoire éditable.", native = true, offline = true),
             s("here_navigation", "Navigation Hybride HERE WeGo", "Vie Quotidienne", "Lance HERE WeGo hors-ligne (marche/robot ou voiture) vers GPS, parcelle en mémoire ou adresse.", native = true, offline = true),
-            s("tiktok_studio", "Studio TikTok & Documentaire (Enquête + Audio + Images)", "Rédaction & Contenu", "Enquête journalistique approfondie, script calibré, voix TTS configurée, visuels et clip vidéo.", native = true)
         ))
         if (dao.count() >= 200) return
         val catalog = listOf(

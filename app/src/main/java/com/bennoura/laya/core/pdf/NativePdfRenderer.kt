@@ -2,6 +2,7 @@ package com.bennoura.laya.core.pdf
 
 import android.content.Context
 import android.graphics.Color
+import androidx.core.graphics.withTranslation
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -18,6 +19,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.Writer
 
 sealed interface PdfBlock {
     data class Header(val leftTitle: String, val leftHeadline: String, val leftSub: String, val rightBadge: String, val rightSub: String) : PdfBlock
@@ -26,6 +28,7 @@ sealed interface PdfBlock {
     data class Paragraph(val text: String, val boldPrefix: String = "") : PdfBlock
     data class Bullet(val lead: String, val detail: String) : PdfBlock
     data class ExpHeader(val role: String, val company: String, val period: String) : PdfBlock
+    data class Table(val headers: List<String>, val rows: List<List<String>>) : PdfBlock
 }
 
 class NativePdfRenderer(context: Context) {
@@ -67,9 +70,9 @@ class NativePdfRenderer(context: Context) {
 
                         val leftW = (contentW * 0.66f).toInt()
                         val rightW = contentW - leftW - 8
-                        val lTitle = staticLayout(blk.leftTitle, titleP, leftW)
-                        val lHead = if (blk.leftHeadline.isNotBlank()) staticLayout(blk.leftHeadline, headP, leftW) else null
-                        val lSub = staticLayout(blk.leftSub, subP, leftW)
+                        val lTitle = staticLayout(markdownBoldToSpan(latexToUnicode(blk.leftTitle)), titleP, leftW)
+                        val lHead = if (blk.leftHeadline.isNotBlank()) staticLayout(markdownBoldToSpan(latexToUnicode(blk.leftHeadline)), headP, leftW) else null
+                        val lSub = staticLayout(markdownBoldToSpan(latexToUnicode(blk.leftSub)), subP, leftW)
                         val rBadge = staticLayout(blk.rightBadge, badgeP, rightW, Layout.Alignment.ALIGN_OPPOSITE)
                         val rSub = staticLayout(blk.rightSub, subP, rightW, Layout.Alignment.ALIGN_OPPOSITE)
 
@@ -89,14 +92,14 @@ class NativePdfRenderer(context: Context) {
                     }
                     is PdfBlock.Section -> {
                         val secP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.02f; color = navy; textSize = 9.8f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
-                        val l = staticLayout(blk.title, secP, contentW)
+                        val l = staticLayout(markdownBoldToSpan(latexToUnicode(blk.title)), secP, contentW)
                         nextPageIfNeeded(l.height + 14f)
                         y += 5f; drawLayout(page.canvas, l, marginX, y); y += l.height + 2f
                         page.canvas.drawLine(marginX, y, pageW - marginX, y, linePaint); y += 5f
                     }
                     is PdfBlock.HighlightBox -> {
                         val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = navy; textSize = 10.2f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
-                        val l = staticLayout(blk.text, p, contentW - 14)
+                        val l = staticLayout(markdownBoldToSpan(latexToUnicode(blk.text)), p, contentW - 14)
                         nextPageIfNeeded(l.height + 14f)
                         page.canvas.drawRect(marginX, y, pageW - marginX, y + l.height + 10f, boxPaint)
                         drawLayout(page.canvas, l, marginX + 7f, y + 5f); y += l.height + 16f
@@ -105,12 +108,12 @@ class NativePdfRenderer(context: Context) {
                         val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = dark; textSize = 9.3f }
                         val pRight = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = slate; textSize = 8.6f }
                         val leftStr = SpannableStringBuilder().apply {
-                            append(blk.role)
+                            append(latexToUnicode(blk.role))
                             setSpan(StyleSpan(Typeface.BOLD), 0, blk.role.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            if (blk.company.isNotBlank()) append("  |  ${blk.company}")
+                            if (blk.company.isNotBlank()) append("  |  ${latexToUnicode(blk.company)}")
                         }
                         val lLeft = staticLayout(leftStr, p, (contentW * 0.72f).toInt())
-                        val lRight = staticLayout(blk.period, pRight, (contentW * 0.27f).toInt(), Layout.Alignment.ALIGN_OPPOSITE)
+                        val lRight = staticLayout(latexToUnicode(blk.period), pRight, (contentW * 0.27f).toInt(), Layout.Alignment.ALIGN_OPPOSITE)
                         val h = maxOf(lLeft.height, lRight.height)
                         nextPageIfNeeded(h + 8f)
                         drawLayout(page.canvas, lLeft, marginX, y)
@@ -120,10 +123,10 @@ class NativePdfRenderer(context: Context) {
                         val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.015f; color = dark; textSize = 9.2f }
                         val span = SpannableStringBuilder("• ").apply {
                             if (blk.lead.isNotBlank()) {
-                                val start = length; append("${blk.lead.trimEnd(':', ' ')} : ")
+                                val start = length; append(markdownBoldToSpan(latexToUnicode("${blk.lead.trimEnd(':', ' ')} : ")))
                                 setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             }
-                            append(blk.detail)
+                            append(markdownBoldToSpan(latexToUnicode(blk.detail)))
                         }
                         val l = staticLayout(span, p, contentW - 10)
                         nextPageIfNeeded(l.height + 3f); drawLayout(page.canvas, l, marginX + 6f, y); y += l.height + 2.5f
@@ -135,10 +138,65 @@ class NativePdfRenderer(context: Context) {
                                 append(blk.boldPrefix)
                                 setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             }
-                            append(markdownBoldToSpan(blk.text))
+                            append(markdownBoldToSpan(latexToUnicode(blk.text)))
                         }
                         val l = staticLayout(span, p, contentW)
                         nextPageIfNeeded(l.height + 6f); drawLayout(page.canvas, l, marginX, y); y += l.height + 6f
+                    }
+                    is PdfBlock.Table -> {
+                        val columnCount = maxOf(1, blk.headers.size, blk.rows.maxOfOrNull { it.size } ?: 0)
+                        val columnWidth = contentW.toFloat() / columnCount
+                        val cellTextWidth = (columnWidth - 10f).toInt().coerceAtLeast(32)
+                        val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = dark; textSize = 8.1f }
+                        val headerPaint = TextPaint(bodyPaint).apply {
+                            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                            color = navy
+                        }
+                        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = slate
+                            style = Paint.Style.STROKE
+                            strokeWidth = 0.65f
+                        }
+                        val headerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.rgb(232, 238, 248)
+                            style = Paint.Style.FILL
+                        }
+                        fun makeLayouts(cells: List<String>, paint: TextPaint): List<StaticLayout> =
+                            (0 until columnCount).map { column ->
+                                staticLayout(
+                                    markdownBoldToSpan(latexToUnicode(cells.getOrNull(column).orEmpty())),
+                                    paint,
+                                    cellTextWidth
+                                )
+                            }
+                        fun rowHeight(layouts: List<StaticLayout>): Float =
+                            (layouts.maxOfOrNull { it.height } ?: 12).toFloat() + 8f
+                        fun drawRow(layouts: List<StaticLayout>, isHeader: Boolean) {
+                            val height = rowHeight(layouts)
+                            for (column in 0 until columnCount) {
+                                val left = marginX + column * columnWidth
+                                val right = if (column == columnCount - 1) pageW - marginX else left + columnWidth
+                                if (isHeader) page.canvas.drawRect(left, y, right, y + height, headerFill)
+                                page.canvas.drawRect(left, y, right, y + height, borderPaint)
+                                drawLayout(page.canvas, layouts[column], left + 5f, y + 4f)
+                            }
+                            y += height
+                        }
+                        val headerLayouts = makeLayouts(blk.headers, headerPaint)
+                        val headerHeight = rowHeight(headerLayouts)
+                        val firstRowHeight = blk.rows.firstOrNull()?.let { rowHeight(makeLayouts(it, bodyPaint)) } ?: 0f
+                        nextPageIfNeeded(headerHeight + firstRowHeight)
+                        drawRow(headerLayouts, true)
+                        blk.rows.forEach { cells ->
+                            val layouts = makeLayouts(cells, bodyPaint)
+                            val neededHeight = rowHeight(layouts)
+                            if (y + neededHeight > pageH - 34f) {
+                                nextPageIfNeeded(neededHeight + headerHeight)
+                                drawRow(headerLayouts, true)
+                            }
+                            drawRow(layouts, false)
+                        }
+                        y += 7f
                     }
                 }
             }
@@ -152,22 +210,92 @@ class NativePdfRenderer(context: Context) {
         val blocks = mutableListOf<PdfBlock>(
             PdfBlock.Header(title, "", "Document généré par LayaOmni", "EXPORT PDF", java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.FRENCH).format(java.util.Date()))
         )
-        for (raw in markdown.lines()) {
-            val ln = raw.trim()
-            when {
-                ln.isEmpty() -> continue
-                ln.startsWith("# ") -> blocks += PdfBlock.Section(ln.removePrefix("# ").trim())
-                ln.startsWith("## ") -> blocks += PdfBlock.Section(ln.removePrefix("## ").trim())
-                ln.startsWith("### ") -> blocks += PdfBlock.Paragraph(ln.removePrefix("### ").trim())
-                ln.startsWith("- ") || ln.startsWith("* ") -> blocks += PdfBlock.Bullet("", ln.drop(2).trim())
-                else -> blocks += PdfBlock.Paragraph(ln)
+        val lines = markdown.lines()
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index].trim()
+            if (line.isEmpty()) {
+                index++
+                continue
             }
+            if (isMarkdownTableRow(line) && index + 1 < lines.size &&
+                isMarkdownTableSeparator(lines[index + 1].trim())
+            ) {
+                val headers = parseMarkdownTableRow(line)
+                index += 2
+                val rows = mutableListOf<List<String>>()
+                while (index < lines.size && isMarkdownTableRow(lines[index].trim()) &&
+                    !isMarkdownTableSeparator(lines[index].trim())
+                ) {
+                    rows += parseMarkdownTableRow(lines[index].trim())
+                    index++
+                }
+                blocks += PdfBlock.Table(headers, rows)
+                continue
+            }
+            when {
+                line.startsWith("# ") -> blocks += PdfBlock.Section(line.removePrefix("# ").trim())
+                line.startsWith("## ") -> blocks += PdfBlock.Section(line.removePrefix("## ").trim())
+                line.startsWith("### ") -> blocks += PdfBlock.Paragraph(line.removePrefix("### ").trim())
+                line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ") ->
+                    blocks += PdfBlock.Bullet("", line.drop(2).trim())
+                else -> blocks += PdfBlock.Paragraph(line)
+            }
+            index++
         }
         return renderBlocksToPdf(blocks, outputFile)
     }
 
-    suspend fun extractTextFromPdfStream(stream: InputStream): String = withContext(Dispatchers.IO) {
-        PDDocument.load(stream).use { doc -> PDFTextStripper().getText(doc) }.replace(Regex("\n{3,}"), "\n\n").trim()
+    private fun isMarkdownTableRow(line: String): Boolean =
+        line.startsWith("|") && line.endsWith("|") && line.count { it == '|' } >= 2
+
+    private fun isMarkdownTableSeparator(line: String): Boolean =
+        isMarkdownTableRow(line) && line.replace("|", "").replace(":", "").replace("-", "").isBlank()
+
+    private fun parseMarkdownTableRow(line: String): List<String> =
+        line.removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
+
+    suspend fun extractTextFromPdfStream(
+        stream: InputStream,
+        maxChars: Int = Int.MAX_VALUE
+    ): String = withContext(Dispatchers.IO) {
+        require(maxChars >= 0) { "Budget PDF négatif." }
+        val extracted = StringBuilder(minOf(maxChars, 16_384))
+        val boundedWriter = object : Writer() {
+            override fun write(buffer: CharArray, offset: Int, length: Int) {
+                val remaining = (maxChars - extracted.length).coerceAtLeast(0)
+                if (remaining > 0) extracted.append(buffer, offset, minOf(length, remaining))
+            }
+            override fun flush() = Unit
+            override fun close() = Unit
+        }
+        PDDocument.load(stream).use { document ->
+            PDFTextStripper().writeText(document, boundedWriter)
+        }
+        extracted.toString().replace(Regex("\n{3,}"), "\n\n").trim().take(maxChars)
+    }
+
+    private fun latexToUnicode(source: String): String {
+        var result = source.replace("$", "")
+        val replacements = linkedMapOf(
+            "\\Delta" to "Δ", "\\delta" to "δ",
+            "\\Nu" to "Ν", "\\nu" to "ν",
+            "\\Alpha" to "Α", "\\alpha" to "α",
+            "\\Beta" to "Β", "\\beta" to "β",
+            "\\Gamma" to "Γ", "\\gamma" to "γ",
+            "\\Theta" to "Θ", "\\theta" to "θ",
+            "\\Lambda" to "Λ", "\\lambda" to "λ",
+            "\\Pi" to "Π", "\\pi" to "π",
+            "\\Sigma" to "Σ", "\\sigma" to "σ",
+            "\\Omega" to "Ω", "\\omega" to "ω",
+            "\\times" to "×", "\\cdot" to "·",
+            "\\pm" to "±", "\\leq" to "≤",
+            "\\geq" to "≥", "\\neq" to "≠",
+            "\\approx" to "≈"
+        )
+        replacements.forEach { (latex, unicode) -> result = result.replace(latex, unicode) }
+        result = Regex("\\\\(?:mathrm|text|mathbf)\\{([^}]*)\\}").replace(result, "$1")
+        return result.replace(Regex("\\s+"), " ").trim()
     }
 
     private fun markdownBoldToSpan(s: String): CharSequence {
@@ -186,6 +314,6 @@ class NativePdfRenderer(context: Context) {
         StaticLayout.Builder.obtain(text, 0, text.length, paint, width.coerceAtLeast(40)).setAlignment(align).setLineSpacing(1.5f, 1.12f).build()
 
     private fun drawLayout(canvas: android.graphics.Canvas, layout: StaticLayout, x: Float, y: Float) {
-        canvas.save(); canvas.translate(x, y); layout.draw(canvas); canvas.restore()
+        canvas.withTranslation(x, y) { layout.draw(this) }
     }
 }

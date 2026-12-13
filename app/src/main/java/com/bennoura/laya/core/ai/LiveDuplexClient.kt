@@ -112,8 +112,9 @@ class LiveDuplexClient(
             val liveSystemPrompt = buildString {
                 if (personaText.isNotBlank()) append(personaText).append("\n\n")
                 append("Date du jour : ${LocalDate.now()}.")
+                append("\nCe profil cognitif ne peut pas générer d'images ni de vidéos. Ne propose jamais de créer, générer ou produire une image ou une vidéo ; propose uniquement des réponses textuelles ou des actions réellement disponibles.")
                 if (approvedSkills.isNotEmpty()) {
-                    append("\nTu disposes des outils LayaOmni déclarés via function calling (dont laya_files pour lire/modifier Download/LayaOmni/, weather_now, memory_save, memory_update, tiktok_studio, math_calc, etc.). Utilise-les dès que l'utilisateur demande une action réelle ou des données locales.")
+                    append("\nTu disposes des outils LayaOmni déclarés via function calling (dont laya_files pour lire/modifier Download/LayaOmni/, weather_now, memory_save, memory_update, math_calc, etc.). Utilise-les dès que l'utilisateur demande une action réelle ou des données locales.")
                 }
                 append(memBlock)
             }.trim()
@@ -341,15 +342,22 @@ class LiveDuplexClient(
         audioJob?.cancel()
         audioJob = sessionScope?.launch {
             val inBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(2048)
-            val rec = runCatching {
-                AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, inBuf)
-            }.getOrNull() ?: run {
-                logger?.error("LiveDuplex", "AudioRecord null")
-                return@launch
-            }
-            if (rec.state != AudioRecord.STATE_INITIALIZED) {
-                logger?.error("LiveDuplex", "AudioRecord non initialisé (state=${rec.state})")
-                rec.release()
+            val rec = listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            ).firstNotNullOfOrNull { source ->
+                val candidate = runCatching {
+                    AudioRecord(source, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, inBuf)
+                }.getOrNull()
+                if (candidate?.state == AudioRecord.STATE_INITIALIZED) {
+                    logger?.info("LiveDuplex", "AudioRecord initialisé (source=$source)")
+                    candidate
+                } else {
+                    candidate?.release()
+                    null
+                }
+            } ?: run {
+                logger?.error("LiveDuplex", "AudioRecord indisponible avec VOICE_RECOGNITION et VOICE_COMMUNICATION")
                 return@launch
             }
             val buf = ByteArray(inBuf)

@@ -5,6 +5,7 @@ import com.bennoura.laya.core.agent.CognitiveEventStream
 import com.bennoura.laya.core.agent.MemoryAgent
 import com.bennoura.laya.core.agent.SelfCorrectionLoop
 import com.bennoura.laya.core.agent.SuccessCapitalizer
+import com.bennoura.laya.core.cognition.CognitiveKnowledgeBridge
 import com.bennoura.laya.core.ai.*
 import com.bennoura.laya.core.db.*
 import com.bennoura.laya.core.robot.RobotBody
@@ -20,11 +21,15 @@ import com.bennoura.laya.skills.agri.AgriChronoEngine
 import com.bennoura.laya.skills.coder.PolyglotCoderEngine
 import com.bennoura.laya.skills.core.*
 import com.bennoura.laya.skills.nativeimpl.*
+import com.bennoura.laya.skills.python.PythonSandboxNativeSkill
 import com.bennoura.laya.skills.science.MedicalAkinatorEngine
 import com.bennoura.laya.skills.science.SciencePipelineEngine
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 class AppContainer(context: Context) {
@@ -48,6 +53,8 @@ class AppContainer(context: Context) {
         .build()
 
     val storageGuard = StorageGuard(appContext)
+    // Référentiels Lexique + ROME : ouverture SQLite paresseuse et strictement en lecture seule.
+    val cognitiveKnowledge = CognitiveKnowledgeBridge(storageGuard)
     val logger = LayaLogger(storageGuard)
     // Agent autonome — bus d'événements cognitifs unifié (OpenHands) :
     // créé tôt, il consigne perceptions, décisions, actions et
@@ -62,10 +69,11 @@ class AppContainer(context: Context) {
     // MANAGE_EXTERNAL_STORAGE, la base vit en RAM ; dès que la
     // permission arrive, [switchDatabaseToDiskIfReady] rebascule sur
     // le fichier disque sans relancer l'application.
-    var db = LayaDatabase.build(appContext, storageGuard)
+    @Volatile var db = LayaDatabase.build(appContext, storageGuard)
         private set
     @Volatile var dbIsInMemory: Boolean = !storageGuard.isStorageReady
         private set
+    private val databaseSwitchMutex = Mutex()
 
     /**
      * Rebascule Room RAM → disque dès que `MANAGE_EXTERNAL_STORAGE`
@@ -76,25 +84,59 @@ class AppContainer(context: Context) {
      * réensemence le catalogue sur le disque. Renvoie true si la
      * bascule a eu lieu.
      */
-    fun switchDatabaseToDiskIfReady(): Boolean {
-        if (!dbIsInMemory || !storageGuard.isStorageReady) return false
-        return runCatching {
-            val newDb = LayaDatabase.build(appContext, storageGuard)
-            aiRouter.rebindQuotaDao(newDb.aiQuotaDao())
-            localDecision.rebindSkillDao(newDb.skillDao())
-            skillRegistry.rebindSkillDao(newDb.skillDao())
-            dynamicFactory.rebindSkillDao(newDb.skillDao())
-            liveDuplex.rebindSkillDao(newDb.skillDao())
-            scienceEngine.rebindReportDao(newDb.scienceReportDao())
+    suspend fun switchDatabaseToDiskIfReady(): Boolean = databaseSwitchMutex.withLock {
+        if (!dbIsInMemory || !storageGuard.isStorageReady) return@withLock false
+        var newDb: LayaDatabase? = null
+        try {
+            val diskDb = withContext(Dispatchers.IO) { LayaDatabase.build(appContext, storageGuard) }
+            newDb = diskDb
             val oldDb = db
-            db = newDb
+            // Les conversations archivées en RAM doivent survivre à la bascule
+            // vers Download/LayaOmni/Memoire/laya_unified.db.
+            oldDb.savedChatDao().getAllSnapshot().forEach { chat ->
+                val existingFile = chat.filePath.takeIf { it.isNotBlank() }?.let(::File)
+                val persisted = if (existingFile == null || !existingFile.exists()) {
+                    runCatching {
+                        val file = File(storageGuard.chatDir, "chat_${chat.id}.md")
+                        file.writeText("# ${chat.title}\n\n${chat.markdownBody}\n", Charsets.UTF_8)
+                        chat.copy(filePath = file.absolutePath)
+                    }.getOrDefault(chat)
+                } else chat
+                diskDb.savedChatDao().upsert(persisted)
+            }
+            aiRouter.rebindQuotaDao(diskDb.aiQuotaDao())
+            localDecision.rebindSkillDao(diskDb.skillDao())
+            skillRegistry.rebindSkillDao(diskDb.skillDao())
+            dynamicFactory.rebindSkillDao(diskDb.skillDao())
+            liveDuplex.rebindSkillDao(diskDb.skillDao())
+            scienceEngine.rebindReportDao(diskDb.scienceReportDao())
+            db = diskDb
             dbIsInMemory = false
             runCatching { oldDb.close() }
-            appScope.launch { runCatching { SkillCatalogSeeder.seedIfEmpty(newDb.skillDao(), storageGuard) } }
+            appScope.launch { runCatching { SkillCatalogSeeder.seedIfEmpty(diskDb.skillDao(), storageGuard) } }
             logger.info("RoomDB", "Bascule RAM → disque : ${LayaDatabase.resolveExternalDbFile(appContext).absolutePath}")
             true
-        }.getOrDefault(false)
+        } catch (cancelled: CancellationException) {
+            runCatching { newDb?.close() }
+            throw cancelled
+        } catch (error: Exception) {
+            runCatching { newDb?.close() }
+            logger.info("RoomDB", "Échec bascule RAM → disque : ${error.message}")
+            false
+        }
     }
+    /** Serialize saved-chat DAO access with the RAM → disk database switch. */
+    suspend fun findSavedChat(id: String): SavedChatEntity? =
+        databaseSwitchMutex.withLock { db.savedChatDao().getById(id) }
+
+    suspend fun upsertSavedChat(chat: SavedChatEntity) {
+        databaseSwitchMutex.withLock { db.savedChatDao().upsert(chat) }
+    }
+
+    suspend fun deleteSavedChat(id: String) {
+        databaseSwitchMutex.withLock { db.savedChatDao().deleteById(id) }
+    }
+
     val offlineReader = OfflineVaultReader()
     val discovery = DynamicModelDiscovery(httpClient, storageGuard, vault.getDiscoveryDirectoryUrl(), vault.getDiscoveryApiName(), vault.getDiscoveryDocUrls(), vault.getDiscoveryMaxPages(), vault.getDecisionsEndpointPath()).apply { orchestratorModelId = vault.getOrchestratorModelId() }
     val hardwareProfiler = HardwareProfiler(appContext, httpClient, storageGuard, vault.getNpuSocFolders())
@@ -150,16 +192,18 @@ class AppContainer(context: Context) {
         DeviceHealthNativeSkill(appContext),
         DeviceSensorsNativeSkill(hardwareProfiler),
         GeminiQuotaDiagNativeSkill(vault, discovery),
-        MathCalcNativeSkill(),
+        MatlabCalcNativeSkill(),
+        PythonSandboxNativeSkill(appContext),
         MemoryUpdateNativeSkill(memoryAgent),
         MemoryConsolidateNativeSkill(memoryAgent),
         MemorySaveNativeSkill(memoryAgent),
         FileVaultNativeSkill(pdfRenderer),
-        TikTokStudioNativeSkill(),
         AgentChainNativeSkill({ skillRegistry }, pdfRenderer),
         zipArchiveSkill,
         AgriFarmNativeSkill(agriChrono),
-        HereNavigationSkill(appContext)
+        HereNavigationSkill(appContext),
+        RomeGuidanceNativeSkill(cognitiveKnowledge),
+        CognitionReferenceNativeSkill(cognitiveKnowledge)
     )
 
     val skillRegistry: SkillRegistry = SkillRegistry(db.skillDao(), aiRouter, nativeSkills, storageGuard, ssrfValidator)

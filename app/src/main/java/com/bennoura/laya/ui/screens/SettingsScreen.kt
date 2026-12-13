@@ -1,7 +1,7 @@
 package com.bennoura.laya.ui.screens
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.bennoura.laya.R
@@ -83,6 +84,7 @@ fun SettingsScreen(vm: LayaViewModel) {
     val ctx = LocalContext.current
 
     var geminiKeys by remember { mutableStateOf(v.getGeminiKeysRaw()) }
+    var tavilyApiKey by remember { mutableStateOf(v.getTavilyApiKey()) }
     var githubPat by remember { mutableStateOf(v.getGithubPat()) }
     var gemmaPath by remember { mutableStateOf(v.getLocalModelPath()) }
     var medDb by remember { mutableStateOf(v.getMedicalDbPath()) }
@@ -110,7 +112,7 @@ fun SettingsScreen(vm: LayaViewModel) {
         TelemetryBar(vm)
 
         CockpitCard {
-            Text(stringResource(R.string.settings_appearance), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.settings_appearance), style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth())
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                 AppThemeMode.entries.forEach { m ->
                     FilterChip(themeMode == m, { vm.setThemeMode(m) }, label = {
@@ -125,7 +127,7 @@ fun SettingsScreen(vm: LayaViewModel) {
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-                Button(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }.onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } } }) {
+                Button(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, "package:${ctx.packageName}".toUri())) }.onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } } }) {
                     Text(stringResource(R.string.settings_files_access))
                 }
             }
@@ -162,8 +164,9 @@ fun SettingsScreen(vm: LayaViewModel) {
             Slider(value = tokIdx.toFloat(), onValueChange = { editCfg = editCfg.copy(maxNumTokens = tokenSteps[it.roundToInt().coerceIn(0, 3)]) }, valueRange = 0f..3f, steps = 2)
             Text(stringResource(R.string.settings_prompt_chars, editCfg.maxPromptChars), style = MaterialTheme.typography.labelMedium)
             Slider(value = prmIdx.toFloat(), onValueChange = { editCfg = editCfg.copy(maxPromptChars = promptSteps[it.roundToInt().coerceIn(0, 3)]) }, valueRange = 0f..3f, steps = 2)
-            Text(stringResource(R.string.settings_temp_unload, editCfg.temperature, editCfg.autoUnloadSec), style = MaterialTheme.typography.labelMedium)
+            Text("Température : ${editCfg.temperature}", style = MaterialTheme.typography.labelMedium)
             Slider(value = editCfg.temperature, onValueChange = { editCfg = editCfg.copy(temperature = it) }, valueRange = 0.0f..1.2f)
+            Text("Déchargement automatique : ${editCfg.autoUnloadSec}s", style = MaterialTheme.typography.labelMedium)
             Slider(value = editCfg.autoUnloadSec.toFloat(), onValueChange = { editCfg = editCfg.copy(autoUnloadSec = (it.roundToInt() / 15) * 15) }, valueRange = 15f..300f)
             Button(onClick = { vm.updateLocalLlmConfig(editCfg) }) { Text(stringResource(R.string.settings_save_hyperparams)) }
         }
@@ -299,11 +302,19 @@ fun SettingsScreen(vm: LayaViewModel) {
         CockpitCard {
             Text(stringResource(R.string.settings_keys_title), style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(geminiKeys, { geminiKeys = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_gemini_label)) }, minLines = 2, maxLines = 4)
+            OutlinedTextField(
+                value = tavilyApiKey,
+                onValueChange = { tavilyApiKey = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Clé API Tavily (facultative)") },
+                placeholder = { Text("1 000 recherches gratuites/mois") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation()
+            )
             OutlinedTextField(gemmaPath, { gemmaPath = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_gemma_label)) })
             OutlinedTextField(medDb, { medDb = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_meddb_label)) })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.saveConfig(geminiKeys, gemmaPath, medDb) }) { Text(stringResource(R.string.settings_save_all)) }
-                OutlinedButton(onClick = { vm.refreshZeroTokenMultiKeyTest() }) { Text(stringResource(R.string.settings_test_keys)) }
+                Button(onClick = { vm.saveConfig(geminiKeys, gemmaPath, medDb, tavilyApiKey) }) { Text(stringResource(R.string.settings_save_all)) }
                 OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text(stringResource(R.string.settings_purge_ram)) }
             }
             if (discoveredInfo.isNotBlank() || locals.isNotEmpty()) {
@@ -321,12 +332,12 @@ fun SettingsScreen(vm: LayaViewModel) {
         CockpitCard {
             Text(stringResource(R.string.settings_logs_title), style = MaterialTheme.typography.titleMedium)
             Text("Fichier : Download/LayaOmni/System/laya_debug.log", style = MaterialTheme.typography.labelSmall)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { OutlinedButton(onClick = { vm.refreshLogs() }) { Text(stringResource(R.string.settings_logs_refresh)) } }
-                item { OutlinedButton(onClick = { vm.shareLogsFile(ctx) }) { Text("Partager .log") } }
-                item { OutlinedButton(onClick = { vm.openLogsFile(ctx) }) { Text("Ouvrir .log") } }
-                item { OutlinedButton(onClick = { vm.copyText(ctx, "Logs Laya", logs) }) { Text(stringResource(R.string.settings_logs_copy)) } }
-                item { TextButton(onClick = { vm.clearLogs() }) { Text(stringResource(R.string.settings_logs_clear)) } }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item { OutlinedButton(onClick = { vm.refreshLogs() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Actu.") } }
+                item { OutlinedButton(onClick = { vm.shareLogsFile(ctx) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Partag.") } }
+                item { OutlinedButton(onClick = { vm.openLogsFile(ctx) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Ouvrir") } }
+                item { OutlinedButton(onClick = { vm.copyText(ctx, "Logs Laya", logs) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Copier") } }
+                item { TextButton(onClick = { vm.clearLogs() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Vider") } }
             }
             Text(logs.takeLast(2500), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
         }

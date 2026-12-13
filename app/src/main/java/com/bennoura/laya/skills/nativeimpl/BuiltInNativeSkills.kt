@@ -226,7 +226,6 @@ class WeatherNativeSkill : NativeSkill {
             val geoRaw = ctx.http.newCall(
                 Request.Builder().url("https://geocoding-api.open-meteo.com/v1/search?name=${URLEncoder.encode(city, "UTF-8")}&count=1&language=fr").build()
             ).execute().use { it.body?.string().orEmpty() }
-            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
             val first = kotlinx.serialization.json.Json.parseToJsonElement(geoRaw)
                 .let { it as? kotlinx.serialization.json.JsonObject }
                 ?.get("results")?.let { it as? kotlinx.serialization.json.JsonArray }

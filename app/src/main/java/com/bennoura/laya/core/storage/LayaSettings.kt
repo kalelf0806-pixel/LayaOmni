@@ -33,17 +33,11 @@ import java.io.File
 data class LayaSettings(
     val groqBaseUrl: String = "",
     val openRouterBaseUrl: String = "",
-    val agnesBaseUrl: String = "",
-    val agnesVideoModel: String = "",
-    val imageEnginesOrder: List<String> = emptyList(),
     val gemmaModelPath: String = "",
     val medicalDbPath: String = "",
     val pinnedSkillIds: Set<String> = emptySet(),
     val orchestratorModelId: String = "",
     val ttsVoiceName: String = "",
-    /** Clé anonyme PUBLIQUE d'AI Horde (documentée comme telle par le service),
-     *  utilisée uniquement quand aucune clé personnelle n'est dans le coffre. */
-    val hordeAnonymousKey: String = "",
     val execMode: String = "CLOUD_AUTO",
     val themeMode: String = "SYSTEM",
     val memoryEnabled: Boolean = false,
@@ -71,10 +65,6 @@ data class LayaSettings(
     // Étape 5 — correspondance SoC -> dossier de binaires NPU (QNN).
     // Table de compatibilité des binaires, pas un palier de capacité.
     val npuSocFolders: Map<String, String> = emptyMap(),
-    // Style visuel : suffixes de prompt par style décidé en Passe 1
-    // (clés = noms de VisualStyle). Externalisé : aucun fragment de
-    // prompt anglais en dur dans le routeur d'images.
-    val imageStyleSuffixes: Map<String, String> = emptyMap(),
     // Découverte des modèles à la source (zéro version/serveur deviné) :
     // l'annuaire et les documents de découverte Google sont lus depuis
     // la config, jamais codés en dur dans le Kotlin. Valeurs vides =
@@ -145,15 +135,11 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
         return LayaSettings(
             groqBaseUrl = str("groqBaseUrl", base.groqBaseUrl),
             openRouterBaseUrl = str("openRouterBaseUrl", base.openRouterBaseUrl),
-            agnesBaseUrl = str("agnesBaseUrl", base.agnesBaseUrl),
-            agnesVideoModel = str("agnesVideoModel", base.agnesVideoModel),
-            imageEnginesOrder = strList("imageEnginesOrder").ifEmpty { base.imageEnginesOrder },
             gemmaModelPath = str("gemmaModelPath", base.gemmaModelPath),
             medicalDbPath = str("medicalDbPath", base.medicalDbPath),
             pinnedSkillIds = strList("pinnedSkillIds").toSet().ifEmpty { base.pinnedSkillIds },
             orchestratorModelId = str("orchestratorModelId", base.orchestratorModelId),
             ttsVoiceName = str("ttsVoiceName", base.ttsVoiceName),
-            hordeAnonymousKey = str("hordeAnonymousKey", base.hordeAnonymousKey),
             execMode = str("execMode", base.execMode),
             themeMode = str("themeMode", base.themeMode),
             memoryEnabled = boolVal("memoryEnabled", base.memoryEnabled),
@@ -177,7 +163,6 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
             allowHttpForSkills = boolVal("allowHttpForSkills", base.allowHttpForSkills),
             allowPrivateNetworkForSkills = boolVal("allowPrivateNetworkForSkills", base.allowPrivateNetworkForSkills),
             npuSocFolders = strMap("npuSocFolders"),
-            imageStyleSuffixes = strMap("imageStyleSuffixes"),
             discoveryDirectoryUrl = str("discoveryDirectoryUrl", base.discoveryDirectoryUrl),
             discoveryApiName = str("discoveryApiName", base.discoveryApiName),
             discoveryDocUrls = strList("discoveryDocUrls").ifEmpty { base.discoveryDocUrls },
@@ -190,15 +175,11 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
     private fun toJsonObject(s: LayaSettings): JSONObject = JSONObject().apply {
         put("groqBaseUrl", s.groqBaseUrl)
         put("openRouterBaseUrl", s.openRouterBaseUrl)
-        put("agnesBaseUrl", s.agnesBaseUrl)
-        put("agnesVideoModel", s.agnesVideoModel)
-        put("imageEnginesOrder", JSONArray(s.imageEnginesOrder))
         put("gemmaModelPath", s.gemmaModelPath)
         put("medicalDbPath", s.medicalDbPath)
         put("pinnedSkillIds", JSONArray(s.pinnedSkillIds.toList()))
         put("orchestratorModelId", s.orchestratorModelId)
         put("ttsVoiceName", s.ttsVoiceName)
-        put("hordeAnonymousKey", s.hordeAnonymousKey)
         put("execMode", s.execMode)
         put("themeMode", s.themeMode)
         put("memoryEnabled", s.memoryEnabled)
@@ -222,7 +203,6 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
         put("allowHttpForSkills", s.allowHttpForSkills)
         put("allowPrivateNetworkForSkills", s.allowPrivateNetworkForSkills)
         put("npuSocFolders", JSONObject(s.npuSocFolders))
-        put("imageStyleSuffixes", JSONObject(s.imageStyleSuffixes))
         put("discoveryDirectoryUrl", s.discoveryDirectoryUrl)
         put("discoveryApiName", s.discoveryApiName)
         put("discoveryDocUrls", JSONArray(s.discoveryDocUrls))

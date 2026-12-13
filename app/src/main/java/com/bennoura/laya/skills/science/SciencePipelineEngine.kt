@@ -22,6 +22,29 @@ import java.security.MessageDigest
 data class ScienceDoc(val id: String, val repo: String, val title: String, val summary: String, val url: String)
 data class LocalSourceDoc(val name: String, val text: String)
 
+/** Les sept formats sont indépendants du débat interdisciplinaire. */
+enum class ScienceDeliverableType(val id: String, val label: String, val instruction: String) {
+    SYNTHESIS("Synthese_Scientifique", "Synthèse Scientifique",
+        "Produis un état de l'art structuré : lois macro, paramètres et équations micro, verrous, limites et perspectives. Distingue faits établis et hypothèses. Chaque affirmation issue du corpus doit porter une citation [DOC:ID]."),
+    PCT_PATENT("Brevet_PCT", "Brevet PCT",
+        "Rédige une structure mémoire descriptive OMPI/PCT : domaine technique ; état de la technique antérieure sourcé [DOC:ID] ; problème technique ; exposé détaillé de l'invention ; revendications indépendantes et dépendantes ; abrégé. N'invente ni nouveauté juridique ni antériorité non vérifiée."),
+    ISO_STANDARD("Norme_ISO", "Norme ISO/IEC",
+        "Rédige une spécification normative structurée ISO/IEC : domaine d'application ; références normatives ; termes et définitions ; exigences techniques mesurables et vérifiables ; méthodes d'essai ; critères de conformité. Identifie explicitement les exigences proposées qui ne sont pas des clauses ISO officielles."),
+    ASD_STE100("ASD_STE100", "ASD-STE100",
+        "Write technical maintenance and operating documentation in strict ASD-STE100 Simplified Technical English. Use short sentences (normally no more than 20 words), active voice, present tense, one instruction per sentence, one action per step, and one unambiguous term for each component. Use approved ASD-STE100 controlled vocabulary and approved verb forms; do not invent approved status. Avoid idioms, contractions, phrasal verbs, noun strings, vague terms, synonyms for the same component, and unnecessary modifiers. If an essential term cannot be verified against the controlled vocabulary, mark it NEEDS TERMINOLOGY REVIEW. Keep warnings and cautions explicit. Cite source claims as [DOC:ID]."),
+    EXPERIMENTAL_PROTOCOL("Protocole_Experimental", "Protocole Expérimental",
+        "Rédige un protocole de laboratoire reproductible : hypothèse testée ; montage et instrumentation ; groupe témoin et variables contrôlées ; procédure pas à pas ; étalonnage et traçabilité métrologique ; évaluation des incertitudes de type A et B ; incertitude-type composée, incertitude élargie et facteur de couverture lorsque les données le permettent ; critères quantitatifs de validation ou rejet ; sécurité laboratoire, risques et mesures de protection. Donne les équations de propagation adaptées, les unités SI et les chiffres significatifs justifiés. Sépare valeurs documentées et paramètres à déterminer."),
+    LITERATURE_REVIEW("Revue_Litterature", "Revue de Littérature",
+        "Rédige une revue comparative rigoureuse des articles du corpus [DOC:ID] : matrice des méthodologies, métriques chiffrées réellement rapportées, tailles d'échantillon, biais expérimentaux, limites, convergences et contradictions. N'invente aucune métrique absente ; indique « non rapporté » si nécessaire."),
+    REAL_WORLD_SOLUTION("Solution_Monde_Reel", "Solution Monde Réel",
+        "Propose un transfert technologique concret vers l'ingénierie ou l'industrie. Structure obligatoirement : 1) Principe scientifique exploité, sourcé [DOC:ID] ; 2) Architecture d'application concrète et gains chiffrés attendus, en séparant mesures, calculs et estimations ; 3) Contraintes d'industrialisation, coûts, matériaux, limites physiques et risques ; 4) Feuille de route de prototypage et garde-fous de sécurité. N'invente pas de gains mesurés.");
+
+    companion object {
+        fun fromId(id: String): ScienceDeliverableType =
+            values().firstOrNull { it.id == id } ?: SYNTHESIS
+    }
+}
+
 class SciencePipelineEngine(
     private val http: OkHttpClient,
     private val aiRouter: UnifiedAiRouter,
@@ -40,7 +63,7 @@ class SciencePipelineEngine(
 
     companion object {
         val ALL_SOURCES = listOf("arXiv", "HAL", "Zenodo", "SemanticScholar", "CyberLeninka", "EuropePMC")
-        val ALL_DELIVERABLES = listOf("Synthese_Scientifique", "Brevet_PCT", "Norme_ISO", "ASD_STE100")
+        val ALL_DELIVERABLES = ScienceDeliverableType.values().map { it.id }
     }
 
     suspend fun runResearch(
@@ -61,6 +84,7 @@ class SciencePipelineEngine(
         deliverableTypes: List<String>,
         selectedSources: List<String>,
         localFiles: List<LocalSourceDoc>,
+        debateEnabled: Boolean = false,
         onProgress: (String) -> Unit
     ): Result<List<ScienceReportEntity>> = withContext(Dispatchers.IO) {
         val queryEff = rawQuery.trim().ifBlank {
@@ -111,30 +135,35 @@ class SciencePipelineEngine(
                 "=== [DOC:${it.id} | ${it.repo}] ===\nTitre: ${it.title}\nContenu: ${it.summary.take(2200)}"
             }.take(45_000)
 
+            val debateText = if (debateEnabled) {
+                onProgress("Débat multi-clés : détection des disciplines...")
+                ScienceExpertDebateOrchestrator(aiRouter).run(corpusText, onProgress).getOrElse {
+                    ScienceExpertDebatePlan.gracefulUnavailable(it.message ?: "quota ou modèle commun indisponible")
+                }
+            } else ""
             val created = mutableListOf<ScienceReportEntity>()
             val slug = queryEff.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').take(26).ifBlank { "science" }
             val atomicDir = File(storageGuard.scienceRecherchesDir, "${slug}_${System.currentTimeMillis() / 1000}").apply { mkdirs() }
 
             deliverables.forEachIndexed { idx, deliv ->
                 onProgress("3/3 Livrable ${idx + 1}/${deliverables.size} ($deliv • ${combined.size} sources)...")
-                val instruction = when (deliv) {
-                    "Brevet_PCT" -> "Rédige un projet de dépôt de brevet PCT/OMPI (Titre, Domaine, État de la technique, Exposé, Revendications, Abrégé) citant [DOC:...]."
-                    "Norme_ISO" -> "Rédige une spécification technique normative ISO/IEC structurée citant [DOC:...]."
-                    "ASD_STE100" -> "Write technical documentation strictly following ASD-STE100 simplified English citing [DOC:...]."
-                    else -> "Rédige une Synthèse Scientifique complète (Lois unificatrices Macro, Équations/Paramètres Micro, Verrous, Perspectives) citant [DOC:...]."
-                }
+                val instruction = ScienceDeliverableType.fromId(deliv).instruction
                 val synthRes = aiRouter.generate(
                     "$instruction\n\nSUJET : $queryEff\nCORPUS (${combined.size} docs) :\n$corpusText",
                     mode = AiMode.HIGH_QUALITY, temperature = 0.25, allowLocalFallback = true
                 ).getOrElse { return@withContext Result.failure(it) }
 
+                val fullContent = buildString {
+                    if (debateText.isNotBlank()) append("# Débat du Collège d'Experts Scientifiques\n\n").append(debateText).append("\n\n---\n\n")
+                    append("# ${ScienceDeliverableType.fromId(deliv).label}\n\n").append(synthRes.text)
+                }
                 val reportId = sha16("$queryEff|$deliv|${System.currentTimeMillis()}|$idx")
                 val mdFile = File(atomicDir, "${deliv}_${slug}.md")
                 val pdfFile = File(atomicDir, "${deliv}_${slug}.pdf")
-                mdFile.writeText("# $deliv — $queryEff\n\n*Sources : ${combined.size} doc(s) (${localDocs.size} local(aux))*\n\n${synthRes.text}\n", Charsets.UTF_8)
-                pdfRenderer.renderMarkdownToPdf("$deliv — $queryEff", synthRes.text, pdfFile)
+                mdFile.writeText("# $deliv — $queryEff\n\n*Sources : ${combined.size} doc(s) (${localDocs.size} local(aux))*\n\n$fullContent\n", Charsets.UTF_8)
+                pdfRenderer.renderMarkdownToPdf("$deliv — $queryEff", fullContent, pdfFile)
 
-                val entity = ScienceReportEntity(reportId, "$queryEff [$deliv]", combined.size, corpusText.length / 4, mdFile.absolutePath, pdfFile.absolutePath, synthRes.text.take(400))
+                val entity = ScienceReportEntity(reportId, "$queryEff [$deliv]", combined.size, corpusText.length / 4, mdFile.absolutePath, pdfFile.absolutePath, fullContent.take(400))
                 reportDao.upsert(entity)
                 created += entity
             }

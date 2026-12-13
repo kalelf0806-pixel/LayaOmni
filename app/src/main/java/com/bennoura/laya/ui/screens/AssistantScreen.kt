@@ -2,14 +2,13 @@ package com.bennoura.laya.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,11 +45,11 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
@@ -68,10 +67,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,6 +85,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,11 +95,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,6 +113,9 @@ import com.bennoura.laya.core.agent.CognitiveStep
 import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.ui.LayaViewModel
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** Pipeline compact d'une bulle (2026-12-10) : infos importantes
  *  uniquement — phase • détail — avec le modèle qui a répondu.
@@ -122,11 +134,12 @@ private fun formatPipeline(steps: List<CognitiveStep>): String {
     return sb.toString().take(240)
 }
 
+@Suppress("DEPRECATION")
 @Composable
 fun AssistantScreen(vm: LayaViewModel) {
+    val clipboardManager = LocalClipboardManager.current
     val chat by vm.chat.collectAsState()
     val savedChats by vm.savedChats.collectAsState()
-    val memEnabled by vm.memoryEnabled.collectAsState()
     val memTraces by vm.memoryTraces.collectAsState()
     val allSkills by vm.allSkills.collectAsState()
     val stagedSkills by vm.stagedSkills.collectAsState()
@@ -134,22 +147,23 @@ fun AssistantScreen(vm: LayaViewModel) {
     val busy by vm.busy.collectAsState()
     val prog by vm.progressText.collectAsState()
     val execMode by vm.execMode.collectAsState()
-    val webSearch by vm.webSearchEnabled.collectAsState()
     val atts by vm.pendingAttachments.collectAsState()
     val activeSkill by vm.activeSkill.collectAsState()
     val skillFunnel by vm.skillFunnel.collectAsState()
-    val recVoice by vm.isRecordingVoice.collectAsState()
     val isDictating by vm.isDictating.collectAsState()
+    val localHandsFree by vm.isLocalHandsFreeVoice.collectAsState()
     val isLive by vm.isLive.collectAsState()
     val liveStatus by vm.liveStatus.collectAsState()
     val capitalizationCandidates by vm.capitalizationCandidates.collectAsState()
     val ctx = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val listState = rememberLazyListState()
     val funnelListState = rememberLazyListState()
 
     var input by remember { mutableStateOf("") }
-    var showSaved by remember { mutableStateOf(false) }
     var showMemory by remember { mutableStateOf(false) }
     var showToolsModal by remember { mutableStateOf(false) }
     var editingIdx by remember { mutableStateOf<Int?>(null) }
@@ -166,74 +180,88 @@ fun AssistantScreen(vm: LayaViewModel) {
     val cameraPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.createCameraTempUri(ctx)?.let { cameraLauncher.launch(it) }
     }
-    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) vm.toggleVoicePushToTalk()
-    }
-    // Dictée : son propre lanceur — à l'octroi, il reprend la DICTÉE
-    // (l'ancien lanceur partagé `micPerm` relançait « Parler »).
+    // Dictée : lanceur dédié, indépendant des commandes vocales mains-libres.
     val dictationPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.toggleVoiceDictation { recognized -> input = if (input.isBlank()) recognized else "$input $recognized" }
     }
     val livePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.startLive()
     }
+    val localVoicePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.startLocalHandsFreeVoice()
+    }
 
     LaunchedEffect(chat.size) {
-        if (chat.isNotEmpty()) listState.animateScrollToItem(chat.lastIndex)
+        if (chat.isNotEmpty()) listState.scrollToItem(chat.lastIndex)
     }
     LaunchedEffect(skillFunnel) {
         if (skillFunnel != null) funnelListState.scrollToItem(0)
     }
-
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = Color(0xFF101010),
+                drawerContentColor = MaterialTheme.colorScheme.onSurface
+            ) {
+                Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Laya", style = MaterialTheme.typography.titleLarge)
+                    Button(onClick = { vm.newConversation(); scope.launch { drawerState.close() } }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("+ Nouvelle discussion")
+                    }
+                    OutlinedButton(onClick = { showToolsModal = true; scope.launch { drawerState.close() } }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.assistant_tools, allSkills.size))
+                    }
+                    HorizontalDivider()
+                    Text("Discussions", style = MaterialTheme.typography.titleMedium)
+                    if (savedChats.isEmpty()) Text("Aucune discussion archivée.", style = MaterialTheme.typography.bodySmall)
+                    else LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(savedChats, key = { it.id }) { sc ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).clickable {
+                                    vm.loadSavedChatIntoChat(sc)
+                                    scope.launch { drawerState.close() }
+                                }.padding(vertical = 6.dp)) {
+                                    Text(sc.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(sc.savedAt)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = { vm.deleteArchivedConversation(sc.id) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Default.Delete, "Supprimer l'archive", Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
-        TelemetryBar(vm)
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier.fillMaxWidth().height(34.dp)
+        ) {
+            SegmentedButton(
+                selected = execMode == ExecutionMode.CLOUD_AUTO,
+                onClick = { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) },
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+            ) {
+                Text(stringResource(R.string.cockpit_mode_cloud), fontSize = 11.sp)
+            }
+            SegmentedButton(
+                selected = execMode == ExecutionMode.LOCAL_ONLY,
+                onClick = { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) },
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+            ) {
+                Text(stringResource(R.string.cockpit_mode_local), fontSize = 11.sp)
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        TelemetryBar(vm, onMenuClick = { scope.launch { drawerState.open() } }, traceCount = memTraces.size, onTracesClick = { vm.refreshMemoryTraces(); showMemory = true })
 
         capitalizationCandidates.forEach { candidate ->
             Spacer(Modifier.height(6.dp))
             CapitalizationCard(candidate, vm)
-        }
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(end = 16.dp),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
-        ) {
-            item { FilterChip(selected = webSearch, onClick = { vm.toggleWebSearch() }, label = { Text(stringResource(R.string.assistant_web)) }) }
-            item { AssistChip(onClick = { editingIdx = null; vm.newConversation() }, label = { Text("+ ${stringResource(R.string.assistant_new)}") }) }
-            item { AssistChip(onClick = { showToolsModal = true }, label = { Text(stringResource(R.string.assistant_tools, allSkills.size)) }) }
-            item { FilterChip(selected = memEnabled, onClick = { vm.toggleMemoryEnabled() }, label = { Text(stringResource(R.string.assistant_memory)) }) }
-            item { AssistChip(onClick = { vm.memorizeCurrentChat() }, enabled = !busy && chat.isNotEmpty(), label = { Text(stringResource(R.string.assistant_memorize)) }) }
-            item { AssistChip(onClick = { vm.refreshMemoryTraces(); showMemory = true }, label = { Text(stringResource(R.string.assistant_traces, memTraces.size)) }) }
-            item { AssistChip(onClick = { vm.saveConversationToDb() }, label = { Text(stringResource(R.string.assistant_save_db)) }) }
-            item { AssistChip(onClick = { showSaved = true }, label = { Text(stringResource(R.string.assistant_archives, savedChats.size)) }) }
-            item {
-                FilterChip(
-                    selected = recVoice,
-                    onClick = {
-                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.toggleVoicePushToTalk()
-                        else micPerm.launch(Manifest.permission.RECORD_AUDIO)
-                    },
-                    leadingIcon = { Icon(Icons.Default.Mic, null, Modifier.size(16.dp)) },
-                    label = { Text(if (recVoice) stringResource(R.string.assistant_speak_send) else stringResource(R.string.assistant_speak)) }
-                )
-            }
-            item {
-                FilterChip(
-                    selected = isLive,
-                    onClick = {
-                        if (isLive) vm.stopLive()
-                        else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLive()
-                        else livePerm.launch(Manifest.permission.RECORD_AUDIO)
-                    },
-                    label = { Text(if (isLive) stringResource(R.string.assistant_live_stop) else stringResource(R.string.assistant_live_start)) }
-                )
-            }
-        }
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(execMode == ExecutionMode.CLOUD_AUTO, { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) }, label = { Text(stringResource(R.string.cockpit_mode_cloud)) })
-            Spacer(Modifier.width(6.dp))
-            FilterChip(execMode == ExecutionMode.LOCAL_ONLY, { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) }, label = { Text(stringResource(R.string.cockpit_mode_local)) })
         }
 
         // Statut Live visible : la raison d'un échec ne doit plus être invisible.
@@ -282,15 +310,35 @@ fun AssistantScreen(vm: LayaViewModel) {
                     ) {
                         // Pipeline du tour, en très petits caractères :
                         // infos importantes + modèle, en haut de la bulle.
-                        if (!item.isUser && item.pipelineSteps.isNotEmpty()) {
-                            Text(
-                                text = formatPipeline(item.pipelineSteps),
-                                fontSize = 9.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        if (!item.isUser) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (item.pipelineSteps.isNotEmpty()) {
+                                    Text(
+                                        text = formatPipeline(item.pipelineSteps),
+                                        fontSize = 9.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                                IconButton(
+                                    onClick = { clipboardManager.setText(AnnotatedString(item.body)) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.ContentCopy,
+                                        "Copier toute la réponse",
+                                        Modifier.size(15.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(2.dp))
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -317,37 +365,12 @@ fun AssistantScreen(vm: LayaViewModel) {
                         if (editingIdx == index) {
                             OutlinedTextField(editingText, { editingText = it }, Modifier.fillMaxWidth(), maxLines = 4)
                         } else {
-                            item.videoPath?.let { vidPath ->
-                                OutlinedButton(
-                                    onClick = { vm.openFile(ctx, vidPath, "video/mp4") },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                                ) { Text(stringResource(R.string.assistant_open_video)) }
-                            }
-                            item.imagePath?.let { imgPath ->
-                                val bmp = remember(imgPath) {
-                                    runCatching {
-                                        val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                        BitmapFactory.decodeFile(imgPath, b)
-                                        var s = 1; while (maxOf(b.outWidth, b.outHeight) / s > 1024) s *= 2
-                                        BitmapFactory.decodeFile(imgPath, BitmapFactory.Options().apply { inSampleSize = s })?.asImageBitmap()
-                                    }.getOrNull()
-                                }
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp,
-                                        contentDescription = item.title,
-                                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).padding(vertical = 4.dp),
-                                        contentScale = ContentScale.Fit
-                                    )
-                                    OutlinedButton(
-                                        onClick = { vm.openFile(ctx, imgPath, "image/*") },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                                    ) { Text(stringResource(R.string.assistant_open_image)) }
-                                }
-                            }
                             item.webContext?.let { webCtx ->
                                 var showWeb by remember { mutableStateOf(false) }
-                                TextButton(onClick = { showWeb = !showWeb }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                                TextButton(
+                                    onClick = { showWeb = !showWeb },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
                                     Text(
                                         if (showWeb) stringResource(R.string.assistant_web_sources_hide) else stringResource(R.string.assistant_web_sources_show),
                                         style = MaterialTheme.typography.labelSmall
@@ -355,7 +378,9 @@ fun AssistantScreen(vm: LayaViewModel) {
                                 }
                                 if (showWeb) {
                                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                                        SelectionContainer { Text(webCtx, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(8.dp)) }
+                                        SelectionContainer {
+                                            Text(webCtx, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(8.dp))
+                                        }
                                     }
                                 }
                             }
@@ -374,27 +399,20 @@ fun AssistantScreen(vm: LayaViewModel) {
                             val parts = remember(item.body) { splitMessageParts(item.body) }
                             parts.forEach { part ->
                                 when (part) {
-                                    is MsgPart.Plain -> SelectionContainer {
-                                        Text(chatMdStyled(part.text), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
-                                    }
+                                    is MsgPart.Plain -> MarkdownMessageContent(
+                                        markdown = part.text,
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                        textStyle = MaterialTheme.typography.bodyMedium
+                                    )
                                     is MsgPart.Code -> {
-                                        var collapsed by remember { mutableStateOf(false) }
-                                        CockpitCard(
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                            containerColor = MaterialTheme.colorScheme.surface
-                                        ) {
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                Text("<> ${part.lang}", style = MaterialTheme.typography.labelMedium)
-                                                Row {
-                                                    IconButton(onClick = { vm.saveCodeBlock(part.lang, part.code) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Download, stringResource(R.string.assistant_code_save), Modifier.size(18.dp)) }
-                                                    IconButton(onClick = { vm.copyText(ctx, part.lang, part.code) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.ContentCopy, stringResource(R.string.assistant_code_copy), Modifier.size(18.dp)) }
-                                                    IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(32.dp)) { Icon(if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp)) }
-                                                }
-                                            }
-                                            if (!collapsed) {
-                                                HorizontalDivider()
-                                                SelectionContainer { Text(part.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp)) }
-                                            }
+                                        if (part.lang.equals("mermaid", ignoreCase = true)) {
+                                            MarkdownMermaidDiagram(part.code)
+                                        } else {
+                                            MarkdownCodeCard(
+                                                language = part.lang,
+                                                source = part.code,
+                                                onDownload = { vm.saveCodeBlock(part.lang, part.code) }
+                                            )
                                         }
                                     }
                                 }
@@ -586,6 +604,7 @@ fun AssistantScreen(vm: LayaViewModel) {
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
                     maxLines = 3,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color(0xFFF1F3F4)),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     decorationBox = { innerTextField ->
@@ -619,12 +638,24 @@ fun AssistantScreen(vm: LayaViewModel) {
                     onClick = {
                         // Bouton dynamique façon Gemini : champ vide = Live,
                         // texte saisi = envoi simple (arrêt si occupé ou en Live).
-                        if (busy) vm.emergencyStopAll()
+                        if (localHandsFree) {
+                            vm.stopLocalHandsFreeVoice()
+                            if (busy) vm.emergencyStopAll()
+                        } else if (busy) vm.emergencyStopAll()
                         else if (isLive) vm.stopLive()
-                        else if (input.isBlank() && atts.isEmpty()) {
+                        else if (input.isBlank() && vm.isLocalMode) {
+                            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLocalHandsFreeVoice()
+                            else localVoicePerm.launch(Manifest.permission.RECORD_AUDIO)
+                        } else if (input.isBlank() && atts.isEmpty()) {
                             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startLive()
                             else livePerm.launch(Manifest.permission.RECORD_AUDIO)
-                        } else { val q = input; input = ""; vm.sendChatMessage(q) }
+                        } else {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            val q = input
+                            input = ""
+                            vm.sendChatMessage(q)
+                        }
                     },
                     modifier = Modifier.size(44.dp),
                     shape = CircleShape,
@@ -636,19 +667,20 @@ fun AssistantScreen(vm: LayaViewModel) {
                     )
                 ) {
                     Icon(
-                        if (busy || isLive) Icons.Default.Stop
-                        else if (input.isBlank() && atts.isEmpty()) Icons.Default.GraphicEq
+                        if (busy || isLive || localHandsFree) Icons.Default.Stop
+                        else if (input.isBlank() && (atts.isEmpty() || vm.isLocalMode)) Icons.Default.GraphicEq
                         else Icons.AutoMirrored.Filled.Send,
-                        stringResource(if (busy) R.string.assistant_stop else if (isLive) R.string.assistant_live_stop else if (input.isBlank() && atts.isEmpty()) R.string.assistant_live_start else R.string.assistant_send)
+                        stringResource(if (busy) R.string.assistant_stop else if (isLive || localHandsFree) R.string.assistant_live_stop else if (input.isBlank() && (atts.isEmpty() || vm.isLocalMode)) R.string.assistant_live_start else R.string.assistant_send)
                     )
                 }
             }
         }
     }
+    }
 
     if (showToolsModal) {
         var toolQuery by remember { mutableStateOf("") }
-        var toolTab by remember { mutableStateOf(0) }
+        var toolTab by remember { mutableIntStateOf(0) }
         val coreCount = allSkills.count { it.isNative || it.isDynamic }
         val catalogCount = allSkills.size - coreCount
         val qClean = toolQuery.trim().lowercase()
@@ -803,47 +835,4 @@ fun AssistantScreen(vm: LayaViewModel) {
         )
     }
 
-    var previewArchive by remember { mutableStateOf<com.bennoura.laya.core.db.SavedChatEntity?>(null) }
-
-    if (showSaved) {
-        AlertDialog(
-            onDismissRequest = { showSaved = false },
-            title = { Text(stringResource(R.string.assistant_archives_title)) },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    itemsIndexed(savedChats, key = { _, sc -> sc.id }) { _, sc ->
-                        Card(onClick = { previewArchive = sc }, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(sc.title, style = MaterialTheme.typography.titleSmall)
-                                    Text(sc.markdownBody.take(110), style = MaterialTheme.typography.bodySmall)
-                                }
-                                IconButton(onClick = { vm.deleteSavedChat(sc) }, modifier = Modifier.size(30.dp)) { Icon(Icons.Default.Delete, stringResource(R.string.cockpit_staging_delete), Modifier.size(18.dp)) }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showSaved = false }) { Text(stringResource(R.string.assistant_close)) } }
-        )
-    }
-
-    previewArchive?.let { sc ->
-        AlertDialog(
-            onDismissRequest = { previewArchive = null },
-            title = { Text(sc.title) },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    item { SelectionContainer { Text(chatMdStyled(sc.markdownBody), style = MaterialTheme.typography.bodySmall) } }
-                }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = { vm.copyText(ctx, sc.title, sc.markdownBody) }) { Text(stringResource(R.string.assistant_archive_copy)) }
-                    Button(onClick = { val target = sc; previewArchive = null; showSaved = false; vm.loadSavedChatIntoChat(target) }) { Text(stringResource(R.string.assistant_archive_load)) }
-                }
-            },
-            dismissButton = { TextButton(onClick = { previewArchive = null }) { Text(stringResource(R.string.assistant_close)) } }
-        )
-    }
 }

@@ -10,12 +10,15 @@ import android.os.Build
 import android.os.Environment
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import androidx.lifecycle.*
 import com.bennoura.laya.core.agent.CapitalizationCandidate
 import com.bennoura.laya.core.agent.CognitiveEvent
 import com.bennoura.laya.core.agent.CognitivePhase
 import com.bennoura.laya.core.agent.CognitiveStep
 import com.bennoura.laya.core.agent.StepState
+import com.bennoura.laya.cognition.UtteranceKind
 import com.bennoura.laya.core.ai.*
 import com.bennoura.laya.core.db.*
 import com.bennoura.laya.core.di.AppContainer
@@ -26,30 +29,33 @@ import com.bennoura.laya.skills.core.FunnelQuestion
 import com.bennoura.laya.skills.core.SkillFunnelStepResult
 import com.bennoura.laya.skills.core.SkillResult
 import com.bennoura.laya.skills.core.SkillStagingStore
-import com.bennoura.laya.skills.nativeimpl.MathCalcNativeSkill
+import com.bennoura.laya.skills.nativeimpl.MatlabCalcNativeSkill
 import com.bennoura.laya.skills.core.StagedSkill
 import com.bennoura.laya.skills.science.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.flow.*
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
+private val LAYA_JSON: Json = Json { ignoreUnknownKeys = true }
+
 data class ChatEntry(
     val isUser: Boolean,
     val title: String,
     val body: String,
     val meta: String = "",
-    val imagePath: String? = null,
     val audioPath: String? = null,
     val webContext: String? = null,
     val filePathToOpen: String? = null,
-    val videoPath: String? = null,
     // Pipeline du tour (instantané par message) : étapes importantes + modèle.
     val pipelineSteps: List<CognitiveStep> = emptyList()
 )
@@ -92,8 +98,12 @@ data class RobotStatus(
     val visionCameraCount: Int = 0
 )
 
+internal fun shouldResolveRomeKnowledge(activeSkillId: String?, routedSkillId: String?): Boolean =
+    activeSkillId == "rome_guidance" || routedSkillId == "rome_guidance"
+
 private enum class FunnelMode { FORGE_TOOL, CLARIFY_REQUEST }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class LayaViewModel(private val c: AppContainer, private val appContext: Context) : ViewModel() {
     // Extraction du module Emploi / Carrière / Outlook IMAP (2026-12-09) :
     // les flux jobs, historyJobs, mailDrafts et careerProfile sont supprimés.
@@ -120,6 +130,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val hwReport: StateFlow<HardwareReport> = _hwReport.asStateFlow()
     private val _folderStats = MutableStateFlow<List<FolderStats>>(emptyList())
     val folderStats: StateFlow<List<FolderStats>> = _folderStats.asStateFlow()
+    @Volatile private var activeArchiveId: String? = null
+    private val archiveMutex = Mutex()
+    private val deletedArchiveIds = mutableSetOf<String>()
     private val _chat = MutableStateFlow<List<ChatEntry>>(emptyList())
     val chat: StateFlow<List<ChatEntry>> = _chat.asStateFlow()
     private val _pendingAttachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
@@ -146,7 +159,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val orchestratorOptions: StateFlow<List<OrchestratorModelOption>> = _orchestratorOptions.asStateFlow()
     private val _ttsVoiceName = MutableStateFlow(c.vault.getTtsVoiceName())
     val ttsVoiceName: StateFlow<String> = _ttsVoiceName.asStateFlow()
-    private val _memoryEnabled = MutableStateFlow(c.vault.getMemoryEnabled())
+    private val _memoryEnabled = MutableStateFlow(true)
     val memoryEnabled: StateFlow<Boolean> = _memoryEnabled.asStateFlow()
     private val _memoryTraces = MutableStateFlow<List<MemoryTrace>>(emptyList())
     val memoryTraces: StateFlow<List<MemoryTrace>> = _memoryTraces.asStateFlow()
@@ -156,6 +169,10 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     val isRecordingVoice: StateFlow<Boolean> = _isRecordingVoice.asStateFlow()
     private val _isDictating = MutableStateFlow(false)
     val isDictating: StateFlow<Boolean> = _isDictating.asStateFlow()
+    private val _isLocalHandsFreeVoice = MutableStateFlow(false)
+    val isLocalHandsFreeVoice: StateFlow<Boolean> = _isLocalHandsFreeVoice.asStateFlow()
+    val isLocalMode: Boolean
+        get() = _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
     private val _isLive = MutableStateFlow(false)
     val isLive: StateFlow<Boolean> = _isLive.asStateFlow()
     private val _liveStatus = MutableStateFlow("")
@@ -271,6 +288,15 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private var pendingCameraFile: File? = null
 
     init {
+        c.vault.setMemoryEnabled(true)
+        _memoryEnabled.value = true
+        // Archive at the ViewModel lifecycle level, not from a visible screen:
+        // completed turns are saved even if the Assistant composable is not active.
+        viewModelScope.launch {
+            _busy.drop(1).collect { isBusy ->
+                if (!isBusy) archiveCurrentConversation()
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) { _folderStats.value = c.storageGuard.inspectSubfolders() }
         if (c.vault.getExecutionMode() != ExecutionMode.LOCAL_ONLY && c.vault.getGeminiApiKeys().isNotEmpty()) {
             refreshQuotaDashboard(forceDiscover = false)
@@ -281,6 +307,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     fun onAppBackgrounded() {
         if (_isRecordingVoice.value) { c.wavRecorder.stop(); _isRecordingVoice.value = false }
         if (_isDictating.value) { c.speechHelper.stop(); _isDictating.value = false }
+        stopLocalHandsFreeVoice()
         c.voiceEngine.stopAndRelease()
         if (!_busy.value) c.localGemma.unload()
     }
@@ -292,24 +319,28 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         val granted = checkAllFilesAccess()
         val changed = granted != _hasAllFilesAccess.value
         _hasAllFilesAccess.value = granted
-        // Bascule Room RAM → disque dès que la permission est accordée,
-        // sans tuer ni relancer l'application.
-        val roomSwitched = granted && c.switchDatabaseToDiskIfReady()
-        if (roomSwitched) _dbVersion.value += 1
+        // La bascule RAM → disque est suspendue : les archives en RAM sont
+        // copiées avant fermeture de l'ancienne base, sans bloquer le thread UI.
         if (granted) {
-            c.vault.loadFromConfigTxtIfPresent()
-            _execMode.value = c.vault.getExecutionMode()
-            _themeMode.value = c.vault.getThemeMode()
-            _llmConfig.value = c.vault.getLocalLlmConfig()
-            _pinnedSkillIds.value = c.vault.getPinnedSkillIds()
-            _orchestratorModelId.value = c.vault.getOrchestratorModelId()
-            _ttsVoiceName.value = c.vault.getTtsVoiceName()
-            _memoryEnabled.value = c.vault.getMemoryEnabled()
-            refreshMemoryTraces()
-            refreshStagedSkills()
-            viewModelScope.launch { c.backupRestore.restoreIfNeeded(); c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills() }
-            if (changed) { c.vault.syncToConfigTxt(); _statusMessage.value = "Accès fichiers activé : Download/LayaOmni/ & Gemma 4 prêts !" + if (roomSwitched) " Base Room basculée sur disque." else "" }
-            else if (roomSwitched) { _statusMessage.value = "Base Room basculée sur disque : Download/LayaOmni/Memoire/laya_unified.db" }
+            viewModelScope.launch {
+                val roomSwitched = withContext(Dispatchers.IO) { c.switchDatabaseToDiskIfReady() }
+                if (roomSwitched) _dbVersion.value += 1
+                viewModelScope.launch(Dispatchers.IO) { c.cognitiveKnowledge.refresh() }
+                c.vault.importLegacySecretsIfPresent()
+                _execMode.value = c.vault.getExecutionMode()
+                _themeMode.value = c.vault.getThemeMode()
+                _llmConfig.value = c.vault.getLocalLlmConfig()
+                _pinnedSkillIds.value = c.vault.getPinnedSkillIds()
+                _orchestratorModelId.value = c.vault.getOrchestratorModelId()
+                _ttsVoiceName.value = c.vault.getTtsVoiceName()
+                c.vault.setMemoryEnabled(true)
+                _memoryEnabled.value = true
+                refreshMemoryTraces()
+                refreshStagedSkills()
+                viewModelScope.launch { c.backupRestore.restoreIfNeeded(); c.dynamicFactory.syncSkillsFromDisk(); refreshStagedSkills() }
+                if (changed) { c.vault.persistNonSecretSettings(); _statusMessage.value = "Accès fichiers activé : Download/LayaOmni/ & Gemma 4 prêts !" + if (roomSwitched) " Base Room basculée sur disque." else "" }
+                else if (roomSwitched) { _statusMessage.value = "Base Room basculée sur disque : Download/LayaOmni/Memoire/laya_unified.db" }
+            }
         }
         _hwReport.value = c.hardwareProfiler.inspect()
         viewModelScope.launch(Dispatchers.IO) { _folderStats.value = c.storageGuard.inspectSubfolders() }
@@ -341,6 +372,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         activeTaskJob?.cancel(); activeTaskJob = null
         forgeJob?.cancel(); forgeJob = null
         stopLive()
+        stopLocalHandsFreeVoice()
         c.httpClient.dispatcher.cancelAll()
         if (_isRecordingVoice.value) { c.wavRecorder.stop(); _isRecordingVoice.value = false }
         if (_isDictating.value) { c.speechHelper.stop(); _isDictating.value = false }
@@ -356,6 +388,8 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     }
 
     fun newConversation() {
+        archiveCurrentConversation()
+        activeArchiveId = null
         _chat.value = emptyList(); clearAllPendingAttachments(); c.localGemma.resetConversation()
         _activeSkill.value = null; _skillFunnel.value = null; _statusMessage.value = "Nouvelle discussion démarrée."
         // Une mention Live périmée (« Live fermé » d'une session passée)
@@ -406,7 +440,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         }
     }
 
-    fun toggleMemoryEnabled() { val next = !_memoryEnabled.value; c.vault.setMemoryEnabled(next); _memoryEnabled.value = next; _statusMessage.value = if (next) "Mémoire activée." else "Mémoire en pause." }
+    fun toggleMemoryEnabled() { c.vault.setMemoryEnabled(true); _memoryEnabled.value = true; _statusMessage.value = "Mémoire cognitive toujours active." }
     fun refreshMemoryTraces() { viewModelScope.launch { _memoryTraces.value = c.cognitiveMemory.listAll(40) } }
 
     fun addManualMemoryTrace(domaine: String, entites: String, statut: String, contenu: String) {
@@ -421,17 +455,30 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     fun toggleMemoryTraceStatus(rowId: Long) { viewModelScope.launch { c.cognitiveMemory.toggleStatus(rowId); refreshMemoryTraces() } }
     fun deleteMemoryTrace(rowId: Long) { viewModelScope.launch { c.cognitiveMemory.deleteTrace(rowId); refreshMemoryTraces() } }
 
-    fun deleteSavedChat(sc: SavedChatEntity) {
-        viewModelScope.launch(Dispatchers.IO) { File(sc.filePath).delete(); c.db.savedChatDao().deleteById(sc.id); _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "Archive supprimée." }
+    fun deleteSavedChat(sc: SavedChatEntity) = deleteArchivedConversation(sc.id)
+
+    fun deleteArchivedConversation(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            archiveMutex.withLock {
+                deletedArchiveIds.add(id)
+                val archive = c.findSavedChat(id)
+                archive?.filePath?.takeIf { it.isNotBlank() }?.let { path ->
+                    runCatching {
+                        val file = File(path)
+                        if (file.canonicalFile.parentFile == c.storageGuard.chatDir.canonicalFile) file.delete()
+                    }
+                }
+                c.deleteSavedChat(id)
+                if (activeArchiveId == id) activeArchiveId = null
+                _folderStats.value = c.storageGuard.inspectSubfolders()
+                _statusMessage.value = "Archive supprimée."
+            }
+        }
     }
 
     fun loadSavedChatIntoChat(sc: SavedChatEntity) {
-        val blocks = sc.markdownBody.split(Regex("(?=^### )", RegexOption.MULTILINE)).map { it.trim() }.filter { it.isNotBlank() }
-        val entries = blocks.map { blk ->
-            val nl = blk.indexOf('\n'); val hdr = (if (nl >= 0) blk.substring(0, nl) else blk).removePrefix("### ").trim()
-            ChatEntry(isUser = hdr.startsWith("Toi"), title = hdr, body = if (nl >= 0) blk.substring(nl + 1).trim() else "")
-        }
-        if (entries.isNotEmpty()) { _chat.value = entries.takeLast(40); _activeSkill.value = null; _statusMessage.value = "Archive « ${sc.title} » rechargée." }
+        val entries = SavedChatArchiveCodec.decode(sc.markdownBody)
+        if (entries.isNotEmpty()) { activeArchiveId = sc.id; _chat.value = entries.takeLast(40); _activeSkill.value = null; _statusMessage.value = "Archive « ${sc.title} » rechargée." }
     }
 
     fun memorizeCurrentChat() {
@@ -444,7 +491,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
 DISCUSSION :
 $transcript"""
             val aiRes = c.aiRouter.generate(prompt, mode = AiMode.FAST_ECONOMY, jsonOutput = true, allowLocalFallback = true)
-            val parsed = aiRes.getOrNull()?.let { r -> runCatching { val s = r.text.indexOf('{'); val e = r.text.lastIndexOf('}'); Json { ignoreUnknownKeys = true }.parseToJsonElement(if (s >= 0 && e > s) r.text.substring(s, e + 1) else r.text).jsonObject }.getOrNull() }
+            val parsed = aiRes.getOrNull()?.let { r -> runCatching { val s = r.text.indexOf('{'); val e = r.text.lastIndexOf('}'); LAYA_JSON.parseToJsonElement(if (s >= 0 && e > s) r.text.substring(s, e + 1) else r.text).jsonObject }.getOrNull() }
             val body = parsed?.get("contenu")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: msgs.last().body.take(500)
             c.cognitiveMemory.addTrace(parsed?.get("domaine")?.jsonPrimitive?.contentOrNull ?: "Discussion", parsed?.get("entites")?.jsonPrimitive?.contentOrNull.orEmpty(), parsed?.get("mots_cles")?.jsonPrimitive?.contentOrNull.orEmpty(), parsed?.get("liens_assoc")?.jsonPrimitive?.contentOrNull.orEmpty(), parsed?.get("statut")?.jsonPrimitive?.contentOrNull ?: "ACTIF", 4, "Chat Laya", body)
                 .onSuccess { refreshMemoryTraces(); _statusMessage.value = "Mémoire consolidée !" }
@@ -469,8 +516,8 @@ $transcript"""
         if (q.isBlank()) return null
         val isPureExpr = Regex("""^[-+*/^()0-9.,\s×÷]+$""").matches(q) &&
             q.any { it in "+-*/^×÷" } && q.any { it.isDigit() }
-        val isConversion = MathCalcNativeSkill.isSupportedConversion(q)
-        return if (isPureExpr || isConversion) LocalDecisionResult("math_calc", q, false) else null
+        val isConversion = MatlabCalcNativeSkill.isSupportedConversion(q)
+        return if (isPureExpr || isConversion) LocalDecisionResult("matlab_calc", q, false) else null
     }
 
     fun togglePinSkill(skillId: String) { _pinnedSkillIds.value = c.vault.togglePinnedSkill(skillId) }
@@ -508,7 +555,7 @@ $transcript"""
             val firstKey = keys.firstOrNull().orEmpty()
             val allFirst = if (firstKey.isNotBlank()) c.discovery.discoverAllModels(firstKey, forceRefresh = false) else emptyList()
             val okCnt = allFirst.count { c.discovery.isModelVerifiedHealthy(it.id) }
-            val summaryTxt = "API (${c.discovery.activeApiVersions.joinToString(", ")}) : Décision:${allFirst.count { it.nature == ModelNature.DECISION }} • Texte:${allFirst.count { it.nature == ModelNature.TEXT_CHAT }} • Image:${allFirst.count { it.nature == ModelNature.IMAGE_GEN }} • TTS:${allFirst.count { it.nature == ModelNature.TTS_AUDIO }} • Live:${c.discovery.liveAudioModels.size}" + if (okCnt > 0) " | OK: $okCnt" else ""
+            val summaryTxt = "API (${c.discovery.activeApiVersions.joinToString(", ")}) : Décision:${allFirst.count { it.nature == ModelNature.DECISION }} • Texte:${allFirst.count { it.nature == ModelNature.TEXT_CHAT }} • TTS:${allFirst.count { it.nature == ModelNature.TTS_AUDIO }} • Live:${c.discovery.liveAudioModels.size}" + if (okCnt > 0) " | OK: $okCnt" else ""
             val byModelId = linkedMapOf<String, MutableList<Pair<DiscoveredModel, QuotaModelRow>>>()
             keys.forEachIndexed { idx, k ->
                 val discList = c.discovery.discoverAllModels(k, forceRefresh = false).filter { it.nature in setOf(ModelNature.DECISION, ModelNature.TEXT_CHAT) }
@@ -528,15 +575,35 @@ $transcript"""
         }
     }
 
-    fun saveConversationToDb() {
-        val msgs = _chat.value; if (msgs.isEmpty()) { _statusMessage.value = "Rien à sauvegarder."; return }
+    fun saveConversationToDb() = archiveCurrentConversation()
+
+    fun archiveCurrentConversation() {
+        val msgs = _chat.value
+        if (msgs.isEmpty()) return
+        val id = activeArchiveId ?: UUID.randomUUID().toString().take(12).also { activeArchiveId = it }
+        val title = msgs.firstOrNull { it.isUser }?.body?.lineSequence()?.firstOrNull()?.take(50)?.ifBlank { "Discussion" } ?: "Discussion"
+        val md = SavedChatArchiveCodec.encode(msgs)
         viewModelScope.launch(Dispatchers.IO) {
-            val title = msgs.firstOrNull { it.isUser }?.body?.take(50)?.ifBlank { "Discussion" } ?: "Discussion"
-            val md = msgs.joinToString("\n\n") { "### ${it.title}\n${it.body}" }
-            val id = UUID.randomUUID().toString().take(12)
-            val file = File(c.storageGuard.chatDir, "chat_${id}.md").apply { writeText("# $title\n\n$md\n", Charsets.UTF_8) }
-            c.db.savedChatDao().upsert(SavedChatEntity(id, title, md, file.absolutePath))
-            _folderStats.value = c.storageGuard.inspectSubfolders(); _statusMessage.value = "Discussion sauvée !"
+            archiveMutex.withLock {
+                if (id in deletedArchiveIds) return@withLock
+                runCatching {
+                    val previous = c.findSavedChat(id)
+                    val sameContent = previous != null && previous.title == title && previous.markdownBody == md
+                    val existingFile = previous?.filePath?.takeIf { it.isNotBlank() }?.let(::File)
+                    val needsFile = c.storageGuard.isStorageReady && (existingFile == null || !existingFile.exists())
+                    if (sameContent && !needsFile) return@runCatching
+                    val savedAt = if (sameContent) previous.savedAt else System.currentTimeMillis()
+                    // Room est la source de vérité : l'archive reste disponible
+                    // même si le stockage partagé n'est pas encore autorisé.
+                    c.upsertSavedChat(SavedChatEntity(id, title, md, previous?.filePath.orEmpty(), savedAt))
+                    if (c.storageGuard.isStorageReady) {
+                        val file = File(c.storageGuard.chatDir, "chat_${id}.md")
+                        file.writeText("# ${title}\n\n${md}\n", Charsets.UTF_8)
+                        c.upsertSavedChat(SavedChatEntity(id, title, md, file.absolutePath, savedAt))
+                        _folderStats.value = c.storageGuard.inspectSubfolders()
+                    }
+                }.onFailure { _statusMessage.value = "Erreur archivage : ${it.message}" }
+            }
         }
     }
 
@@ -597,11 +664,41 @@ $transcript"""
         val outFile = ephemeralFileFor("${sanitizeFileName(originalName).substringBeforeLast('.')}.jpg")
         try {
             val w = bmp.width; val h = bmp.height
-            val finalBmp = if (maxOf(w, h) > 1280) { val r = 1280f / maxOf(w, h); Bitmap.createScaledBitmap(bmp, (w * r).toInt().coerceAtLeast(1), (h * r).toInt().coerceAtLeast(1), true) } else bmp
+            val finalBmp = if (maxOf(w, h) > 1280) { val r = 1280f / maxOf(w, h); bmp.scale((w * r).toInt().coerceAtLeast(1), (h * r).toInt().coerceAtLeast(1), true) } else bmp
             FileOutputStream(outFile).use { out -> finalBmp.compress(Bitmap.CompressFormat.JPEG, 78, out) }
             if (finalBmp !== bmp) finalBmp.recycle()
         } finally { bmp.recycle() }
         return outFile
+    }
+
+    /**
+     * Budget documentaire calculé à partir de la fenêtre d'entrée du modèle
+     * actif (Cloud) ou de la capacité calculée du modèle local. Une réserve
+     * de contexte est conservée pour le système, l'historique et la question.
+     */
+    private fun currentAttachmentTextBudgetChars(): Int {
+        val cfg = c.vault.getLocalLlmConfig()
+        val localMode = _isLocalHandsFreeVoice.value || _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
+        val maxPromptChars = if (localMode) {
+            c.hardwareProfiler.computeCapacity(
+                c.vault.getLocalModelPath().takeIf { it.isNotBlank() },
+                cfg.backend,
+                cfg
+            ).maxPromptChars
+        } else {
+            val textModels = _orchestratorOptions.value.filter {
+                it.nature == ModelNature.TEXT_CHAT && it.inputLimit > 0
+            }
+            val configuredId = c.vault.getOrchestratorModelId()
+            val inputTokens = textModels.firstOrNull { it.id.equals(configuredId, ignoreCase = true) }?.inputLimit
+                ?: textModels.minOfOrNull { it.inputLimit }
+                ?: cfg.maxNumTokens
+            ((inputTokens * 0.72) * 2.5).toInt().coerceAtLeast(16_000)
+        }
+        val personaChars = runCatching { c.storageGuard.personaFile.takeIf { it.isFile }?.readText(Charsets.UTF_8)?.length ?: 0 }.getOrDefault(0)
+        val toolsChars = runCatching { c.storageGuard.readToolsDirectory().length }.getOrDefault(0)
+        val historyChars = _chat.value.sumOf { it.title.length + it.body.length + it.meta.length }
+        return (maxPromptChars - personaChars - toolsChars - historyChars).coerceAtLeast(0)
     }
 
     fun attachUris(uris: List<Uri>) {
@@ -609,8 +706,10 @@ $transcript"""
         viewModelScope.launch(Dispatchers.IO) {
             val cr = appContext.contentResolver; val added = mutableListOf<PendingAttachment>()
             var totalBytes = _pendingAttachments.value.sumOf { it.file?.length() ?: (it.extractedText?.length?.toLong() ?: 0L) }
+            var remainingTextBudget = (currentAttachmentTextBudgetChars() - _pendingAttachments.value.sumOf { it.extractedText?.length ?: 0 }).coerceAtLeast(0)
             val slotsLeft = (40 - _pendingAttachments.value.size).coerceAtLeast(0)
             for (uri in uris.take(slotsLeft)) {
+                val textBudgetBefore = remainingTextBudget
                 val mime = cr.getType(uri) ?: "application/octet-stream"
                 val name = cr.query(uri, null, null, null, null)?.use { cur -> val idx = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (cur.moveToFirst() && idx >= 0) cur.getString(idx) else "fichier" } ?: "fichier"
                 if (mime == "application/zip" || mime == "application/x-zip-compressed" || name.endsWith(".zip", true)) {
@@ -619,8 +718,27 @@ $transcript"""
                 }
                 runCatching {
                     val att = when {
-                        mime == "application/pdf" || name.endsWith(".pdf", true) -> PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = cr.openInputStream(uri)?.use { c.pdfRenderer.extractTextFromPdfStream(it) }.orEmpty().take(3_500_000))
-                        mime.startsWith("text/") || listOf(".txt", ".md", ".json", ".py", ".kt", ".c", ".h", ".cpp", ".sh", ".csv", ".sql", ".xml", ".yaml", ".yml").any { name.endsWith(it, true) } -> PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = cr.openInputStream(uri)?.bufferedReader()?.readText().orEmpty().take(3_500_000))
+                        mime == "application/pdf" || name.endsWith(".pdf", true) -> {
+                            val extracted = cr.openInputStream(uri)?.use { c.pdfRenderer.extractTextFromPdfStream(it, remainingTextBudget) }.orEmpty()
+                            remainingTextBudget = (remainingTextBudget - extracted.length).coerceAtLeast(0)
+                            PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = extracted)
+                        }
+                        mime.startsWith("text/") || listOf(".txt", ".md", ".json", ".jsonl", ".py", ".kt", ".rs", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".sh", ".csv", ".sql", ".xml", ".yaml", ".yml").any { name.endsWith(it, true) } -> {
+                            val extracted = cr.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                                val output = StringBuilder(minOf(remainingTextBudget, 16_384))
+                                val buffer = CharArray(8_192)
+                                var remaining = remainingTextBudget
+                                while (remaining > 0) {
+                                    val count = reader.read(buffer, 0, minOf(buffer.size, remaining))
+                                    if (count <= 0) break
+                                    output.append(buffer, 0, count)
+                                    remaining -= count
+                                }
+                                output.toString()
+                            }.orEmpty()
+                            remainingTextBudget = (remainingTextBudget - extracted.length).coerceAtLeast(0)
+                            PendingAttachment(displayName = name, file = null, mimeType = "text/plain", extractedText = extracted)
+                        }
                         mime.startsWith("image/") -> { val jpg = compressImageToTemp(cr, uri, name); if (jpg != null) PendingAttachment(displayName = name, file = jpg, mimeType = "image/jpeg") else { val tmp = ephemeralFileFor(name); cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmp).use { inp.copyTo(it) } }; PendingAttachment(displayName = name, file = tmp, mimeType = mime) } }
                         mime.startsWith("video/") -> {
                             val tmpVid = ephemeralFileFor(name); cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmpVid).use { inp.copyTo(it) } }
@@ -634,7 +752,7 @@ $transcript"""
                         else -> { val tmp = ephemeralFileFor(name); cr.openInputStream(uri)?.use { inp -> FileOutputStream(tmp).use { inp.copyTo(it) } }; PendingAttachment(displayName = name, file = tmp, mimeType = mime) }
                     }
                     val size = att.file?.length() ?: (att.extractedText?.length?.toLong() ?: 0L)
-                    if (totalBytes + size <= 14_000_000L) { totalBytes += size; added += att } else att.file?.delete()
+                    if (totalBytes + size <= 14_000_000L) { totalBytes += size; added += att } else { remainingTextBudget = textBudgetBefore; att.file?.delete() }
                 }
             }
             if (added.isNotEmpty()) _pendingAttachments.update { (it + added).take(40) }
@@ -656,6 +774,48 @@ $transcript"""
         c.speechHelper.startListening(onResult = { _isDictating.value = false; onResultText(it) }, onError = { _isDictating.value = false; _statusMessage.value = it })
     }
 
+    /** Boucle mains libres strictement locale : STT on-device → Gemma local → TTS hors-ligne. */
+    fun startLocalHandsFreeVoice() {
+        if (!isLocalMode) {
+            _statusMessage.value = "La voix mains libres locale nécessite le mode Local."
+            return
+        }
+        if (_isLocalHandsFreeVoice.value) return
+        _isLocalHandsFreeVoice.value = true
+        _statusMessage.value = "Écoute locale activée."
+        startLocalHandsFreeListening()
+    }
+
+    fun stopLocalHandsFreeVoice() {
+        _isLocalHandsFreeVoice.value = false
+        c.speechHelper.stop()
+        c.voiceEngine.stopOnly()
+        _statusMessage.value = "Boucle vocale locale arrêtée."
+    }
+
+    private fun startLocalHandsFreeListening() {
+        if (!_isLocalHandsFreeVoice.value || _busy.value) return
+        c.speechHelper.startListening(
+            onResult = { transcript ->
+                if (_isLocalHandsFreeVoice.value && transcript.isNotBlank()) {
+                    _statusMessage.value = "Réponse locale en cours..."
+                    sendChatMessage(transcript, autoSpeakReply = true, forceLocal = true)
+                }
+            },
+            onError = { message ->
+                if (_isLocalHandsFreeVoice.value) {
+                    if (message.contains("Aucune parole détectée", ignoreCase = true)) {
+                        viewModelScope.launch { delay(350); startLocalHandsFreeListening() }
+                    } else {
+                        _isLocalHandsFreeVoice.value = false
+                        _statusMessage.value = "Voix locale arrêtée : $message"
+                    }
+                }
+            },
+            requireOnDevice = true
+        )
+    }
+
     fun toggleVoicePushToTalk() {
         if (_busy.value) return
         if (!_isRecordingVoice.value) {
@@ -674,14 +834,16 @@ $transcript"""
         }
     }
 
-    fun sendChatMessage(query: String, autoSpeakReply: Boolean = false, bypassClarification: Boolean = false) {
-        val atts = _pendingAttachments.value; val curSkill = _activeSkill.value
+    fun sendChatMessage(
+        query: String,
+        autoSpeakReply: Boolean = false,
+        bypassClarification: Boolean = false,
+        forceLocal: Boolean = false
+    ) {
+        val atts = _pendingAttachments.value; val curSkill = _activeSkill.value?.takeIf { !forceLocal || it.offlineCapable }
         if ((query.isBlank() && atts.isEmpty()) || _busy.value) return
-        // ZÉRO mot-clé (2026-12-09) : les raccourcis par regex
-        // (créer/modifier un outil, compter les images demandées) sont
-        // supprimés. Tout passe par la décision sémantique (Passe 1) dans
-        // le flux principal ci-dessous : CREATE_TOOL / MODIFY_TOOL /
-        // IMAGE_GEN (+ imageCount) sont décidés par le sens de la phrase.
+        // ZÉRO mot-clé : les décisions de routage passent par la Passe 1
+        // sémantique ; aucune génération de média n'est exécutée ici.
 
         activeTaskJob?.cancel()
         activeTaskJob = viewModelScope.launch {
@@ -705,7 +867,7 @@ $transcript"""
             c.eventStream.finishStep(perceptionStep, StepState.DONE)
             refreshCognitiveFlows()
 
-            val isLocalRun = _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
+            val isLocalRun = forceLocal || _execMode.value == ExecutionMode.LOCAL_ONLY || c.vault.getGeminiApiKeys().isEmpty()
             val effectivePrompt = buildString {
                 atts.filter { !it.extractedText.isNullOrBlank() }.forEachIndexed { idx, a -> append("=== FICHIER ${idx + 1}: '${a.displayName}' ===\n${a.extractedText}\n\n") }
                 append(query.ifBlank { "Analyse ces pièces jointes de manière précise et structurée." })
@@ -713,18 +875,94 @@ $transcript"""
             val personaText = runCatching { c.storageGuard.personaFile.readText(Charsets.UTF_8) }.getOrDefault("")
             val media = atts.mapNotNull { a -> a.file?.let { MultimodalMedia(it, a.mimeType, a.displayName) } }
 
+            // Préfiltrage cognitif déterministe : uniquement les tours textuels,
+            // jamais les pièces jointes. Le bus consigne la décision sans écrire
+            // automatiquement dans la mémoire canonique.
+            val recentConceptKeys = history.takeLast(4).flatMap { turn ->
+                Regex("[\\p{L}\\p{N}]+").findAll(turn.text)
+                    .map { it.value.lowercase(java.util.Locale.ROOT).replace(' ', '_') }.toList()
+            }.toSet()
+            val prefilterResult = if (atts.isEmpty() && query.isNotBlank()) {
+                withContext(Dispatchers.IO) {
+                    c.cognitiveKnowledge.prefilterEngine()?.let { engine ->
+                        runCatching { engine.analyze(query, recentConceptKeys, Instant.now()) }.getOrNull()
+                    }
+                }
+            } else null
+            prefilterResult?.let { result ->
+                c.eventStream.record(
+                    CognitivePhase.DECISION,
+                    result.gateDecision.name,
+                    "Préfiltrage conversationnel : ${result.utteranceKind.name}",
+                    "concepts=${result.conceptKeys.size}; primitives=${result.spatialAndQuantitativeConstraints.size}; lemmas=${result.lemmas.take(12).joinToString(", ")}"
+                )
+                refreshCognitiveFlows()
+            }
+
+            // ROME / Lexique is resolved only after explicit skill activation/routing.
+            // The conversational prefilter above remains lightweight and never loads job records.
+            suspend fun resolveRomeKnowledgeContext(): String {
+                val result = withContext(Dispatchers.IO) {
+                    c.cognitiveKnowledge.knowledgeResolver()?.let { resolver ->
+                        runCatching { resolver.resolve(query, recentConceptKeys, Instant.now()) }.getOrNull()
+                    }
+                } ?: return ""
+                val block = result.takeIf { resolved ->
+                    resolved.occupations.isNotEmpty() || resolved.plan.spatialAndQuantitativeConstraints.isNotEmpty()
+                }?.let { resolved ->
+                    buildString {
+                        append("## Contexte documentaire ROME / Lexique\\n")
+                        append("Objectif : ").append(resolved.plan.goalSummary.take(500)).append("\\n")
+                        if (resolved.occupations.isNotEmpty()) {
+                            append("Métiers et compétences ROME (toutes DRAFT / NOT_RUN) :\\n")
+                            resolved.occupations.take(6).forEach { occupation ->
+                                append("- ").append(occupation.romeCode).append(" — ")
+                                    .append(occupation.concept.labels["fr"] ?: occupation.romeCode).append("\\n")
+                                occupation.competencies.take(8).forEach { competency ->
+                                    append("  - ").append(competency.name).append(" [")
+                                        .append(competency.approvalStatus.name).append(" / ")
+                                        .append(competency.validationTests.joinToString { it.outcome.name }).append("]\\n")
+                                }
+                            }
+                        }
+                        if (resolved.plan.steps.isNotEmpty()) {
+                            append("Étapes ordonnées :\\n")
+                            resolved.plan.steps.take(8).forEach { step ->
+                                append(step.order).append(". ").append(step.title).append(" — ")
+                                    .append(step.description.take(260)).append("\\n")
+                            }
+                        }
+                        if (resolved.plan.requiredToolsAndResources.isNotEmpty()) append("Ressources / outils : ").append(resolved.plan.requiredToolsAndResources.take(12).joinToString("; ")).append("\\n")
+                        if (resolved.plan.requiredKnowledge.isNotEmpty()) append("Savoirs théoriques : ").append(resolved.plan.requiredKnowledge.take(12).joinToString("; ")).append("\\n")
+                        if (resolved.plan.spatialAndQuantitativeConstraints.isNotEmpty()) append("Primitives spatiales / quantitatives : ").append(resolved.plan.spatialAndQuantitativeConstraints.take(12).joinToString("; ")).append("\\n")
+                        if (resolved.plan.safetyRisksAndPrecautions.isNotEmpty()) append("Risques / précautions : ").append(resolved.plan.safetyRisksAndPrecautions.take(12).joinToString("; ")).append("\\n")
+                        append("GUIDANCE_ONLY_UNAPPROVED — compétences DRAFT / NOT_RUN. Aucune exécution physique autorisée.")
+                    }.take(8_000)
+                }.orEmpty()
+                if (block.isNotBlank()) {
+                    c.eventStream.record(CognitivePhase.OBSERVATION, "rome_guidance_context", "Contexte documentaire ROME/Lexique injecté",
+                        "métiers=${result.occupations.size}; caractères=${block.length}; statut=GUIDANCE_ONLY_UNAPPROVED")
+                    refreshCognitiveFlows()
+                }
+                return block
+            }
+            var knowledgeBlock = ""
+            if (shouldResolveRomeKnowledge(curSkill?.id, null)) knowledgeBlock = resolveRomeKnowledgeContext()
+
             if (curSkill != null) {
+                val skillEffectivePrompt = if (knowledgeBlock.isNotBlank()) "$effectivePrompt\n\n$knowledgeBlock" else effectivePrompt
                 val lastBot = _chat.value.lastOrNull { !it.isUser }
                 val isCoderQ = curSkill.id == "polyglot_coder" && (lastBot?.title?.contains("Cadrage requis", true) == true || lastBot?.body?.contains("Avant de coder, réponds", true) == true)
                 if (lastBot != null && !isCoderQ && !curSkill.isDynamic && curSkill.id != "elephant_goldfish" && history.isNotEmpty()) {
                     _progressText.value = "Suite (${curSkill.name})..."
-                    val res = c.aiRouter.generate(effectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", AiMode.FAST_ECONOMY, allowLocalFallback = c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = _webSearchEnabled.value)
+                    val res = c.aiRouter.generate(skillEffectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", if (forceLocal) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY, allowLocalFallback = forceLocal || c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = !forceLocal && _webSearchEnabled.value)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, pipelineSteps = turnSteps())).takeLast(40) }; if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900)) }
+                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, pipelineSteps = turnSteps())).takeLast(40) }; if (autoSpeakReply && !_isLocalHandsFreeVoice.value) c.robotBody.speech.speak(r.text.take(900)) }
                         .onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur (${curSkill.name})", e.message ?: "Échec IA", pipelineSteps = turnSteps())).takeLast(40) } }
                 } else {
                     _progressText.value = "Exécution : ${curSkill.name}..."
-                    val res = c.skillRegistry.executeSkillById(curSkill.id, effectivePrompt, c.skillContext)
+                    val res = c.skillRegistry.executeSkillById(curSkill.id, skillEffectivePrompt, c.skillContext)
+                    if (curSkill.id == "memory_save") refreshMemoryTraces()
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
                     val reply = when (res) { is SkillResult.Markdown -> ChatEntry(false, res.title, res.content, res.modelUsed.orEmpty(), pipelineSteps = turnSteps()); is SkillResult.Files -> ChatEntry(false, res.title, "${res.message}\n${res.paths.joinToString("\n")}", pipelineSteps = turnSteps()); is SkillResult.Error -> ChatEntry(false, "Erreur (${curSkill.name})", res.message, pipelineSteps = turnSteps()) }
                     _chat.update { (it + reply).takeLast(40) }
@@ -750,7 +988,19 @@ $transcript"""
                     _chat.update { (it + reply).takeLast(40) }
                 } else {
                     _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Décision sémantique..."
-                    val routable = if (atts.isEmpty()) allSkills.value.filter { it.isNative || it.isDynamic }.map { RoutableToolSpec(it.id, it.name, it.description) } else emptyList()
+                    val routable = if (atts.isEmpty()) {
+                        val catalogTools = allSkills.value.filter { (it.isNative || it.isDynamic) && (!isLocalRun || it.offlineCapable) }
+                            .map { RoutableToolSpec(it.id, it.name, it.description) }
+                        // Always expose the optional offline CogMemo corpus to semantic routing;
+                        // the model selects it only when the request concerns cognitive science,
+                        // memory architecture, SOAR or CogMemo concepts.
+                        if (catalogTools.any { it.id == "cognition_ref" }) catalogTools
+                        else catalogTools + RoutableToolSpec(
+                            "cognition_ref",
+                            "Référentiel CogMemo & SOAR",
+                            "Recherche documentaire locale en lecture seule sur les sciences cognitives, l’architecture de mémoire, SOAR et les concepts CogMemo dans cognition_ref.db."
+                        )
+                    } else emptyList()
                     val decisionStep = c.eventStream.beginStep(CognitivePhase.DECISION, "Passe 1 : Décision sémantique", query.take(100))
                     refreshCognitiveFlows()
                     val recentCtx = history.takeLast(2).joinToString("\n") { "${it.role}: ${it.text.take(300)}" }
@@ -766,7 +1016,11 @@ $transcript"""
                         c.eventStream.finishStep(decisionStep, StepState.DONE, "Passe 1 : ${decision.nature}${decision.skillId?.let { " → $it" }.orEmpty()}")
                         refreshCognitiveFlows()
                     } else {
-                        c.eventStream.finishStep(decisionStep, StepState.SKIPPED, "Aucune décision (pièces jointes ou échec)")
+                        c.eventStream.finishStep(
+                            decisionStep,
+                            StepState.SKIPPED,
+                            if (atts.isNotEmpty()) "Envoi direct (pièces jointes)" else "Aucune décision (échec)"
+                        )
                         refreshCognitiveFlows()
                     }
                     if (decision?.needsClarification == true) {
@@ -786,50 +1040,26 @@ $transcript"""
                             _chat.update { (it + ChatEntry(false, "Outil mis à jour : ${sk.name}", "✅ L'outil **${sk.name}** a été adapté en staging. Il sera actif seulement après ton approbation dans l'écran Assistant.", pipelineSteps = turnSteps())).takeLast(40) }
                         }.onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec", pipelineSteps = turnSteps())).takeLast(40) } }
                         _progressText.value = null
-                    } else if (decision?.skillId != null && decision.skillId != "__VIDEO_GEN__") {
+                    } else if (decision?.skillId != null) {
+                        if (shouldResolveRomeKnowledge(null, decision.skillId)) knowledgeBlock = resolveRomeKnowledgeContext()
+                        val routedArg = if (knowledgeBlock.isNotBlank()) "${decision.cleanArg ?: query}\n\n$knowledgeBlock" else decision.cleanArg ?: query
                         _progressText.value = "Skill routé → ${decision.skillId}..."
                         // Boucle d'auto-correction : en cas d'échec, le
                         // cerveau réajuste l'argument ou change d'outil
                         // APPROVED (budget dynamique, capacité matérielle).
                         val outcome = c.selfCorrection.executeSkill(
                             decision.skillId,
-                            decision.cleanArg ?: query,
+                            routedArg,
                             execute = { id, arg -> c.skillRegistry.executeSkillById(id, arg, c.skillContext) },
                             approvedAlternates = routable.map { it.id }.filter { it != decision.skillId }
                         )
+                        if (decision.skillId == "memory_save") refreshMemoryTraces()
                         turnActions += "Skill ${decision.skillId}" + if (outcome.corrected) " (corrigé, ${outcome.attempts} tentatives)" else ""
                         refreshCognitiveFlows()
                         _progressText.value = null
                         val sRes = outcome.result
                         val reply = when (sRes) { is SkillResult.Markdown -> ChatEntry(false, sRes.title, sRes.content, sRes.modelUsed ?: "Natif", pipelineSteps = turnSteps()); is SkillResult.Files -> ChatEntry(false, sRes.title, "${sRes.message}\n${sRes.paths.joinToString("\n")}", filePathToOpen = sRes.paths.firstOrNull(), pipelineSteps = turnSteps()); is SkillResult.Error -> ChatEntry(false, "Erreur (${decision.skillId})", sRes.message, pipelineSteps = turnSteps()) }
                         _chat.update { (it + reply).takeLast(40) }
-                    } else if (decision?.nature == ModelNature.IMAGE_GEN && decision.imageCount > 1) {
-                        // Génération de N images : la quantité vient de la
-                        // décision sémantique (imageCount), le sujet de
-                        // cleanArg — aucune regex. (Corrige aussi l'ancien
-                        // flux qui appelait generate() sans décision et ne
-                        // produisait que du texte.)
-                        val imgCount = decision.imageCount.coerceIn(2, 20)
-                        val imgSubject = decision.cleanArg?.ifBlank { null } ?: query
-                        val imageStep = c.eventStream.beginStep(CognitivePhase.ACTION, "Passe 2 : Génération d'images", imgSubject.take(100))
-                        refreshCognitiveFlows()
-                        for (i in 1..imgCount) {
-                            if (!isActive) break
-                            _progressText.value = "Génération image $i/$imgCount..."
-                            // Le sujet et le style viennent de la décision
-                            // (cleanArg + visualStyle) : aucun préfixe
-                            // « Génère une image : » ajouté ici.
-                            val r = c.aiRouter.generate(imgSubject, mode = AiMode.FAST_ECONOMY, enableOrchestrator = false, decision = decision)
-                            r.onSuccess { res ->
-                                turnActions += "Image $i/$imgCount"
-                                _chat.update { (it + ChatEntry(false, "Image $i/$imgCount", res.text, res.modelUsed, imagePath = res.generatedImagePath, pipelineSteps = turnSteps())).takeLast(40) }
-                            }.onFailure { e ->
-                                _chat.update { (it + ChatEntry(false, "Erreur image $i/$imgCount", e.message ?: "Échec", pipelineSteps = turnSteps())).takeLast(40) }
-                            }
-                        }
-                        c.eventStream.finishStep(imageStep, StepState.DONE, "$imgCount image(s)")
-                        refreshCognitiveFlows()
-                        _progressText.value = null
                     } else {
                         // Mémoire : toujours si activée, sinon seulement si
                         // la Passe 1 a décidé NEEDS_MEMORY.
@@ -844,6 +1074,7 @@ $transcript"""
                             val toolsDirectory = c.storageGuard.readToolsDirectory()
                             if (toolsDirectory.isNotBlank()) append("\n\n## Outils disponibles (annuaire vivant)\n").append(toolsDirectory)
                             if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
+                            if (knowledgeBlock.isNotBlank()) append("\n\n").append(knowledgeBlock)
                         }
                         _progressText.value = if (media.isNotEmpty()) "Envoi de ${media.size} fichier(s)..." else "Réflexion Laya..."
                         val actionStep = c.eventStream.beginStep(CognitivePhase.ACTION, "Passe 2 : Génération", query.take(100))
@@ -885,11 +1116,34 @@ $transcript"""
                                 _chat.update { (it + reply).takeLast(40) }
                             } else {
                                 _progressText.value = null
-                                val finalMsg = ChatEntry(false, "Laya", r.text, r.modelUsed, r.generatedImagePath, r.generatedAudioPath, r.webContextUsed, videoPath = r.generatedVideoPath, pipelineSteps = turnSteps())
+                                val finalMsg = ChatEntry(false, "Laya", r.text, r.modelUsed, audioPath = r.generatedAudioPath, webContext = r.webContextUsed, pipelineSteps = turnSteps())
                                 _chat.update { cur -> if (streamAdded) (cur.dropLast(1) + finalMsg).takeLast(40) else (cur + finalMsg).takeLast(40) }
-                                if (autoSpeakReply) c.robotBody.speech.speak(r.text.take(900))
+                                if (autoSpeakReply && !_isLocalHandsFreeVoice.value) c.robotBody.speech.speak(r.text.take(900))
                             }
                         }.onFailure { e -> c.eventStream.failStep(actionStep, e.message ?: "Échec IA"); refreshCognitiveFlows(); _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA", pipelineSteps = turnSteps())).takeLast(40) } }
+                    }
+                }
+            }
+            if (autoSpeakReply && _isLocalHandsFreeVoice.value) {
+                val latestReply = _chat.value.lastOrNull()
+                if (latestReply != null && !latestReply.isUser && latestReply.body.isNotBlank()) {
+                    c.voiceEngine.speakFrenchOffline(
+                        latestReply.body.take(900),
+                        onComplete = {
+                            if (_isLocalHandsFreeVoice.value) viewModelScope.launch {
+                                while (_busy.value && _isLocalHandsFreeVoice.value) delay(100)
+                                startLocalHandsFreeListening()
+                            }
+                        },
+                        onUnavailable = {
+                            _isLocalHandsFreeVoice.value = false
+                            _statusMessage.value = "Aucune voix française hors-ligne disponible sur cet appareil."
+                        }
+                    )
+                } else {
+                    viewModelScope.launch {
+                        while (_busy.value && _isLocalHandsFreeVoice.value) delay(100)
+                        startLocalHandsFreeListening()
                     }
                 }
             }
@@ -951,7 +1205,7 @@ $transcript"""
             val e = raw.lastIndexOf('}')
             if (s < 0 || e <= s) return@launch
             val parsed = runCatching {
-                Json { ignoreUnknownKeys = true }.decodeFromString<SkillFunnelStepResult>(raw.substring(s, e + 1))
+                LAYA_JSON.decodeFromString<SkillFunnelStepResult>(raw.substring(s, e + 1))
             }.getOrNull() ?: return@launch
             val valid = parsed.questions.filter { it.question.isNotBlank() }
             if (valid.isEmpty()) return@launch
@@ -1037,6 +1291,7 @@ $transcript"""
                     },
                     onTurnComplete = {
                         liveAssistantBubbleOpen = false
+                        archiveCurrentConversation()
                     },
                     onUserTranscript = { chunk ->
                         _chat.update { list ->
@@ -1155,18 +1410,25 @@ $transcript"""
     }
     fun removeScienceFile(index: Int) { _scienceLocalFiles.update { it.filterIndexed { i, _ -> i != index } } }
     fun clearScienceFiles() { _scienceLocalFiles.value = emptyList() }
-    fun runMultiScienceResearch(query: String, deliverables: List<String>, sources: List<String>) { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; c.scienceEngine.runMultiResearch(query, deliverables, sources, _scienceLocalFiles.value) { _progressText.value = it }; _progressText.value = null; _busy.value = false } }
+    fun runMultiScienceResearch(query: String, deliverables: List<String>, sources: List<String>, debateEnabled: Boolean = false) { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; try { c.scienceEngine.runMultiResearch(query, deliverables, sources, _scienceLocalFiles.value, debateEnabled) { _progressText.value = it } } finally { _progressText.value = null; _busy.value = false } } }
     fun runScienceResearch(query: String, deliverableType: String) = runMultiScienceResearch(query, listOf(deliverableType), SciencePipelineEngine.ALL_SOURCES)
     /** Lecture d'une bulle précise (logo haut-parleur en fin de réponse). */
     fun speakText(text: String) { viewModelScope.launch { c.robotBody.speech.speak(text.take(1000)) } }
     fun deleteScienceReport(report: ScienceReportEntity) { viewModelScope.launch(Dispatchers.IO) { File(report.markdownPath).delete(); report.pdfPath?.let { File(it).delete() }; c.db.scienceReportDao().deleteById(report.id) } }
-    fun saveConfig(geminiKeysRaw: String, gemmaPath: String, medDb: String) { c.vault.setGeminiKeysRaw(geminiKeysRaw); if (gemmaPath.isNotBlank()) c.vault.setLocalModelPath(gemmaPath); if (medDb.isNotBlank()) c.vault.setMedicalDbPath(medDb); c.vault.syncToConfigTxt(); _statusMessage.value = "Config sauvegardée." }
+    fun saveConfig(geminiKeysRaw: String, gemmaPath: String, medDb: String, tavilyApiKey: String = c.vault.getTavilyApiKey()) {
+        c.vault.setGeminiKeysRaw(geminiKeysRaw)
+        c.vault.setTavilyApiKey(tavilyApiKey)
+        if (gemmaPath.isNotBlank()) c.vault.setLocalModelPath(gemmaPath)
+        if (medDb.isNotBlank()) c.vault.setMedicalDbPath(medDb)
+        c.vault.persistNonSecretSettings()
+        _statusMessage.value = "Config sauvegardée."
+    }
     fun refreshZeroTokenMultiKeyTest() { viewModelScope.launch { _busy.value = true; refreshQuotaDashboard(forceDiscover = true); _busy.value = false } }
     fun selectLocalModel(path: String) { c.vault.setLocalModelPath(path); _statusMessage.value = "Modèle local : ${File(path).name}" }
     fun purgeRamAndTemp() { c.localGemma.unload(); c.voiceEngine.stopAndRelease(); c.storageGuard.cleanOrphanedTempFiles(); System.gc(); _hwReport.value = c.hardwareProfiler.inspect(); _statusMessage.value = "RAM libérée." }
     fun clearStatus() { _statusMessage.value = null }
     fun openFile(context: Context, path: String, mime: String) { val f = File(path); if (f.exists()) runCatching { val u = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f); context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } }
-    fun openUrl(context: Context, url: String) { if (url.isNotBlank()) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+    fun openUrl(context: Context, url: String) { if (url.isNotBlank()) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } }
     fun copyText(context: Context, label: String, text: String) { (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, text)); _statusMessage.value = "$label copié !" }
     override fun onCleared() { super.onCleared(); clearAllPendingAttachments() }
     companion object { fun factory(container: AppContainer, context: Context) = object : ViewModelProvider.Factory { @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = LayaViewModel(container, context.applicationContext) as T } }

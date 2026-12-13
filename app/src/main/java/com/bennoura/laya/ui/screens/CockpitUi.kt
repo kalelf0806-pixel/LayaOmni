@@ -14,18 +14,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
@@ -52,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import com.bennoura.laya.R
 import com.bennoura.laya.core.agent.CapitalizationCandidate
 import com.bennoura.laya.core.agent.CognitivePhase
-import com.bennoura.laya.core.security.ExecutionMode
 import com.bennoura.laya.skills.core.StagedSkill
 import com.bennoura.laya.ui.LayaViewModel
 
@@ -178,9 +179,8 @@ private fun SensorChip(icon: ImageVector, label: String, available: Boolean) {
 }
 
 @Composable
-fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier) {
+fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier, onMenuClick: (() -> Unit)? = null, traceCount: Int? = null, onTracesClick: (() -> Unit)? = null) {
     val hw by vm.hwReport.collectAsState()
-    val execMode by vm.execMode.collectAsState()
     val robot by vm.robotStatus.collectAsState()
     CockpitCard(
         modifier = modifier.fillMaxWidth(),
@@ -196,26 +196,32 @@ fun TelemetryBar(vm: LayaViewModel, modifier: Modifier = Modifier) {
                 CockpitTone.INFO
             )
             StatusBadge(hw.thermalStatusLabel, CockpitTone.IDLE)
-            StatusBadge(
-                "${stringResource(R.string.cockpit_telemetry_mode)} : " +
-                    stringResource(if (execMode == ExecutionMode.LOCAL_ONLY) R.string.cockpit_mode_local else R.string.cockpit_mode_cloud),
-                if (execMode == ExecutionMode.LOCAL_ONLY) CockpitTone.OK else CockpitTone.INFO
-            )
             SensorChip(
                 Icons.Default.Visibility,
                 if (robot.visionAvailable) stringResource(R.string.cockpit_sensor_vision_count, robot.visionCameraCount) else stringResource(R.string.cockpit_sensor_vision),
                 robot.visionAvailable
             )
             SensorChip(Icons.Default.Mic, stringResource(R.string.cockpit_sensor_audio), robot.audioAvailable)
-            SensorChip(Icons.Default.VolumeUp, stringResource(R.string.cockpit_sensor_speech), robot.speechAvailable)
-            SensorChip(Icons.Default.DirectionsWalk, stringResource(R.string.cockpit_sensor_mobility), robot.mobilityAvailable)
+            SensorChip(Icons.AutoMirrored.Filled.VolumeUp, stringResource(R.string.cockpit_sensor_speech), robot.speechAvailable)
+            SensorChip(Icons.AutoMirrored.Filled.DirectionsWalk, stringResource(R.string.cockpit_sensor_mobility), robot.mobilityAvailable)
         }
         Spacer(Modifier.height(4.dp))
-        Text(
-            "${hw.modelName} • ${hw.capacity.maxTokens} tok • ${hw.capacity.maxImages} img",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer
-        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${hw.modelName} • ${hw.capacity.maxTokens} tok",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.weight(1f)
+            )
+            if (traceCount != null && onTracesClick != null) {
+                AssistChip(onClick = onTracesClick, label = { Text(stringResource(R.string.assistant_traces, traceCount)) })
+            }
+            if (onMenuClick != null) {
+                IconButton(onClick = onMenuClick, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Menu, "Ouvrir le menu", Modifier.size(19.dp))
+                }
+            }
+        }
     }
 }
 
