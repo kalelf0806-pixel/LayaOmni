@@ -75,6 +75,7 @@ echo "=== 3/5 Telephone -> Dropbox (sans Keys, sans copies allegees) ==="
 rclone copy "$PHONE" "$DROPBOX" \
   --exclude "Keys/**" \
   --exclude "*copie_allegee*" \
+  --exclude "memoire/Sources/Cognitive_Neuroscience.pdf" \
   --transfers 1 --checkers 4 --progress --timeout 5m --contimeout 1m --retries 5 --low-level-retries 10 --dropbox-chunk-size 16M
 rclone copyto "$REPO/JOURNAL_DE_BORD.md" "dropbox:JOURNAL_DE_BORD.md"
 rclone copyto "$REPO/Cahier_des_charges/Keys/README.md" "dropbox:Cahier_des_charges/Keys/README.md"
