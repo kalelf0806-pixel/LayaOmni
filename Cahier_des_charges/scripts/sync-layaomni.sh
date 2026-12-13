@@ -69,13 +69,13 @@ shutil.copy2(os.path.join(repo, "JOURNAL_DE_BORD.md"),
              os.path.join(phone, "JOURNAL_DE_BORD.md"))
 print("telephone a jour :", phone)
 PY
-rm -f "$PHONE/Journal de bord LayaOmni à jour.md"
+rm -f "$PHONE/Journal de bord LayaOmni à jour.md" "$PHONE/Journal_de_bord_LayaOmni_à_jour.md"
 
 echo "=== 3/5 Telephone -> Dropbox (sans Keys, sans copies allegees) ==="
 rclone copy "$PHONE" "$DROPBOX" \
   --exclude "Keys/**" \
   --exclude "*copie_allegee*" \
-  --transfers 2 --checkers 4 --progress
+  --transfers 1 --checkers 4 --progress --timeout 5m --contimeout 1m --retries 5 --low-level-retries 10 --dropbox-chunk-size 16M
 rclone copyto "$REPO/JOURNAL_DE_BORD.md" "dropbox:JOURNAL_DE_BORD.md"
 rclone copyto "$REPO/Cahier_des_charges/Keys/README.md" "dropbox:Cahier_des_charges/Keys/README.md"
 
