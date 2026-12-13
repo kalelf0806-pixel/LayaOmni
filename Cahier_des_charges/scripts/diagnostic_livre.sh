@@ -21,10 +21,10 @@ PYEOF
 case "$IN" in
 *.pdf|*.PDF)
   echo "--- metadonnees pdfinfo ---"; pdfinfo "$IN" 2>/dev/null
-  echo "--- polices embarquees (pdffonts) ---"; pdffonts "$IN" 2>/dev/null | head -40
+  echo "--- polices embarquees (pdffonts) ---"; pdffonts "$IN" 2>/dev/null | sed -n "1,40p"
   echo "nombre de polices : $(pdffonts "$IN" 2>/dev/null | tail -n +3 | wc -l)"
   echo "--- pieces jointes / fichiers embarques ---"; pdfdetach -list "$IN" 2>/dev/null || true
-  echo "--- structure qpdf ---"; qpdf --check "$IN" 2>&1 | head -20 || true
+  echo "--- structure qpdf ---"; qpdf --check "$IN" 2>&1 | sed -n "1,20p" || true
   echo "--- images (resume) ---"
   pdfimages -list "$IN" 2>/dev/null | tail -n +3 | awk '{n++; enc[$9]++} END {print "images :", n; for (e in enc) print "  encodage", e, ":", enc[e]}'
   ;;
