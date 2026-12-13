@@ -39,7 +39,7 @@ degraisser() {
 
 case "${1:-test}" in
   test)
-    TMP="$HOME/test_degraissage"
+    TMP="/storage/emulated/0/Download/LayaOmni_dev/test_degraissage"
     mkdir -p "$TMP"
     qpdf "$IN" --pages . 608,629,630,799,1288 -- "$TMP/pages_test.pdf"
     degraisser "$TMP/pages_test.pdf" "$TMP/pages_test_v6.pdf"
