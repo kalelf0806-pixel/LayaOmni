@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image
 SOURCE = Path("/storage/emulated/0/Download/IA_Pirate/data/Livres/A_trier/Lindispensable_guide_des_champignons.epub")
 SORTIE = Path("/storage/emulated/0/Download/LayaOmni_dev/test_epub")
-VARIANTES = [(2400, 88), (2000, 88), (1800, 85), (1600, 85), (1400, 82)]
+VARIANTES = [(1600, 85), (1400, 82), (1400, 80)]
 SORTIE.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(SOURCE) as z:
     images = sorted((i for i in z.infolist()
@@ -24,6 +24,17 @@ with zipfile.ZipFile(SOURCE) as z:
             buf = io.BytesIO()
             copie.convert("RGB").save(buf, "JPEG", quality=qualite, optimize=True)
             (SORTIE / f"{nom}_{cote}px_q{qualite}.jpg").write_bytes(buf.getvalue())
-            print(f"   {cote}px q{qualite} : {len(buf.getvalue())//1024} Kio "
+            print(f"   JPEG {cote}px q{qualite} : {len(buf.getvalue())//1024} Kio "
                   f"({100*(1-len(buf.getvalue())/len(donnees)):.0f} % de gain)")
+        for cote, qualite in [(1400, 78), (1600, 80)]:
+            copie = im.copy()
+            copie.thumbnail((cote, cote), Image.LANCZOS)
+            buf = io.BytesIO()
+            try:
+                copie.convert("RGB").save(buf, "WEBP", quality=qualite)
+                (SORTIE / f"{nom}_{cote}px_q{qualite}.webp").write_bytes(buf.getvalue())
+                print(f"   WebP {cote}px q{qualite} : {len(buf.getvalue())//1024} Kio "
+                      f"({100*(1-len(buf.getvalue())/len(donnees)):.0f} % de gain)")
+            except Exception as e:
+                print(f"   WebP indisponible : {e}")
 print(f"Variantes dans : {SORTIE}")
