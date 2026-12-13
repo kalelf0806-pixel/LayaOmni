@@ -331,6 +331,16 @@ def traiter_images_pdf(doc, dossier_temp):
             print(f"   images {rang}/{total}...", flush=True)
         stats["images_vues"] += 1
         filtre = filtre_image(doc, xref)
+        # Saut rapide : JBIG2/JPX deja optimaux, pas d'extraction.
+        if "JBIG2Decode" in filtre or "JPXDecode" in filtre:
+            try:
+                brut0 = doc.xref_stream_raw(xref)
+                if not brut0 or len(brut0) < 800 * 1024:
+                    stats["images_ignorees"] += 1
+                    continue
+            except Exception:
+                stats["images_ignorees"] += 1
+                continue
         try:
             info = doc.extract_image(xref)
         except Exception:
@@ -348,6 +358,12 @@ def traiter_images_pdf(doc, dossier_temp):
         if taille_brute < 30 * 1024:
             stats["images_ignorees"] += 1
             continue
+        # JPEG deja bien compresse : recompresser ne gagne rien
+        # (cas Maladies psychologiques, 10 min pour 0 %).
+        if info.get("ext") == "jpeg" and info.get("width") and info.get("height"):
+            if taille_brute / (info["width"] * info["height"]) < 0.35:
+                stats["images_ignorees"] += 1
+                continue
         if info.get("smask"):
             stats["images_ignorees"] += 1
             continue
