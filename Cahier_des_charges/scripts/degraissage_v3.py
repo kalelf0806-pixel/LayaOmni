@@ -295,6 +295,8 @@ def appliquer_jbig2(doc, xref, donnees_jb2, info):
     doc.xref_set_key(xref, "DecodeParms", "null")
     doc.xref_set_key(xref, "BitsPerComponent", "1")
     doc.xref_set_key(xref, "ColorSpace", "/DeviceGray")
+    # JBIG2 : bit 1 = pixel noir ; sans ce Decode, page inversee.
+    doc.xref_set_key(xref, "Decode", "[1 0]")
     doc.xref_set_key(xref, "Width", str(info["width"]))
     doc.xref_set_key(xref, "Height", str(info["height"]))
 
@@ -463,6 +465,10 @@ def traiter_pdf(source, chemin_relatif, dossier_sortie):
         mots_avant = compter_mots(doc)
         sommaire_avant = 0
     vides = pages_vraiment_vides(doc)
+    if vides and len(vides) == len(doc):
+        raise RuntimeError(
+            "toutes les pages paraissent vides : structure cassee, "
+            "reparation qpdf/mutool a tenter a part, rien supprime")
     stats_images = traiter_images_pdf(doc, dossier_sortie)
     if vides:
         # Sommaire decale avant suppression (pages encore en base d'origine).
@@ -618,7 +624,8 @@ def traiter_epub(source, chemin_relatif, dossier_sortie):
                         pass
                 # mimetype doit rester non compresse et en premier.
                 compression = (zipfile.ZIP_STORED
-                               if item.filename == "mimetype"
+                               if item.filename == "mimetype" or ext in
+                               (".jpg", ".jpeg", ".png", ".gif")
                                else zipfile.ZIP_DEFLATED)
                 sortie.writestr(item.filename, donnees,
                                 compress_type=compression)
