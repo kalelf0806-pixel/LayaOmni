@@ -12,8 +12,9 @@
 > (`Download/Sauvegarde_pour_Laya/Cahier_des_charges/JOURNAL_DE_BORD.md`) et
 > Dropbox (`Cahier_des_charges/JOURNAL_DE_BORD.md`).
 
-Dernière mise à jour : 13 décembre 2026, 14 h 30 (Europe/Paris), par Muse
-avec Kal. Fusion dans `main` effectuée, voir sections 3, 6 et 7.
+Dernière mise à jour : 13 décembre 2026, 14 h 31 (Europe/Paris), par Muse
+avec Kal. Fusion dans `main` effectuée et branches en trop supprimées, voir
+sections 3, 6 et 7.
 
 ## 1. Le projet
 
@@ -105,8 +106,8 @@ Trois branches existent. Audit fait le 13 décembre 2026 :
 | Branche | Dernier commit | État |
 |---|---|---|
 | `main` | `0f30b103a0d8` (13 déc. 2026) | **Version de référence**, après fusion de la branche audit (pull request n° 2) |
-| `cognitive-foundation-v1` | `529b844e8b2d` (10 déc. 2026) | Ancien `main` + 1 commit, contenu repris et étendu dans `main` ; à supprimer |
-| `cognitive-memory-audit-v1` | `e01d5b909f30` (13 déc. 2026) | Fusionnée dans `main` ; à supprimer |
+| `cognitive-foundation-v1` | `529b844e8b2d` (10 déc. 2026) | Supprimée le 13 déc. 2026, contenu repris et étendu dans `main` |
+| `cognitive-memory-audit-v1` | `e01d5b909f30` (13 déc. 2026) | Fusionnée dans `main`, puis supprimée le 13 déc. 2026 |
 
 Faits vérifiés :
 
@@ -138,10 +139,10 @@ Exécution, 13 décembre 2026 :
 3. Vérifié après fusion : `main` contient `e01d5b909f30`, `83a4dccf24ed`
    et tout l'historique audit ; racine avec `JOURNAL_DE_BORD.md`, `app/`,
    `cognition-core/`, `safety-core/`, `docs/`.
-4. Reste à supprimer `cognitive-memory-audit-v1` et
-   `cognitive-foundation-v1`. Le connecteur GitHub de Muse n'a pas d'outil
-   de suppression de branche ; cette étape se fait dans l'interface GitHub
-   par Kal (dépôt, Branches, corbeille en face de chaque branche).
+4. Kal a supprimé `cognitive-memory-audit-v1` et
+   `cognitive-foundation-v1` dans l'interface GitHub. Vérifié ensuite par
+   Muse : il ne reste qu'une seule branche, `main`, à
+   `6f6fd82a3f9f628fcc9ef37bbfbbf50cc599677c` au moment de la vérification.
 
 ## 4. Documents : emplacements et empreintes vérifiées
 
@@ -192,22 +193,19 @@ Décisions du 13 décembre 2026 :
 
 ## 6. Reste à faire, dans l'ordre
 
-1. Supprimer les branches `cognitive-memory-audit-v1` et
-   `cognitive-foundation-v1` dans l'interface GitHub (fusion déjà faite et
-   vérifiée, voir section 3).
-2. Ajouter `LayaOmni_Architecture_Cognitive_v0.1.md` (téléphone,
+1. Ajouter `LayaOmni_Architecture_Cognitive_v0.1.md` (téléphone,
    `memoire/`, 26 194 octets) à GitHub `docs/architecture/` sur `main` et à
    Dropbox, pour que l'archive historique citée par la v0.2 soit partout.
-3. Copier les deux plans directeurs Markdown dans le téléphone :
+2. Copier les deux plans directeurs Markdown dans le téléphone :
    mémoire dans `Cahier_des_charges/memoire/`, navigation dans
    `Cahier_des_charges/Navigation/`.
-4. Restructurer Dropbox en `Cahier_des_charges/` (même arborescence que le
+3. Restructurer Dropbox en `Cahier_des_charges/` (même arborescence que le
    téléphone), y ajouter les sources `txt/`, le JSON et ce journal.
-5. Sauvegarder les BDDs du téléphone vers Dropbox (`Cahier_des_charges/BDDs/`).
-6. Étudier la réduction de taille des PDF, en particulier
+4. Sauvegarder les BDDs du téléphone vers Dropbox (`Cahier_des_charges/BDDs/`).
+5. Étudier la réduction de taille des PDF, en particulier
    `Cognitive_Neuroscience.pdf` et ses copies allégées, avant toute
    synchronisation des PDF.
-7. Vérification finale : inventaire et empreintes aux trois endroits,
+6. Vérification finale : inventaire et empreintes aux trois endroits,
    fichier par fichier, et mise à jour de ce journal.
 
 ## 7. Historique des sessions
@@ -235,8 +233,12 @@ Décisions du 13 décembre 2026 :
   (commit `e01d5b909f30` sur la branche audit).
 - Pull request n° 2 fusionnée : `main` est maintenant la version la plus
   aboutie, commit de fusion `0f30b103a0d8`, présence des commits
-  `e01d5b909f30` et `83a4dccf24ed` vérifiée dans `main`. Suppression des
-  deux branches en trop à faire par Kal dans l'interface GitHub.
+  `e01d5b909f30` et `83a4dccf24ed` vérifiée dans `main`.
+- Kal a supprimé les deux branches en trop dans l'interface GitHub ;
+  vérification par Muse : seule `main` subsiste.
+- Point repéré sur la capture de Kal : « Check status » en rouge, 0/1, sur
+  `main`. Un contrôle automatique échoue, à identifier (Muse n'a pas accès
+  aux résultats des checks par le connecteur, erreur 403).
 
 ## 8. Reprise rapide pour Muse
 
