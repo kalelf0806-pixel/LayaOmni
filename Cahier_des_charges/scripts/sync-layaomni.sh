@@ -37,7 +37,7 @@ PYEOF
 
 echo "=== 1/5 GitHub -> clone Termux (main fait foi) ==="
 cd "$REPO"
-git fetch --all --prune --quiet
+git fetch origin main --prune --quiet
 if [ -n "$(git status --porcelain)" ]; then
   echo "Travail local non commite detecte : sauvegarde dans bricolage-$STAMP"
   git checkout -b "bricolage-$STAMP" --quiet
