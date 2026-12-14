@@ -24,9 +24,9 @@ Les documents de référence sont maintenus en place. Il n'est pas nécessaire d
 | Architecture cognitive | `Cahier_des_charges/memoire/LayaOmni_Architecture_Cognitive_v0.2.md` | Cognition, auto-évolution, capacités, perception et continuité |
 | Mémoire et connaissances | `Cahier_des_charges/memoire/LayaOmni_Plan_Directeur_Memoire_Cognitive_v0.1.md` | Structures, provenance, relations et conservation des connaissances |
 | Navigation et mobilité | `Cahier_des_charges/Navigation/LayaOmni_Charte_Capacite_Navigation_v0.1.md` et `Cahier_des_charges/Navigation/LayaOmni_Plan_Directeur_Navigation_v0.1.md` | Compréhension spatiale, localisation, SLAM, itinéraires et énergie |
-| Matériel et stockage durable | `docs/UNIVERSAL_HARDWARE_AND_DURABLE_STORAGE_ADAPTER_V1.md` | Contrats techniques d'adaptation matérielle et de persistance ; ne constitue pas un système complet de découverte ou de mise à niveau robotique |
+| Évolution matérielle et compatibilité | `Materiel_Robotique/Evolution_Materielle_et_Compatibilite.md` | Découverte, étude, compatibilité électrique/mécanique/thermique/logicielle, intégration contrôlée et retour arrière des composants |
 | Perception multisensorielle | À documenter dans un document spécialisé | Sens humains, modalités supplémentaires, fusion des capteurs et perception du monde réel |
-| Évolution et intégration du matériel robotique | À documenter dans un document spécialisé | Découverte, étude, compatibilité, installation, remplacement, mise à niveau et validation des composants |
+| Adaptation matérielle et stockage durable | `docs/UNIVERSAL_HARDWARE_AND_DURABLE_STORAGE_ADAPTER_V1.md` | Contrats techniques existants pour profils de capacités et persistance ; périmètre plus restreint que la spécification d'évolution matérielle |
 | Sécurité et souveraineté | `docs/SAFETY_CORE_CONTRACT_V1.md` et `app/src/main/assets/laya/prompts/persona.md` | Contrôles indépendants, permissions, protection du vivant et flux cloud descendant |
 | Contrats cognitifs et techniques | Dossier `docs/` | Spécifications ciblées ; vérifier leur statut réel avant de les considérer comme intégrées |
 | Application Android | [Documentation de l'application](Documentation_Application/INDEX_APPLICATION.md) | Écrans, navigation, commandes, fonctions, configuration, erreurs et interactions |
