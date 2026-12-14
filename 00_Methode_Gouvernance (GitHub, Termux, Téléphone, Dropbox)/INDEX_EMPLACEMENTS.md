@@ -12,6 +12,7 @@ Ce fichier accompagne `METHODE_DE_TRAVAIL_LAYAOMNI.md`. Il indique la structure 
 | `05_Bibliotheque_Generale (Téléphone, Termux)` | Bibliothèque originale personnelle | non | inventaire temporaire | oui, source originale | non pour les PDF/EPUB originaux |
 | `06_Bibliotheque_Generale_IA (Téléphone, Termux, Dropbox)` | Ressources transformées et destinées aux IA | selon format/taille | oui | oui si nécessaire à Laya | oui |
 | `07_Rapports_Audit (GitHub, Termux, Dropbox)` | Inventaires, résultats, rapports et preuves d'audit | synthèses utiles | rapports locaux | rapports nécessaires à Laya | rapports détaillés autorisés |
+| `08_Scripts (GitHub, Termux, Téléphone, Dropbox)` | Scripts audités, outils d'inventaire et utilitaires validés | scripts versionnés et audités | scripts de travail | copies locales contrôlées | scripts et README autorisés |
 
 ## Règles transversales
 
@@ -20,6 +21,8 @@ Ce fichier accompagne `METHODE_DE_TRAVAIL_LAYAOMNI.md`. Il indique la structure 
 - Les PDF/EPUB originaux de la bibliothèque personnelle restent sur le téléphone.
 - Dropbox `/LayaOmni` reçoit les ressources destinées aux IA, pas les originaux PDF personnels.
 - Le tampon `/LayaOmni_Tampon_Termux` est indépendant et n'apparaît pas dans cette arborescence.
+- Les scripts de travail ont un emplacement dédié : `08_Scripts (GitHub, Termux, Téléphone, Dropbox)`. Le script maître actuel `sync-layaomni.sh` y est conservé en lecture seule.
+- Aucun ancien script ne doit être exécuté ou réintroduit sans audit préalable. Les quatre scripts retirés le 14 décembre 2026 sont consignés dans `METHODE_DE_TRAVAIL_LAYAOMNI.md`.
 - Une catégorie peut avoir le même dossier dans plusieurs emplacements sans que le contenu soit identique.
 - Le classement précis des fichiers, les exceptions et les directions de synchronisation seront complétés après inventaire.
 - Les bases SQLite ne sont jamais transférées par défaut ; toute sauvegarde doit être approuvée séparément.

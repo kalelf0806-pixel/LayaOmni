@@ -27,14 +27,15 @@ Le tampon reste séparé. Il ne devient ni une source de vérité, ni un miroir 
 
 ```text
 LayaOmni/
-  00_Methode_Gouvernance/
-  01_Architecture/
-  02_Sources_Loterre/
-  03_Livres_Cognitifs_IA/
-  04_Bases_SQLite/
-  05_Bibliotheque_Generale/
-  06_Bibliotheque_Generale_IA/
-  07_Rapports_Audit/
+  00_Methode_Gouvernance (GitHub, Termux, Téléphone, Dropbox)/
+  01_Architecture (GitHub, Termux, Téléphone, Dropbox)/
+  02_Sources_Loterre (GitHub, Termux, Téléphone, Dropbox)/
+  03_Livres_Cognitifs_IA (Téléphone, Termux, Dropbox)/
+  04_Bases_SQLite (Téléphone, Termux, Dropbox)/
+  05_Bibliotheque_Generale (Téléphone, Termux)/
+  06_Bibliotheque_Generale_IA (Téléphone, Termux, Dropbox)/
+  07_Rapports_Audit (GitHub, Termux, Dropbox)/
+  08_Scripts (GitHub, Termux, Téléphone, Dropbox)/
 ```
 
 Le tampon Dropbox reste à part : `/LayaOmni_Tampon_Termux/`.
@@ -72,7 +73,9 @@ Avant toute écriture, il devra :
 
 Il ne devra jamais déduire qu'une absence signifie une suppression, ni qu'une date plus récente signifie automatiquement une meilleure version.
 
-Les opérations de synchronisation seront ajoutées après validation de l'inventaire et des règles détaillées. La première version du script est volontairement limitée à l'audit en lecture seule.
+Le script maître est conservé dans `08_Scripts (GitHub, Termux, Téléphone, Dropbox)/sync-layaomni.sh`. Sa version actuelle est strictement limitée à l'audit en lecture seule. Aucun ancien script de déploiement, de patch ou de synchronisation automatique ne doit être exécuté sans audit et validation distincts.
+
+Le dossier `08_Scripts (GitHub, Termux, Téléphone, Dropbox)/` est l'emplacement dédié aux scripts de travail. Le dossier historique `Cahier_des_charges/scripts/` est abandonné : seuls le script maître et son README ont été transférés ; les anciens scripts `audit_laya.sh`, `deploy_zip.sh`, `publier_architecture_v02.sh` et `runai.sh` ont été retirés du dépôt GitHub à la demande de l'utilisateur.
 
 ## 6. Documents canoniques et historique des décisions
 
@@ -139,6 +142,15 @@ Aucun fournisseur ou modèle ne doit être arbitre permanent. Les modèles sont 
 
 - Arborescence cible : approuvée par l'utilisateur.
 - Classement détaillé des fichiers existants : à réaliser après inventaire.
-- Ancien script de synchronisation : dangereux, ne pas exécuter.
-- Nouveau script : première étape en lecture seule ; les fonctions d'écriture restent désactivées tant que la politique détaillée n'est pas validée.
-- Aucun déplacement ou suppression de fichiers n'est autorisé par ce document.
+- Script maître actuel : `08_Scripts (GitHub, Termux, Téléphone, Dropbox)/sync-layaomni.sh`, lecture seule ; aucune synchronisation n'est implémentée.
+- Dossier dédié aux scripts : `08_Scripts (GitHub, Termux, Téléphone, Dropbox)/`.
+- Les quatre anciens scripts dangereux cités à la section 5 ont été retirés de GitHub ; ils ne sont pas remplacés par des automatismes.
+- Le tampon Dropbox `/LayaOmni_Tampon_Termux` reste distinct et n'est jamais inclus dans les synchronisations.
+- Toute future suppression, écriture ou synchronisation nécessite une autorisation explicite et un plan précis.
+
+
+## 11. Historique des décisions et changements de structure
+
+- **14 décembre 2026 — dossier des scripts :** création de `08_Scripts (GitHub, Termux, Téléphone, Dropbox)/` comme emplacement dédié. Le script `sync-layaomni.sh` et son README y sont transférés. Les scripts `audit_laya.sh`, `deploy_zip.sh`, `publier_architecture_v02.sh` et `runai.sh` sont retirés de GitHub à la demande de l'utilisateur. Ils ne doivent pas être réintroduits ni exécutés sans nouvelle analyse et décision explicite.
+- **14 décembre 2026 — arborescence :** les huit dossiers de classement ont reçu leur suffixe d'emplacements sur GitHub et Dropbox. Le dossier `Cahier_des_charges/` reste une zone historique à inventorier et à vider progressivement ; il ne doit pas être supprimé en bloc.
+- **14 décembre 2026 — synchronisation :** le dossier tampon `/LayaOmni_Tampon_Termux` reste séparé des quatre emplacements permanents.
