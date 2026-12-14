@@ -392,31 +392,7 @@ En cas de désaccord, d'incertitude excessive ou de défaillance, le contrôleur
 
 La protection du vivant et la non-agression priment sur l'accomplissement d'une mission.
 
-14. Adaptation aux capacités matérielles
-
-L'architecture doit pouvoir fonctionner sur des plateformes différentes.
-
-Les capacités disponibles devront être évaluées dynamiquement à partir de :
-
-- processeur ;
-- mémoire vive ;
-- espace de stockage ;
-- accélération graphique ;
-- accélérateurs spécialisés ;
-- consommation électrique ;
-- température ;
-- autonomie disponible ;
-- capteurs présents ;
-- connectivité ;
-- capacités de calcul locales et distantes.
-
-Les traitements devront pouvoir être adaptés au matériel disponible.
-
-Un téléphone pourra par exemple assurer certaines fonctions de localisation, de cartographie et de planification légère, tandis qu'un ordinateur ou un serveur pourra prendre en charge des traitements plus lourds.
-
-Le passage d'un environnement local à un environnement distant ne devra pas entraîner une perte de cohérence des données ni une dépendance obligatoire au réseau.
-
-15. Évolution scientifique et expérimentation autonome
+14. Évolution scientifique et expérimentation autonome
 
 Laya devra progressivement être capable d'étudier les méthodes scientifiques et techniques liées à la navigation.
 
@@ -504,9 +480,7 @@ Les tests devront être reproductibles, documentés et adaptés à chaque platef
 
 Les résultats devront distinguer les performances observées, les limites connues et les capacités encore théoriques.
 
-18. Principes de mise en œuvre
-
-L'intégration devra se faire progressivement, sans introduire prématurément des composants trop lourds.
+17. Principes de mise en œuvre
 
 L'ordre de développement devra être guidé par les dépendances techniques, les ressources disponibles et les résultats des tests.
 
@@ -516,7 +490,7 @@ Les données cartographiques, les moteurs de routage, les algorithmes de localis
 
 Aucune méthode expérimentale ne devra être introduite directement dans le système de contrôle physique sans validation.
 
-19. Vision à long terme
+18. Vision à long terme
 
 L'objectif final est que Laya puisse comprendre son environnement physique, se localiser, apprendre la géographie d'un territoire, anticiper les déplacements, évaluer les ressources nécessaires et participer à la navigation d'un robot humanoïde.
 
