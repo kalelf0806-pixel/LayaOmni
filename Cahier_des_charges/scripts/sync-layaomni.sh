@@ -1,94 +1,116 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# sync-layaomni.sh — a lancer quand Kal arrete le developpement.
-# GitHub fait foi : ce script copie le developpement de GitHub (branche main)
-# vers le telephone, puis sauvegarde telephone -> Dropbox.
-# Les tests et bricolages Termux ne sont pas ecrases sans sauvegarde :
-# tout travail local non commite est mis de cote dans une branche datee.
-# Les cles ne quittent jamais le telephone : Keys/ est exclu de Dropbox.
+# LayaOmni sync master — bootstrap v1
+# This version is intentionally READ-ONLY. It audits locations and writes a report
+# outside the repository. It does not sync, move, rename, delete, overwrite,
+# fetch, reset, stage, commit, or read secret/database contents.
 set -Eeuo pipefail
+umask 077
 
-REPO="$HOME/LayaOmni"
-PHONE="/storage/emulated/0/Download/Sauvegarde_pour_Laya/Cahier_des_charges"
-DROPBOX="dropbox:Cahier_des_charges"
+REPO="${LAYA_REPO:-$HOME/LayaOmni}"
+PHONE_ROOT="${LAYA_PHONE_ROOT:-/storage/emulated/0/Download/Sauvegarde_pour_Laya}"
+BOOKS_ROOT="${LAYA_BOOKS_ROOT:-/storage/emulated/0/Download/Livres}"
+DROPBOX_PROJECT="${LAYA_DROPBOX_PROJECT:-dropbox:LayaOmni}"
+DROPBOX_BUFFER="${LAYA_DROPBOX_BUFFER:-dropbox:LayaOmni_Tampon_Termux}"
 STAMP="$(date +%Y%m%d_%H%M%S)"
+REPORT="${LAYA_AUDIT_REPORT:-$HOME/LayaOmni_sync_audit_${STAMP}.txt}"
 
-for cmd in git rclone python3 sha256sum; do
-  command -v "$cmd" >/dev/null || { echo "ERREUR : commande absente : $cmd"; exit 1; }
+usage() {
+  cat <<'EOF'
+Usage:
+  bash sync-layaomni.sh --audit
+  bash sync-layaomni.sh --help
+
+This bootstrap version performs read-only inventory only.
+No synchronization or file mutation is implemented yet.
+EOF
+}
+
+case "${1:---audit}" in
+  --help|-h) usage; exit 0 ;;
+  --audit) ;;
+  *)
+    printf 'Refus : cette version est en lecture seule. Option inconnue : %s\n' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
+for cmd in python3 git; do
+  command -v "$cmd" >/dev/null 2>&1 || {
+    printf 'Commande requise absente : %s\n' "$cmd" >&2
+    exit 1
+  }
 done
-[ -d "$REPO/.git" ] || { echo "ERREUR : depot Git introuvable : $REPO"; exit 1; }
-mkdir -p "$PHONE"
 
-echo "=== 0/5 Normalisation des noms sur le telephone (espaces -> _) ==="
-python3 - "$PHONE" <<'PYEOF'
+{
+  printf 'LAYAOMNI — RAPPORT D’AUDIT DE SYNCHRONISATION\n'
+  printf 'Date : %s\n' "$(date -Iseconds)"
+  printf 'Mode : LECTURE SEULE\n\n'
+
+  printf '=== GIT / TERMUX ===\n'
+  if [ -d "$REPO/.git" ]; then
+    printf 'Depot : %s\n' "$REPO"
+    printf 'Branche : '
+    git -C "$REPO" branch --show-current
+    printf 'Commit : '
+    git -C "$REPO" rev-parse HEAD
+    printf 'Etat local (aucune modification effectuee) :\n'
+    git -C "$REPO" status --short
+  else
+    printf 'Depot introuvable : %s\n' "$REPO"
+  fi
+
+  printf '\n=== INVENTAIRE METADONNEES ===\n'
+  python3 - "$REPO" "$PHONE_ROOT" "$BOOKS_ROOT" <<'PY'
 import os, sys
-phone = sys.argv[1]
-for root, dirs, names in os.walk(phone):
-    if os.path.relpath(root, phone).split(os.sep)[0] == "Keys":
-        dirs[:] = []
+roots = [
+    ("TERMUX_REPO", sys.argv[1]),
+    ("TELEPHONE_SAUVEGARDE", sys.argv[2]),
+    ("BIBLIOTHEQUE_ORIGINALE", sys.argv[3]),
+]
+SKIP_DIRS = {".git", ".gradle", "build", ".idea", "Keys", "keys", "Secrets", "secrets"}
+for label, root in roots:
+    print(f"[{label}] {root}")
+    if not os.path.isdir(root):
+        print("  ABSENT")
         continue
-    for n in names:
-        if " " in n:
-            old = os.path.join(root, n)
-            new = os.path.join(root, n.replace(" ", "_"))
-            if not os.path.exists(new):
-                os.rename(old, new)
-                print("renomme :", n, "->", os.path.basename(new))
-PYEOF
-
-echo "=== 1/5 GitHub -> clone Termux (main fait foi) ==="
-cd "$REPO"
-git fetch origin main --prune --quiet
-if [ -n "$(git status --porcelain)" ]; then
-  echo "Travail local non commite detecte : sauvegarde dans bricolage-$STAMP"
-  git checkout -b "bricolage-$STAMP" --quiet
-  git add -A -- ':!*.pdf' ':!*.epub' ':!*.db' && git commit -m "bricolage local sauvegarde avant sync $STAMP" --quiet
-fi
-git checkout main --quiet
-git reset --hard origin/main --quiet
-echo "main : $(git rev-parse --short HEAD) — $(git log -1 --format=%s)"
-
-echo "=== 2/5 Clone -> telephone (Cahier_des_charges, Keys preserve) ==="
-python3 - "$REPO" "$PHONE" <<'PY'
-import os, shutil, sys
-repo, phone = sys.argv[1], sys.argv[2]
-src = os.path.join(repo, "Cahier_des_charges")
-for root, dirs, names in os.walk(src):
-    rel = os.path.relpath(root, src)
-    if rel.split(os.sep)[0] == "Keys":
-        dirs[:] = []
-        continue
-    for n in names:
-        s = os.path.join(root, n)
-        d = os.path.join(phone, rel, n) if rel != "." else os.path.join(phone, n)
-        os.makedirs(os.path.dirname(d), exist_ok=True)
-        shutil.copy2(s, d)
-os.makedirs(os.path.join(phone, "Keys"), exist_ok=True)
-shutil.copy2(os.path.join(src, "Keys", "README.md"),
-             os.path.join(phone, "Keys", "README.md"))
-shutil.copy2(os.path.join(repo, "JOURNAL_DE_BORD.md"),
-             os.path.join(phone, "JOURNAL_DE_BORD.md"))
-print("telephone a jour :", phone)
+    files = 0
+    dirs = 0
+    total = 0
+    unreadable = 0
+    for current, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        dirs += len(dirnames)
+        for name in filenames:
+            path = os.path.join(current, name)
+            try:
+                st = os.stat(path, follow_symlinks=False)
+                if not os.path.isfile(path):
+                    continue
+                files += 1
+                total += st.st_size
+            except OSError:
+                unreadable += 1
+    print(f"  dossiers_visibles={dirs} fichiers={files} octets={total} erreurs_metadata={unreadable}")
+    print("  Contenu des dossiers Keys/Secrets exclu ; aucun contenu de fichier n'est lu.")
 PY
-rm -f "$PHONE/Journal de bord LayaOmni à jour.md" "$PHONE/Journal_de_bord_LayaOmni_à_jour.md"
 
-echo "=== 3/5 Telephone -> Dropbox (sans Keys, sans copies allegees) ==="
-rclone copy "$PHONE" "$DROPBOX" \
-  --exclude "Keys/**" \
-  --exclude "*copie_allegee*" \
-  --exclude "memoire/Sources/Cognitive_Neuroscience.pdf" \
-  --exclude "memoire/Sources/Cognitive_Neuroscience_v6.pdf" \
-  --transfers 1 --checkers 4 --progress --timeout 5m --contimeout 1m --retries 5 --low-level-retries 10 --dropbox-chunk-size 16M
-rclone copyto "$REPO/JOURNAL_DE_BORD.md" "dropbox:JOURNAL_DE_BORD.md"
-rclone copyto "$REPO/Cahier_des_charges/Keys/README.md" "dropbox:Cahier_des_charges/Keys/README.md"
+  printf '\n=== DROPBOX (LISTE DISTANTE EN LECTURE SEULE) ===\n'
+  if command -v rclone >/dev/null 2>&1; then
+    for remote in "$DROPBOX_PROJECT" "$DROPBOX_BUFFER"; do
+      printf '[%s]\n' "$remote"
+      if rclone lsf "$remote" --max-depth 1 2>&1; then
+        :
+      else
+        printf '  Liste indisponible ou chemin absent. Aucune creation effectuee.\n'
+      fi
+    done
+  else
+    printf 'rclone absent : inventaire Dropbox non effectue.\n'
+  fi
 
-echo "=== 4/5 Instantane du code GitHub vers Dropbox ==="
-SNAP="$HOME/LayaOmni-main-$STAMP.zip"
-cd "$REPO" && git archive --format=zip -o "$SNAP" HEAD
-rclone copyto "$SNAP" "dropbox:LayaOmni-main-dernier.zip"
-rm -f "$SNAP"
+  printf '\n=== GARANTIES ===\n'
+  printf '%s\n'     '- Aucun fichier cree, modifie, deplace, renomme ou supprime.'     '- Aucun transfert vers ou depuis Dropbox.'     '- Aucun contenu de Keys/Secrets ou des bases SQLite n est lu.'     '- Aucun git fetch, pull, reset, clean, add ou commit.'     '- Le tampon Dropbox est seulement liste, jamais synchronise.'     '- Les operations de synchronisation seront ajoutees apres validation des inventaires et de la politique.'
+} | tee "$REPORT"
 
-echo "=== 5/5 Verification des empreintes Markdown ==="
-cd "$PHONE" && sha256sum JOURNAL_DE_BORD.md memoire/*.md Navigation/*.md Keys/README.md 2>/dev/null || true
-rclone hashsum SHA-256 --download "$DROPBOX" --include "*.md" | sort -k2
-
-echo "TERMINE : GitHub main -> telephone -> Dropbox, cles restees sur le telephone."
+printf '\nRapport enregistre : %s\n' "$REPORT"
