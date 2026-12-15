@@ -136,7 +136,7 @@ private fun formatPipeline(steps: List<CognitiveStep>): String {
 
 @Suppress("DEPRECATION")
 @Composable
-fun AssistantScreen(vm: LayaViewModel) {
+fun AssistantScreen(vm: LayaViewModel, onOpenSettings: () -> Unit = {}) {
     val clipboardManager = LocalClipboardManager.current
     val chat by vm.chat.collectAsState()
     val savedChats by vm.savedChats.collectAsState()
@@ -213,6 +213,9 @@ fun AssistantScreen(vm: LayaViewModel) {
                     }
                     OutlinedButton(onClick = { showToolsModal = true; scope.launch { drawerState.close() } }, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.assistant_tools, allSkills.size))
+                    }
+                    OutlinedButton(onClick = { scope.launch { drawerState.close() }; onOpenSettings() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Configuration & Cles")
                     }
                     HorizontalDivider()
                     Text("Discussions", style = MaterialTheme.typography.titleMedium)

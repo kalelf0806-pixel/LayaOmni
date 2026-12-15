@@ -158,7 +158,7 @@ class MainActivity : ComponentActivity() {
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when (tab) {
-                                0 -> AssistantScreen(vm)
+                                0 -> AssistantScreen(vm, onOpenSettings = { tab = 3 })
                                 1 -> ScienceScreen(vm)
                                 2 -> MedicalScreen(vm)
                                 3 -> SettingsScreen(vm)

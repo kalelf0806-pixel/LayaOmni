@@ -301,7 +301,9 @@ fun SettingsScreen(vm: LayaViewModel) {
 
         CockpitCard {
             Text(stringResource(R.string.settings_keys_title), style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(geminiKeys, { geminiKeys = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_gemini_label)) }, minLines = 2, maxLines = 4)
+            val storedGeminiCount = remember(geminiKeys) { geminiKeys.split(Regex("[,;\\r\\n\\s]+")).count { it.isNotBlank() } }
+            if (storedGeminiCount > 0) { Text("Coffre Keystore : $storedGeminiCount cle(s) Gemini chiffree(s) (AES-256)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+            OutlinedTextField(geminiKeys, { geminiKeys = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_gemini_label)) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
             OutlinedTextField(
                 value = tavilyApiKey,
                 onValueChange = { tavilyApiKey = it },
