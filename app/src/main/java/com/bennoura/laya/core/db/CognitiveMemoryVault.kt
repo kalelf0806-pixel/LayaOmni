@@ -51,17 +51,17 @@ class CognitiveMemoryVault(private val storageGuard: StorageGuard, private val l
         runCatching { workingMemory.upsert(CognitiveWorkingMemoryItem(CognitiveId.generate(), kind, sub, content.take(1500), emptyList(), now, now.plus(45, ChronoUnit.MINUTES), priority), now) }
     }
 
-    suspend fun addTrace(dom: String, ent: String, mc: String, la: String, st: String, vale: Int, src: String, cont: String): Result<MemoryTrace> = withContext(Dispatchers.IO) {
+    suspend fun addTrace(domaine: String, entites: String, motsCles: String, liensAssoc: String, statut: String, valence: Int, sourceRef: String, contenu: String): Result<MemoryTrace> = withContext(Dispatchers.IO) {
         dbMutex.withLock {
             runCatching {
                 val id = "n_" + UUID.randomUUID().toString().replace("-", "").take(12)
                 val nowIso = Instant.now().toString()
                 val ds = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.FRANCE).format(Date())
-                val d = dom.trim().ifBlank { "General" }
-                val s = st.trim().uppercase().ifBlank { "ACTIF" }
-                val v = vale.coerceIn(1, 5)
-                val fp = sha256("$d|$ent|$cont")
-                val vec = runCatching { embedder?.invoke(cont.trim()) }.getOrNull()
+                val d = domaine.trim().ifBlank { "General" }
+                val s = statut.trim().uppercase().ifBlank { "ACTIF" }
+                val v = valence.coerceIn(1, 5)
+                val fp = sha256("$d|$entites|$contenu")
+                val vec = runCatching { embedder?.invoke(contenu.trim()) }.getOrNull()
                 val blob = if (vec != null && vec.isNotEmpty()) toBlob(vec) else ByteArray(0)
                 runCatching { pendingFile().parentFile?.mkdirs(); pendingFile().writeText("$id|$nowIso|$fp") }
                 var rid = 0L
@@ -74,14 +74,14 @@ class CognitiveMemoryVault(private val storageGuard: StorageGuard, private val l
                         c.prepare("UPDATE event_sequence_head SET last_seq=? WHERE id=1").use { q -> q.bindLong(1, ns); q.step() }
                         c.prepare("INSERT INTO event_store VALUES (?,?,?,?,?)").use { q -> q.bindLong(1, ns); q.bindText(2, "e_" + UUID.randomUUID().toString().take(10)); q.bindText(3, id); q.bindText(4, nowIso); q.bindText(5, fp); q.step() }
                         c.prepare("INSERT INTO cognitive_nodes(node_id,created_at,domaine,entites,mots_cles,liens_assoc,statut,valence,source_ref,contenu,fingerprint,embedding_blob) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").use { q ->
-                            q.bindText(1, id); q.bindText(2, ds); q.bindText(3, d); q.bindText(4, ent.trim()); q.bindText(5, mc.trim()); q.bindText(6, la.trim()); q.bindText(7, s); q.bindLong(8, v.toLong()); q.bindText(9, src.trim()); q.bindText(10, cont.trim()); q.bindText(11, fp)
+                            q.bindText(1, id); q.bindText(2, ds); q.bindText(3, d); q.bindText(4, entites.trim()); q.bindText(5, motsCles.trim()); q.bindText(6, liensAssoc.trim()); q.bindText(7, s); q.bindLong(8, v.toLong()); q.bindText(9, sourceRef.trim()); q.bindText(10, contenu.trim()); q.bindText(11, fp)
                             if (blob.isNotEmpty()) q.bindBlob(12, blob) else q.bindNull(12); q.step()
                         }
                         c.prepare("SELECT last_insert_rowid()").use { q -> if (q.step()) rid = q.getLong(0) }
                         c.prepare("INSERT INTO cognitive_fts(rowid,node_id,domaine,entites,mots_cles,liens_assoc,contenu) VALUES (?,?,?,?,?,?,?)").use { q ->
-                            q.bindLong(1, rid); q.bindText(2, id); q.bindText(3, d); q.bindText(4, ent.trim()); q.bindText(5, mc.trim()); q.bindText(6, la.trim()); q.bindText(7, cont.trim()); q.step()
+                            q.bindLong(1, rid); q.bindText(2, id); q.bindText(3, d); q.bindText(4, entites.trim()); q.bindText(5, motsCles.trim()); q.bindText(6, liensAssoc.trim()); q.bindText(7, contenu.trim()); q.step()
                         }
-                        val anchor = ent.split(',', ';').map { it.trim() }.firstOrNull { it.length >= 3 } ?: d
+                        val anchor = entites.split(',', ';').map { it.trim() }.firstOrNull { it.length >= 3 } ?: d
                         val neighbors = mutableListOf<String>()
                         c.prepare("SELECT node_id FROM cognitive_nodes WHERE node_id != ? AND (domaine = ? OR entites LIKE ?) ORDER BY node_rowid DESC LIMIT 3").use { q ->
                             q.bindText(1, id); q.bindText(2, d); q.bindText(3, "%$anchor%"); while (q.step()) neighbors += q.getText(0)
@@ -95,8 +95,8 @@ class CognitiveMemoryVault(private val storageGuard: StorageGuard, private val l
                     } catch (e: Exception) { runCatching { c.prepare("ROLLBACK").use { it.step() } }; throw e }
                 }
                 runCatching { pendingFile().delete() }
-                pushToWorkingMemory(cont.trim(), WorkingMemoryItemKind.RECALL, v)
-                MemoryTrace(rid, id, ds, d, ent, mc, la, s, v, src, cont.trim())
+                pushToWorkingMemory(contenu.trim(), WorkingMemoryItemKind.RECALL, v)
+                MemoryTrace(rid, id, ds, d, entites, motsCles, liensAssoc, s, v, sourceRef, contenu.trim())
             }
         }
     }
