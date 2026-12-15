@@ -74,10 +74,10 @@ class UnifiedAiRouter(
     private val vault: SecretVault,
     private var quotaDao: AiQuotaDao,
     private val discovery: DynamicModelDiscovery,
-    private val localGemma: LocalGemmaEngine,
+    private val localGemmaProvider: () -> LocalGemmaEngine,
     private val logger: LayaLogger? = null,
     /** Passe 1 sémantique locale (Gemma Decision) — null si indisponible. */
-    private val localDecision: LocalGemmaDecision? = null,
+    private val localDecisionProvider: (() -> LocalGemmaDecision)? = null,
     /** Lecture des prompts de routage externalisés (System/prompts/). */
     private val storageGuard: StorageGuard? = null
 ) {
@@ -632,13 +632,13 @@ class UnifiedAiRouter(
         val apiKeys = vault.getGeminiApiKeys()
         val useLocal = globalMode == ExecutionMode.LOCAL_ONLY || apiKeys.isEmpty()
         val dec = if (useLocal) {
-            localDecision?.decide(query, hasMedia)
+            localDecisionProvider?.invoke()?.decide(query, hasMedia)
                 ?: SemanticDecision(ModelNature.TEXT_CHAT, "SIMPLE")
         } else {
             // Orchestrateur non configuré : ne jamais retomber en
             // TEXT_CHAT par défaut — premier modèle de décision sain,
             // sinon premier modèle TEXT_CHAT rapide découvert sur les clés.
-            val chosenOrchestrator = vault.getOrchestratorModelId().ifBlank {
+            val chosenOrchestrator = vault.getOrchestratorModelId().ifBlank { "gemini-decision-1" }.ifBlank {
                 apiKeys.firstNotNullOfOrNull { key ->
                     val kh = sha8(key)
                     val all = discovery.discoverAllModels(key)
@@ -916,8 +916,9 @@ class UnifiedAiRouter(
                 // (8 intentions, types choice/score/noul du schéma).
                 val pl = buildJsonObject {
                     put("model", routerSpec.id)
-                    put("input", prompt.take((routerSpec.inputLimit * 2).coerceAtLeast(1024)))
-                    put("questions", questionsObj)
+                    val eq = buildJsonObject { questionsObj.forEach { (k, v) -> put(k, v) }; if (!hasMedia && routableTools.isNotEmpty()) put("selected_skill", buildJsonObject { put("type", "choice"); put("instructions", "If nature is USE_SKILL, pick the best matching tool ID; else NONE."); put("criteria", buildJsonObject { put("NONE", "No tool needed."); routableTools.take(250).forEach { t -> put(t.id, "${t.name}: ${t.description.take(140)}") } }) }) }
+                    put("input", buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", prompt.take((routerSpec.inputLimit * 2).coerceAtLeast(1024))) }) })
+                    put("questions", eq)
                 }.toString()
 
                 val rq = Request.Builder().url(decisionUrl).addHeader("x-goog-api-key", key)
@@ -985,7 +986,8 @@ class UnifiedAiRouter(
                     // :generateContent). Échec de sélection → bascule JSON.
                     if (natStr == "USE_SKILL") {
                         if (hasMedia) return SemanticDecision(ModelNature.TEXT_CHAT, comp, null, prompt, needsMemory = needsMemory, shouldSaveMemory = shouldSave, needsWeb = false)
-                        var selected = runCatching { selectSkillViaJson(key, all, prompt, routableTools, recentContext, skipModelsThisCall) }.getOrNull()
+                        val direct = extractChoiceAnswer(parsed["selected_skill"]).takeIf { it.isNotBlank() && it != "NONE" && routableTools.any { t -> t.id == it } }
+                        var selected: Pair<String, String?>? = direct?.let { it to prompt }
                         if (selected == null) {
                             for (altKey in apiKeys) {
                                 if (altKey == key) continue
@@ -1272,7 +1274,7 @@ class UnifiedAiRouter(
                 else -> null
             }
         }
-        return localGemma.generate(sys, prompt, keepConversation = keepConv, attachments = localAtts).map {
+        return localGemmaProvider().generate(sys, prompt, keepConversation = keepConv, attachments = localAtts).map {
             val warn = if (it.thermalWarning) " [Surchauffe -> déchargé]" else ""
             RouterResponse(it.text, "gemma-4 [${it.backendUsed}]$warn")
         }

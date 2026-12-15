@@ -309,7 +309,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         if (_isDictating.value) { c.speechHelper.stop(); _isDictating.value = false }
         stopLocalHandsFreeVoice()
         c.voiceEngine.stopAndRelease()
-        if (!_busy.value) c.localGemma.unload()
+        if (!_busy.value) if (c.isLocalEngineInitialized()) c.localGemma.unload()
     }
 
     fun getVaultSnapshot() = c.vault
@@ -369,6 +369,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     }
 
     fun emergencyStopAll() {
+        c.safetyBridge.emergencyStop()
         activeTaskJob?.cancel(); activeTaskJob = null
         forgeJob?.cancel(); forgeJob = null
         stopLive()
@@ -376,7 +377,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         c.httpClient.dispatcher.cancelAll()
         if (_isRecordingVoice.value) { c.wavRecorder.stop(); _isRecordingVoice.value = false }
         if (_isDictating.value) { c.speechHelper.stop(); _isDictating.value = false }
-        c.voiceEngine.stopOnly(); c.localGemma.unload(); c.storageGuard.cleanOrphanedTempFiles()
+        c.voiceEngine.stopOnly(); if (c.isLocalEngineInitialized()) c.localGemma.unload(); c.storageGuard.cleanOrphanedTempFiles()
         _busy.value = false; _progressText.value = null
         _statusMessage.value = "ARRÊT D'URGENCE : tâches, réseau, voix et modèle stoppés."
     }
@@ -384,13 +385,13 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     fun editMessageAndRegenerate(index: Int, newText: String) {
         val clean = newText.trim()
         if (clean.isBlank() || _busy.value) return
-        _chat.value = _chat.value.take(index); c.localGemma.resetConversation(); sendChatMessage(clean)
+        _chat.value = _chat.value.take(index); if (c.isLocalEngineInitialized()) c.localGemma.resetConversation(); sendChatMessage(clean)
     }
 
     fun newConversation() {
         archiveCurrentConversation()
         activeArchiveId = null
-        _chat.value = emptyList(); clearAllPendingAttachments(); c.localGemma.resetConversation()
+        _chat.value = emptyList(); clearAllPendingAttachments(); if (c.isLocalEngineInitialized()) c.localGemma.resetConversation()
         _activeSkill.value = null; _skillFunnel.value = null; _statusMessage.value = "Nouvelle discussion démarrée."
         // Une mention Live périmée (« Live fermé » d'une session passée)
         // ne doit pas rester affichée ; une session en cours garde son statut.
@@ -975,7 +976,7 @@ $transcript"""
                 //    Gemini Decision en cloud) : intention, skill APPROVED +
                 //    cleanArg, mémoire, clarification ;
                 // 2) Passe 2 = exécution du skill ou génération complète.
-                val pureMath = if (atts.isEmpty()) evaluatePureMathDecision(query) else null
+                val pureMath: LocalDecisionResult? = null
                 if (pureMath != null) {
                     val (sid, sArg, _) = pureMath
                     _progressText.value = "Mathématique pure → $sid (0 token)..."
@@ -1047,6 +1048,7 @@ $transcript"""
                         // Boucle d'auto-correction : en cas d'échec, le
                         // cerveau réajuste l'argument ou change d'outil
                         // APPROVED (budget dynamique, capacité matérielle).
+                        if (c.safetyBridge.authorizeAction(decision.skillId) !is com.bennoura.laya.safety.SafetyDecision.Authorized) { _progressText.value = null; return@launch }
                         val outcome = c.selfCorrection.executeSkill(
                             decision.skillId,
                             routedArg,
@@ -1063,7 +1065,8 @@ $transcript"""
                     } else {
                         // Mémoire : toujours si activée, sinon seulement si
                         // la Passe 1 a décidé NEEDS_MEMORY.
-                        val needMemory = query.isNotBlank() && (_memoryEnabled.value || decision?.needsMemory == true)
+                        val isTrivial = decision?.complexity == "TRIVIAL" && decision.needsMemory != true && !decision.needsWeb && decision.skillId == null
+                        val needMemory = !isTrivial && query.isNotBlank() && (_memoryEnabled.value || decision?.needsMemory == true)
                         val memoryBlock = if (needMemory) {
                             val maxMemChars = if (isLocalRun) ((_llmConfig.value.maxNumTokens - 512) * 0.25 * 3).toInt().coerceAtLeast(350) else Int.MAX_VALUE
                             c.cognitiveMemory.formatForPrompt(c.cognitiveMemory.recallRelevant(query, limit = if (isLocalRun) 3 else 8, maxChars = maxMemChars), maxMemChars)
@@ -1158,7 +1161,7 @@ $transcript"""
         }
     }
 
-    fun toggleExecutionMode(mode: ExecutionMode) { c.vault.setExecutionMode(mode); _execMode.value = mode }
+    fun toggleExecutionMode(mode: ExecutionMode) { c.vault.setExecutionMode(mode); _execMode.value = mode; if (mode != ExecutionMode.LOCAL_ONLY && c.isLocalEngineInitialized()) c.localGemma.unload() }
     fun setThemeMode(t: AppThemeMode) { c.vault.setThemeMode(t); _themeMode.value = t }
     fun updateLocalLlmConfig(cfg: LocalLlmConfig) { c.vault.saveLocalLlmConfig(cfg); _llmConfig.value = cfg; _statusMessage.value = "Hyperparamètres sauvegardés." }
     fun scanHardwareAndRecommend(applySuggested: Boolean) { val rep = c.hardwareProfiler.inspect(); _hwReport.value = rep; if (applySuggested) updateLocalLlmConfig(rep.recommendedConfig) else _statusMessage.value = "Hardware : ${rep.socModel}" }
@@ -1425,7 +1428,7 @@ $transcript"""
     }
     fun refreshZeroTokenMultiKeyTest() { viewModelScope.launch { _busy.value = true; refreshQuotaDashboard(forceDiscover = true); _busy.value = false } }
     fun selectLocalModel(path: String) { c.vault.setLocalModelPath(path); _statusMessage.value = "Modèle local : ${File(path).name}" }
-    fun purgeRamAndTemp() { c.localGemma.unload(); c.voiceEngine.stopAndRelease(); c.storageGuard.cleanOrphanedTempFiles(); System.gc(); _hwReport.value = c.hardwareProfiler.inspect(); _statusMessage.value = "RAM libérée." }
+    fun purgeRamAndTemp() { if (c.isLocalEngineInitialized()) c.localGemma.unload(); c.voiceEngine.stopAndRelease(); c.storageGuard.cleanOrphanedTempFiles(); System.gc(); _hwReport.value = c.hardwareProfiler.inspect(); _statusMessage.value = "RAM libérée." }
     fun clearStatus() { _statusMessage.value = null }
     fun openFile(context: Context, path: String, mime: String) { val f = File(path); if (f.exists()) runCatching { val u = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f); context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } }
     fun openUrl(context: Context, url: String) { if (url.isNotBlank()) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } }

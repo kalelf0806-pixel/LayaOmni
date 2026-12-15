@@ -105,7 +105,7 @@ class AppContainer(context: Context) {
                 diskDb.savedChatDao().upsert(persisted)
             }
             aiRouter.rebindQuotaDao(diskDb.aiQuotaDao())
-            localDecision.rebindSkillDao(diskDb.skillDao())
+            if (lazyLocalDec.isInitialized()) localDecision.rebindSkillDao(diskDb.skillDao())
             skillRegistry.rebindSkillDao(diskDb.skillDao())
             dynamicFactory.rebindSkillDao(diskDb.skillDao())
             liveDuplex.rebindSkillDao(diskDb.skillDao())
@@ -140,11 +140,15 @@ class AppContainer(context: Context) {
     val offlineReader = OfflineVaultReader()
     val discovery = DynamicModelDiscovery(httpClient, storageGuard, vault.getDiscoveryDirectoryUrl(), vault.getDiscoveryApiName(), vault.getDiscoveryDocUrls(), vault.getDiscoveryMaxPages(), vault.getDecisionsEndpointPath()).apply { orchestratorModelId = vault.getOrchestratorModelId() }
     val hardwareProfiler = HardwareProfiler(appContext, httpClient, storageGuard, vault.getNpuSocFolders())
-    val localGemma = LocalGemmaEngine(appContext, vault, hardwareProfiler, logger, storageGuard)
+    val safetyBridge = com.bennoura.laya.core.security.LayaSafetyBridge(storageGuard, hardwareProfiler)
+    private val lazyLocal = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LocalGemmaEngine(appContext, vault, hardwareProfiler, logger, storageGuard) }
+    val localGemma: LocalGemmaEngine get() = lazyLocal.value
+    fun isLocalEngineInitialized(): Boolean = lazyLocal.isInitialized()
     // Décision sémantique en 2 passes (2026-12-09) : Gemma Decision locale
     // (Passe 1) et Gemini Decision cloud — zéro mot-clé, zéro matcher.
-    val localDecision = LocalGemmaDecision(localGemma, db.skillDao(), storageGuard)
-    val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, localGemma, logger, localDecision, storageGuard)
+    private val lazyLocalDec = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LocalGemmaDecision(localGemma, db.skillDao(), storageGuard) }
+    val localDecision: LocalGemmaDecision get() = lazyLocalDec.value
+    val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, { localGemma }, logger, { localDecision }, storageGuard)
     val cognitiveMemory = CognitiveMemoryVault(storageGuard)
     val liveDuplex = LiveDuplexClient(liveHttpClient, discovery, vault, storageGuard, logger, cognitiveMemory, db.skillDao(), { skillRegistry }, { skillContext })
     // ÉTAPE 6 — corps Plug-and-Play : le cerveau ne parle qu'aux contrats.
