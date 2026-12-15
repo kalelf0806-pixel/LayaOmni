@@ -919,7 +919,7 @@ Les contrôleurs indépendants de sécurité physique et les mécanismes d'arrê
 
 La conformité de cette interception devra être vérifiée par des tests et des audits couvrant également les voies indirectes et les extensions futures.
 
-Les protocoles de persistance, d'upcasting et de cohérence entre SQLite et les fichiers sont détaillés dans le Plan Directeur de la mémoire cognitive v0.2, section 11.
+Les protocoles de persistance, d'Event Sourcing, d'upcasting, de reprise des fichiers et de purge sont détaillés dans le Plan Directeur de la mémoire cognitive v0.3, notamment aux sections 2.2 et 3.
 
 12. Fonctionnement local et cloud
 
@@ -1086,7 +1086,7 @@ Tout écart devra être signalé, documenté et traité avant de déclarer la co
 
 Les résultats des contrôles devront être conservés afin de détecter les régressions et les dérives entre les versions successives du code et des documents.
 
-Les tests portant sur le journal d'événements, les migrations de schéma, l'upcasting et la cohérence des fichiers sont détaillés dans le Plan Directeur de la mémoire cognitive v0.2, section 12.
+Les tests de conformité portant sur le journal d'événements, les migrations, l'upcasting, la reprise des fichiers, l'intégrité cryptographique et la purge doivent être établis à partir des exigences du Plan Directeur de la mémoire cognitive v0.3, section 3, et vérifiés selon la présente architecture, section 15.
 
 16. Gouvernance documentaire et technique
 
