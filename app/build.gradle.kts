@@ -78,7 +78,6 @@ dependencies {
     androidTestImplementation(libs.androidx.test.core)
     implementation(project(":cognition-core"))
     implementation(project(":safety-core"))
-    implementation(project(":safety-core"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.lifecycle.runtime.compose)
