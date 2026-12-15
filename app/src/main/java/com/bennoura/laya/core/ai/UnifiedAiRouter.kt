@@ -316,6 +316,42 @@ class UnifiedAiRouter(
         // `if (apiKeys.isNotEmpty())` se referme avant les fallbacks.
         var offlineDetected = false
 
+        if (apiKeys.isNotEmpty() && dec?.complexity == "COMPLEX" && !jsonOutput && encodedMedia.isEmpty() && pinnedKeyIndex == null && pinnedModelId.isNullOrBlank()) {
+            val agentSpec = apiKeys.firstNotNullOfOrNull { k ->
+                discovery.discoverAllModels(k).firstOrNull { "antigravity" in it.id.lowercase() || "agent" in it.id.lowercase() }
+            }
+            if (agentSpec != null) {
+                onProgress?.invoke("Agent Interactions (${agentSpec.id})...")
+                val interUrl = "https://googleapis.com{agentSpec.apiVersion}/interactions"
+                val fullInput = if (systemInstruction.isNotBlank()) "Instructions:\n${systemInstruction.take(4000)}\n\nDemande:\n$checkedEffectivePrompt" else checkedEffectivePrompt
+                val interPl = buildJsonObject {
+                    put("agent", agentSpec.id)
+                    put("environment", buildJsonObject { put("type", "remote") })
+                    put("input", buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", fullInput) }) })
+                }.toString()
+                for ((kIdx, apiKey) in apiKeys.withIndex()) {
+                    val rq = Request.Builder().url(interUrl).addHeader("x-goog-api-key", apiKey).post(interPl.toRequestBody("application/json".toMediaType())).build()
+                    val out = runCatching { callClient.newCall(rq).execute().use { it.code to it.body?.string().orEmpty() } }.getOrNull() ?: continue
+                    if (out.first == 200 && out.second.isNotBlank()) {
+                        val root = runCatching { json.parseToJsonElement(out.second).jsonObject }.getOrNull()
+                        val text = root?.get("steps")?.jsonArray?.mapNotNull { st ->
+                            val o = st.jsonObject
+                            if (o["type"]?.jsonPrimitive?.contentOrNull == "model_output") {
+                                o["content"]?.jsonArray?.mapNotNull { c -> c.jsonObject["text"]?.jsonPrimitive?.contentOrNull }?.joinToString("")
+                            } else null
+                        }?.joinToString("
+")?.trim().orEmpty()
+                        if (text.isNotBlank()) {
+                            val keyTag = if (apiKeys.size > 1) " [Clé #${kIdx + 1}]" else ""
+                            return@withContext Result.success(RouterResponse(text, "${agentSpec.id}$keyTag", webContextUsed = webCtxUsed))
+                        }
+                    } else {
+                        logger?.info("CloudRouter", "Interactions HTTP ${out.first} (${agentSpec.id} [Clé #${kIdx + 1}]) : ${out.second.take(160)}")
+                    }
+                }
+            }
+        }
+
         if (apiKeys.isNotEmpty()) {
             val estInputTokens = (checkedEffectivePrompt.length + systemInstruction.length + history.sumOf { it.text.length }) / 3 + encodedMedia.size * 512
             val statesMap = quotaDao.getAllStates().associateBy { it.modelKey }
@@ -333,7 +369,10 @@ class UnifiedAiRouter(
                     .mapNotNull { spec ->
                         if (!pinnedModelId.isNullOrBlank() && spec.id != pinnedModelId) return@mapNotNull null
                         if (!pinnedModelApiVersion.isNullOrBlank() && spec.apiVersion != pinnedModelApiVersion) return@mapNotNull null
-                        if ((encodedMedia.isNotEmpty() || estInputTokens > 8_000) && "gemma" in spec.id.lowercase()) return@mapNotNull null
+                        val lowId = spec.id.lowercase()
+                        if ("antigravity" in lowId || "agent" in lowId) return@mapNotNull null
+                        if ((encodedMedia.isNotEmpty() || estInputTokens > 8_000) && "gemma" in lowId) return@mapNotNull null
+                        if (preferHighRpd && "31b" in lowId) return@mapNotNull null
                         val stateKey = "$kh|${spec.id}"
                         val st = statesMap[stateKey]?.takeIf { it.pacificDay == ptDay } ?: AiModelStateEntity(stateKey, ptDay)
                         if (st.dailyBlocked || st.dailyCount >= spec.rpdLimit) return@mapNotNull null
@@ -517,10 +556,7 @@ class UnifiedAiRouter(
                         lastErr = "HTTP $code (${cand.spec.id} [Clé #${cand.keyIdx + 1}]) : ${rawBody.take(120)}"
                         logger?.info("CloudRouter", lastErr)
                         discovery.recordOutcome(cand.keyHash, cand.spec.id, false, callLatMs, code)
-                        if (code == 404) {
-                            // Modèle inexistant : écarté pour cet appel,
-                            // sans invalider les caches ni le bloquer
-                            // pour la journée.
+                        if (code == 404 || (code == 400 && "is not enabled for models/" in rawBody)) {
                             skipThisCall += cand.spec.id
                         } else {
                             // Quota APPRIS (QuotaFailure / RetryInfo) ou
