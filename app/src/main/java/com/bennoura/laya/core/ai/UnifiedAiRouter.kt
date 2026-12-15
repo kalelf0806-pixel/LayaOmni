@@ -392,7 +392,7 @@ class UnifiedAiRouter(
                         val readyBonus = if (waitMs == 0L && cdWait == 0L) 80.0 else -cdWait / 1000.0
                         KeyModelCandidate(kIdx, apiKey, kh, spec, st, hist, maxOf(waitMs, cdWait), spec.dynamicScore + rpdRatioBonus + readyBonus)
                     }
-            }.sortedByDescending { it.rankScore }
+            }.sortedWith(compareBy<KeyModelCandidate> { "gemma" in it.spec.id.lowercase() }.thenByDescending { it.rankScore })
 
             val deadlineMs = System.currentTimeMillis() + (apiKeys.size.coerceAtLeast(1) * 35_000L).coerceIn(45_000L, 180_000L)
             var networkAttempts = 0
