@@ -1065,7 +1065,7 @@ $transcript"""
                     } else {
                         // Mémoire : toujours si activée, sinon seulement si
                         // la Passe 1 a décidé NEEDS_MEMORY.
-                        val isTrivial = decision?.complexity == "TRIVIAL" && decision.needsMemory != true && !decision.needsWeb && decision.skillId == null
+                        val isTrivial = decision?.complexity == "TRIVIAL" && !decision.needsMemory && !decision.needsWeb && decision.skillId == null
                         val needMemory = !isTrivial && query.isNotBlank() && (_memoryEnabled.value || decision?.needsMemory == true)
                         val memoryBlock = if (needMemory) {
                             val maxMemChars = if (isLocalRun) ((_llmConfig.value.maxNumTokens - 512) * 0.25 * 3).toInt().coerceAtLeast(350) else Int.MAX_VALUE
