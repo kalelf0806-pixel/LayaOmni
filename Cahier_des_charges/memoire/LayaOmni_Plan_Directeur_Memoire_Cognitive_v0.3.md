@@ -198,4 +198,3 @@ La séparation entre création, réflexion et consolidation est appliquée par d
 | **6** | Reconstruction déterministe et versionnement des projecteurs | Table `projection_metadata` enregistrant `projector_version`, `tokenizer_version`, `embedding_model_version` et paramètres de quantification, avec invalidation `rebuild_required`. | §3.3.1 |
 | **7** | Contrôle exhaustif de cohérence après incident | Audit complet en 5 étapes par `RecoveryManager` : ancrage externe, continuité sans trou ni altération de `event_store`, bijection `applied_events`, hash d'état reconstruit et reprise fichiers/projections. | §3.3.2 |
 | **8** | Effacement des métadonnées identifiantes dans le journal | Identifiants pseudonymes aléatoires (`stream:<uuid>`), table `identity_mapping` chiffrée et détruite lors de la purge, rôles génériques et troncature temporelle. | §3.5.1 |
-
