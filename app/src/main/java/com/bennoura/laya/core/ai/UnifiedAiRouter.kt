@@ -65,6 +65,7 @@ data class SemanticDecision(
     val needsWeb: Boolean = false,
     val preSkillId: String? = null,
     val needsClarification: Boolean = false,
+    val isCoding: Boolean = false,
     /** Fait durable à mémoriser (Passe 1) — consommé par la ViewModel. */
     val shouldSaveMemory: Boolean = false,
 )
@@ -316,13 +317,14 @@ class UnifiedAiRouter(
         // `if (apiKeys.isNotEmpty())` se referme avant les fallbacks.
         var offlineDetected = false
 
-        if (apiKeys.isNotEmpty() && dec?.complexity == "COMPLEX" && !jsonOutput && encodedMedia.isEmpty() && pinnedKeyIndex == null && pinnedModelId.isNullOrBlank()) {
+        if (apiKeys.isNotEmpty() && (dec?.isCoding == true || (dec?.complexity == "COMPLEX" && dec.isCoding)) && !jsonOutput && encodedMedia.isEmpty() && pinnedKeyIndex == null && pinnedModelId.isNullOrBlank()) {
             val agentSpec = apiKeys.firstNotNullOfOrNull { k ->
                 discovery.discoverAllModels(k).firstOrNull { "antigravity" in it.id.lowercase() || "agent" in it.id.lowercase() }
             }
             if (agentSpec != null) {
                 onProgress?.invoke("Agent Interactions (${agentSpec.id})...")
-                val interUrl = "https://googleapis.com{agentSpec.apiVersion}/interactions"
+                val interHost = listOf("generativelanguage", "googleapis", "com").joinToString(".")
+                val interUrl = "https://$interHost/${agentSpec.apiVersion}/interactions"
                 val fullInput = if (systemInstruction.isNotBlank()) "Instructions:\n${systemInstruction.take(4000)}\n\nDemande:\n$checkedEffectivePrompt" else checkedEffectivePrompt
                 val interPl = buildJsonObject {
                     put("agent", agentSpec.id)
@@ -1132,7 +1134,11 @@ class UnifiedAiRouter(
         }
         val allByNature = all.groupBy { it.nature }
         val table = buildString { allByNature.forEach { (nat, list) -> append("- ${nat.name} : ${list.map { it.id }.take(3).joinToString(", ")}\n") } }
-        val skillsBlock = if (!hasMedia && routableTools.isNotEmpty()) {
+        val skillsBlock = put("is_coding", buildJsonObject {
+                        put("type", "noul")
+                        put("instructions", "Does this request require writing, debugging, running, or architecting software code or scripts?")
+                    })
+                    if (!hasMedia && routableTools.isNotEmpty()) {
             "\nCompétences disponibles :\n" + routableTools.joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(120)}" } + "\n"
         } else ""
         val decisionPrompt = storageGuard?.readRouterCloudDecisionPrompt()?.takeIf { it.isNotBlank() } ?: run {
