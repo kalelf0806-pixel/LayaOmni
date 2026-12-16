@@ -145,6 +145,15 @@ fun AssistantScreen(vm: LayaViewModel, onOpenSettings: () -> Unit = {}) {
     val stagedSkills by vm.stagedSkills.collectAsState()
     val folderStats by vm.folderStats.collectAsState()
     val busy by vm.busy.collectAsState()
+    val isLive by vm.isLive.collectAsState()
+    val isHandsFree by vm.isLocalHandsFreeVoice.collectAsState()
+    val isRec by vm.isRecordingVoice.collectAsState()
+    val isDict by vm.isDictating.collectAsState()
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(busy, isLive, isHandsFree, isRec, isDict) {
+        view.keepScreenOn = busy || isLive || isHandsFree || isRec || isDict
+        onDispose { view.keepScreenOn = false }
+    }
     val prog by vm.progressText.collectAsState()
     val execMode by vm.execMode.collectAsState()
     val atts by vm.pendingAttachments.collectAsState()

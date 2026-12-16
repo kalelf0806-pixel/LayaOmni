@@ -307,7 +307,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     fun onAppBackgrounded() {
         if (_isRecordingVoice.value) { c.wavRecorder.stop(); _isRecordingVoice.value = false }
         if (_isDictating.value) { c.speechHelper.stop(); _isDictating.value = false }
-        stopLocalHandsFreeVoice()
+        if (_isLocalHandsFreeVoice.value) stopLocalHandsFreeVoice()
         c.voiceEngine.stopAndRelease()
         if (!_busy.value) if (c.isLocalEngineInitialized()) c.localGemma.unload()
     }
@@ -373,7 +373,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
         activeTaskJob?.cancel(); activeTaskJob = null
         forgeJob?.cancel(); forgeJob = null
         stopLive()
-        stopLocalHandsFreeVoice()
+        if (_isLocalHandsFreeVoice.value) stopLocalHandsFreeVoice()
         c.httpClient.dispatcher.cancelAll()
         if (_isRecordingVoice.value) { c.wavRecorder.stop(); _isRecordingVoice.value = false }
         if (_isDictating.value) { c.speechHelper.stop(); _isDictating.value = false }
@@ -788,10 +788,11 @@ $transcript"""
     }
 
     fun stopLocalHandsFreeVoice() {
+        val wasActive = _isLocalHandsFreeVoice.value
         _isLocalHandsFreeVoice.value = false
         c.speechHelper.stop()
         c.voiceEngine.stopOnly()
-        _statusMessage.value = "Boucle vocale locale arrêtée."
+        if (wasActive) _statusMessage.value = "Boucle vocale locale arrêtée."
     }
 
     private fun startLocalHandsFreeListening() {
@@ -958,7 +959,7 @@ $transcript"""
                     _progressText.value = "Suite (${curSkill.name})..."
                     val res = c.aiRouter.generate(skillEffectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", if (forceLocal) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY, allowLocalFallback = forceLocal || c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = !forceLocal && _webSearchEnabled.value)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, pipelineSteps = turnSteps())).takeLast(40) }; if (autoSpeakReply && !_isLocalHandsFreeVoice.value) c.robotBody.speech.speak(r.text.take(900)) }
+                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, pipelineSteps = turnSteps())).takeLast(40) }; if (autoSpeakReply && !_isLocalHandsFreeVoice.value) c.robotBody.speech.speak(r.text) }
                         .onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur (${curSkill.name})", e.message ?: "Échec IA", pipelineSteps = turnSteps())).takeLast(40) } }
                 } else {
                     _progressText.value = "Exécution : ${curSkill.name}..."
@@ -1121,7 +1122,7 @@ $transcript"""
                                 _progressText.value = null
                                 val finalMsg = ChatEntry(false, "Laya", r.text, r.modelUsed, audioPath = r.generatedAudioPath, webContext = r.webContextUsed, pipelineSteps = turnSteps())
                                 _chat.update { cur -> if (streamAdded) (cur.dropLast(1) + finalMsg).takeLast(40) else (cur + finalMsg).takeLast(40) }
-                                if (autoSpeakReply && !_isLocalHandsFreeVoice.value) c.robotBody.speech.speak(r.text.take(900))
+                                if (autoSpeakReply && !_isLocalHandsFreeVoice.value) c.robotBody.speech.speak(r.text)
                             }
                         }.onFailure { e -> c.eventStream.failStep(actionStep, e.message ?: "Échec IA"); refreshCognitiveFlows(); _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA", pipelineSteps = turnSteps())).takeLast(40) } }
                     }
@@ -1416,7 +1417,7 @@ $transcript"""
     fun runMultiScienceResearch(query: String, deliverables: List<String>, sources: List<String>, debateEnabled: Boolean = false) { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; try { c.scienceEngine.runMultiResearch(query, deliverables, sources, _scienceLocalFiles.value, debateEnabled) { _progressText.value = it } } finally { _progressText.value = null; _busy.value = false } } }
     fun runScienceResearch(query: String, deliverableType: String) = runMultiScienceResearch(query, listOf(deliverableType), SciencePipelineEngine.ALL_SOURCES)
     /** Lecture d'une bulle précise (logo haut-parleur en fin de réponse). */
-    fun speakText(text: String) { viewModelScope.launch { c.robotBody.speech.speak(text.take(1000)) } }
+    fun speakText(text: String) { viewModelScope.launch { c.robotBody.speech.speak(text) } }
     fun deleteScienceReport(report: ScienceReportEntity) { viewModelScope.launch(Dispatchers.IO) { File(report.markdownPath).delete(); report.pdfPath?.let { File(it).delete() }; c.db.scienceReportDao().deleteById(report.id) } }
     fun saveConfig(geminiKeysRaw: String, gemmaPath: String, medDb: String, tavilyApiKey: String = c.vault.getTavilyApiKey()) {
         c.vault.setGeminiKeysRaw(geminiKeysRaw)
