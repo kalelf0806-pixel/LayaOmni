@@ -161,7 +161,6 @@ fun AssistantScreen(vm: LayaViewModel, onOpenSettings: () -> Unit = {}) {
     val skillFunnel by vm.skillFunnel.collectAsState()
     val isDictating by vm.isDictating.collectAsState()
     val localHandsFree by vm.isLocalHandsFreeVoice.collectAsState()
-    val isLive by vm.isLive.collectAsState()
     val liveStatus by vm.liveStatus.collectAsState()
     val capitalizationCandidates by vm.capitalizationCandidates.collectAsState()
     val ctx = LocalContext.current
