@@ -1030,7 +1030,7 @@ class UnifiedAiRouter(
                     }
                     val natConf = extractNumberAnswer(natEl, "confidence") ?: 1.0
                     val compScore = extractNumberAnswer(parsed["complexity"], "score", "value") ?: 1.0
-                    val comp = when { compScore >= 1.8 -> "XHIGH"; compScore >= 1.4 -> "HIGH"; compScore >= 0.9 -> "MEDIUM"; compScore >= 0.5 -> "LOW"; else -> "MINIMAL" }
+                    val comp = when { compScore >= 1.80 -> "XHIGH"; compScore >= 1.45 -> "HIGH"; compScore >= 0.85 -> "MEDIUM"; compScore >= 0.45 -> "LOW"; else -> "MINIMAL" }
                     val needsMemory = (extractNumberAnswer(parsed["needs_memory"], "noul", "probability", "value") ?: 0.0) >= memTh
                     val shouldSave = (extractNumberAnswer(parsed["should_save_memory"], "noul", "probability", "value") ?: 0.0) >= saveMemTh
                     val webProb = extractNumberAnswer(parsed["needs_web"], "noul", "probability", "value") ?: 0.0
