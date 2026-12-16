@@ -1558,7 +1558,7 @@ class UnifiedAiRouter(
         if (keys.isEmpty()) return@withContext null
         for (key in keys) {
             val embSpec = discovery.discoverAllModels(key)
-                .filter { it.nature == ModelNature.EMBEDDING || "embedContent" in it.supportedMethods }.maxByOrNull { it.id }
+                .filter { it.nature == ModelNature.EMBEDDING || "embedContent" in it.supportedMethods } ?: continue.maxByOrNull { it.id } ?: continue
                 ?: continue
             val embUrl = discovery.modelMethodUrl(embSpec.apiVersion, "embedContent", embSpec.id)
             if (embUrl.isBlank()) continue
