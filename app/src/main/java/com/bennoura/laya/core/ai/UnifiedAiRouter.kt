@@ -391,9 +391,7 @@ class UnifiedAiRouter(
                         if (hist.size >= spec.rpmLimit || hist.sumOf { it.tokens } + estInputTokens + 1024 > spec.tpmLimit) {
                             return@mapNotNull null
                         }
-
-                        val lastTs = hist.lastOrNull()?.ts ?: 0L
-                        val waitMs = (lastTs + spec.minGapMs - nowMs).coerceAtLeast(0L)
+                        if (isInteractionsAgent(spec) || "gemma" in lowId) return@mapNotNull null
                         val cdWait = (st.cooldownUntilMs - nowMs).coerceAtLeast(0L)
                         val rpdRatioBonus = ((spec.rpdLimit - st.dailyCount).toDouble() / spec.rpdLimit.coerceAtLeast(1)) * 5.0
                         val readyBonus = if (waitMs == 0L && cdWait == 0L) 80.0 else -cdWait / 1000.0
@@ -414,7 +412,16 @@ class UnifiedAiRouter(
                 if (cand.needWaitMs > 0L) delay(cand.needWaitMs)
 
                 networkAttempts++
-                val remRpd = (cand.spec.rpdLimit - cand.st.dailyCount).coerceAtLeast(0)
+            }.sortedByDescending { cand ->
+                val low = cand.spec.id.lowercase()
+                val isComplex = dec?.complexity in setOf("COMPLEX", "HIGH", "XHIGH")
+                val boost = when {
+                    isComplex && ("gemini-4" in low || "pro" in low) -> 15000.0
+                    !isComplex && "flash" in low -> 15000.0 + (cand.spec.rpdLimit.coerceAtMost(1000) * 2.0)
+                    else -> 0.0
+                }
+                cand.rankScore + boost
+            }
                 val safeChunkChars = ((cand.spec.inputLimit * 0.72) * 2.5).toInt().coerceAtLeast(16_000)
 
                 // URL de génération dérivée du document de découverte —
@@ -941,8 +948,8 @@ class UnifiedAiRouter(
                         "filesThreshold" to (filesTh == null),
                         "memoryRecallThreshold" to (memTh == null)
                     ).filter { it.second }.map { it.first }
-                    logger?.info("CloudRouter", "Passe 1 structurée sautée : schéma decision_schema.json ${if (schemaObj == null) "illisible (parse null)" else "incomplet"} — champs manquants=$missingFields")
-                    val jsonSpec = bestTextChatSpec(all, kh) ?: continue
+                    val compScore = extractNumberAnswer(parsed["complexity"], "score", "value") ?: 1.0
+                    val comp = when { compScore >= 1.8 -> "XHIGH"; compScore >= 1.4 -> "HIGH"; compScore >= 0.9 -> "MEDIUM"; compScore >= 0.5 -> "LOW"; else -> "MINIMAL" }
                     classifyViaJsonDecision(key, jsonSpec, all, prompt, hasMedia, routableTools, recentContext, skipModelsThisCall)?.let { return it }
                     continue
                 }
@@ -1278,9 +1285,14 @@ class UnifiedAiRouter(
                         }?.joinToString("").orEmpty()
                 }
             }.onFailure { fail = it }.getOrNull().orEmpty()
-            val lat = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
-            if (fail is java.net.UnknownHostException || fail is java.net.ConnectException) break
-            if (code == 404 || code == 400) {
+            if (spec.supportsThinking) {
+                if (verNum >= 2.5 && verNum < 3.0) {
+                    put("thinkingConfig", buildJsonObject { put("thinkingBudget", if (sys.contains("AUTO-VÉRIFICATION")) 8192 else 0) })
+                } else if (verNum >= 3.0) {
+                    val lvl = if (sys.contains("AUTO-VÉRIFICATION")) "high" else "minimal"
+                    put("thinkingConfig", buildJsonObject { put("thinkingLevel", lvl) })
+                }
+            }
                 discovery.recordOutcome(kh, textSpec.id, false, lat, code)
                 skipModelsThisCall += textSpec.id
                 logger?.info("CloudRouter", "selectSkillViaJson (${textSpec.id}) : HTTP $code")
