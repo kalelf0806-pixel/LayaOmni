@@ -349,8 +349,7 @@ class UnifiedAiRouter(
                             if (o["type"]?.jsonPrimitive?.contentOrNull == "model_output") {
                                 o["content"]?.jsonArray?.mapNotNull { c -> c.jsonObject["text"]?.jsonPrimitive?.contentOrNull }?.joinToString("")
                             } else null
-                        }?.joinToString("
-")?.trim().orEmpty()
+                        }?.joinToString("\n")?.trim().orEmpty()
                         if (text.isNotBlank()) {
                             val keyTag = if (apiKeys.size > 1) " [Clé #${kIdx + 1}]" else ""
                             return@withContext Result.success(RouterResponse(text, "${agentSpec.id}$keyTag", webContextUsed = webCtxUsed))
@@ -1144,22 +1143,7 @@ class UnifiedAiRouter(
         }
         val allByNature = all.groupBy { it.nature }
         val table = buildString { allByNature.forEach { (nat, list) -> append("- ${nat.name} : ${list.map { it.id }.take(3).joinToString(", ")}\n") } }
-        val skillsBlock = put("category", buildJsonObject {
-                        put("type", "choice")
-                        put("instructions", "Select the exact Google AI Studio model category required to fulfill this request.")
-                        put("criteria", buildJsonObject {
-                            put("TEXT_OUTPUT", "Modèles de sortie de texte : conversation, explication, raisonnement, synthèse ou analyse textuelle.")
-                            put("AGENTS", "Agents autonomes : programmation, écriture/exécution de code, fichiers ou recherche approfondie multi-étapes (Antigravity, Deep Research).")
-                            put("LIVE_API", "API Live : session vocale bidirectionnelle en temps réel ou traduction simultanée en direct.")
-                            put("MULTIMODAL_GENERATIVE", "Modèles génératifs multimodaux : synthèse vocale TTS audio, création d image ou musique.")
-                            put("SPECIALIZED_MODELS", "Autres modèles spécialisés : robotique spatiale (Robotics ER), contrôle d interface (Computer Use) ou embeddings.")
-                        })
-                    })
-                    put("maps_grounding", buildJsonObject {
-                        put("type", "noul")
-                        put("instructions", "Does this request require geographic grounding, places, addresses, routes, or local map context?")
-                    })
-                    if (!hasMedia && routableTools.isNotEmpty()) {
+        val skillsBlock = if (!hasMedia && routableTools.isNotEmpty()) {
             "\nCompétences disponibles :\n" + routableTools.joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(120)}" } + "\n"
         } else ""
         val decisionPrompt = storageGuard?.readRouterCloudDecisionPrompt()?.takeIf { it.isNotBlank() } ?: run {
@@ -1558,7 +1542,7 @@ class UnifiedAiRouter(
         if (keys.isEmpty()) return@withContext null
         for (key in keys) {
             val embSpec = discovery.discoverAllModels(key)
-                .filter { it.nature == ModelNature.EMBEDDING || "embedContent" in it.supportedMethods } ?: continue.maxByOrNull { m -> m.id } ?: continue
+                .filter { it.nature == ModelNature.EMBEDDING || "embedContent" in it.supportedMethods }.maxByOrNull { m -> m.id }
                 ?: continue
             val embUrl = discovery.modelMethodUrl(embSpec.apiVersion, "embedContent", embSpec.id)
             if (embUrl.isBlank()) continue
