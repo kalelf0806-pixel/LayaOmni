@@ -484,8 +484,8 @@ private fun latexToUnicode(raw: String): String {
         .replace("\\infty", "∞").replace("\\int", "∫")
         .replace("\\sum", "∑").replace("\\sqrt", "√")
         .replace("\\cdots", "…").replace("\\neq", "≠")
-    result = Regex("""\\frac\{([^{}]+)}\{([^{}]+)}""").replace(result) { "(${it.groupValues[1]})/(${it.groupValues[2]})" }
-    result = Regex("""\\sqrt\{([^{}]+)}""").replace(result) { "√(${it.groupValues[1]})" }
+    result = Regex("""\\frac\{([^{}]+)\}\{([^{}]+)\}""").replace(result) { "(${it.groupValues[1]})/(${it.groupValues[2]})" }
+    result = Regex("""\\sqrt\{([^{}]+)\}""").replace(result) { "√(${it.groupValues[1]})" }
     val superscripts = mapOf('0' to '⁰', '1' to '¹', '2' to '²', '3' to '³', '4' to '⁴', '5' to '⁵', '6' to '⁶', '7' to '⁷', '8' to '⁸', '9' to '⁹', 'n' to 'ⁿ', '+' to '⁺', '-' to '⁻')
     val subscripts = mapOf('0' to '₀', '1' to '₁', '2' to '₂', '3' to '₃', '4' to '₄', '5' to '₅', '6' to '₆', '7' to '₇', '8' to '₈', '9' to '₉', '+' to '₊', '-' to '₋')
     result = Regex("""\^\{?([0-9n+\-]+)}?""").replace(result) { m -> m.groupValues[1].map { superscripts[it] ?: it }.joinToString("") }

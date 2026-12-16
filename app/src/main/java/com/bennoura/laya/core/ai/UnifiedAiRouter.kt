@@ -1368,7 +1368,8 @@ class UnifiedAiRouter(
                 if (verNum >= 2.5 && verNum < 3.0) {
                     put("thinkingConfig", buildJsonObject { put("thinkingBudget", if (sys.contains("AUTO-VÉRIFICATION")) 8192 else 0) })
                 } else if (verNum >= 3.0) {
-                    val lvl = if (sys.contains("AUTO-VÉRIFICATION")) "high" else "minimal"
+                    val isDeepModel = "gemini-4" in spec.id.lowercase() || "pro" in spec.id.lowercase()
+                    val lvl = if (isDeepModel || prompt.contains("AUTO-VÉRIFICATION")) "high" else "minimal"
                     put("thinkingConfig", buildJsonObject { put("thinkingLevel", lvl) })
                 }
             }
