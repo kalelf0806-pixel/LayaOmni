@@ -372,7 +372,7 @@ class UnifiedAiRouter(
                         if (!pinnedModelId.isNullOrBlank() && spec.id != pinnedModelId) return@mapNotNull null
                         if (!pinnedModelApiVersion.isNullOrBlank() && spec.apiVersion != pinnedModelApiVersion) return@mapNotNull null
                         val lowId = spec.id.lowercase()
-                        if ("antigravity" in lowId || "agent" in lowId) return@mapNotNull null
+                        if ("antigravity" in lowId || "agent" in lowId || "deep-research" in lowId) return@mapNotNull null
                         if ((encodedMedia.isNotEmpty() || estInputTokens > 8_000) && "gemma" in lowId) return@mapNotNull null
                         if (preferHighRpd && "31b" in lowId) return@mapNotNull null
                         val stateKey = "$kh|${spec.id}"
@@ -676,7 +676,9 @@ class UnifiedAiRouter(
             // Orchestrateur non configuré : ne jamais retomber en
             // TEXT_CHAT par défaut — premier modèle de décision sain,
             // sinon premier modèle TEXT_CHAT rapide découvert sur les clés.
-            val chosenOrchestrator = vault.getOrchestratorModelId().ifBlank { "gemini-decision-1" }.ifBlank {
+            val chosenOrchestrator = vault.getOrchestratorModelId().ifBlank {
+                apiKeys.firstNotNullOfOrNull { k -> discovery.discoverAllModels(k).filter { it.nature == ModelNature.DECISION }.maxByOrNull { it.id }?.id } ?: "gemini-decision-1"
+            }.ifBlank {
                 apiKeys.firstNotNullOfOrNull { key ->
                     val kh = sha8(key)
                     val all = discovery.discoverAllModels(key)
@@ -1134,9 +1136,20 @@ class UnifiedAiRouter(
         }
         val allByNature = all.groupBy { it.nature }
         val table = buildString { allByNature.forEach { (nat, list) -> append("- ${nat.name} : ${list.map { it.id }.take(3).joinToString(", ")}\n") } }
-        val skillsBlock = put("is_coding", buildJsonObject {
+        val skillsBlock = put("category", buildJsonObject {
+                        put("type", "choice")
+                        put("instructions", "Select the exact Google AI Studio model category required to fulfill this request.")
+                        put("criteria", buildJsonObject {
+                            put("TEXT_OUTPUT", "Modèles de sortie de texte : conversation, explication, raisonnement, synthèse ou analyse textuelle.")
+                            put("AGENTS", "Agents autonomes : programmation, écriture/exécution de code, fichiers ou recherche approfondie multi-étapes (Antigravity, Deep Research).")
+                            put("LIVE_API", "API Live : session vocale bidirectionnelle en temps réel ou traduction simultanée en direct.")
+                            put("MULTIMODAL_GENERATIVE", "Modèles génératifs multimodaux : synthèse vocale TTS audio, création d image ou musique.")
+                            put("SPECIALIZED_MODELS", "Autres modèles spécialisés : robotique spatiale (Robotics ER), contrôle d interface (Computer Use) ou embeddings.")
+                        })
+                    })
+                    put("maps_grounding", buildJsonObject {
                         put("type", "noul")
-                        put("instructions", "Does this request require writing, debugging, running, or architecting software code or scripts?")
+                        put("instructions", "Does this request require geographic grounding, places, addresses, routes, or local map context?")
                     })
                     if (!hasMedia && routableTools.isNotEmpty()) {
             "\nCompétences disponibles :\n" + routableTools.joinToString("\n") { "- ${it.id} : ${it.name} — ${it.description.take(120)}" } + "\n"
@@ -1537,7 +1550,7 @@ class UnifiedAiRouter(
         if (keys.isEmpty()) return@withContext null
         for (key in keys) {
             val embSpec = discovery.discoverAllModels(key)
-                .firstOrNull { it.nature == ModelNature.EMBEDDING || "embedContent" in it.supportedMethods }
+                .filter { it.nature == ModelNature.EMBEDDING || "embedContent" in it.supportedMethods }.maxByOrNull { it.id }
                 ?: continue
             val embUrl = discovery.modelMethodUrl(embSpec.apiVersion, "embedContent", embSpec.id)
             if (embUrl.isBlank()) continue
