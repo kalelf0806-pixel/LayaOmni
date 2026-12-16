@@ -379,7 +379,7 @@ class UnifiedAiRouter(
                         if (!pinnedModelId.isNullOrBlank() && spec.id != pinnedModelId) return@mapNotNull null
                         if (!pinnedModelApiVersion.isNullOrBlank() && spec.apiVersion != pinnedModelApiVersion) return@mapNotNull null
                         val lowId = spec.id.lowercase()
-                        if (isInteractionsAgent(spec) || "gemma" in lowId) return@mapNotNull null
+                        if (isInteractionsAgent(spec) || "gemma" in lowId || "image" in lowId || "nano-banana" in lowId || "lyria" in lowId) return@mapNotNull null
                         if ((encodedMedia.isNotEmpty() || estInputTokens > 8_000) && "gemma" in lowId) return@mapNotNull null
                         if (preferHighRpd && "31b" in lowId) return@mapNotNull null
                         val stateKey = "$kh|${spec.id}"
