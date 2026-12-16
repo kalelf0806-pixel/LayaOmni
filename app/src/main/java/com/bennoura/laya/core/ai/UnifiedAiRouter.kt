@@ -88,6 +88,14 @@ class UnifiedAiRouter(
      * sans être reconstruit — tous les appelants gardent la même
      * instance du routeur.
      */
+    private fun isInteractionsAgent(spec: DiscoveredModel): Boolean {
+        val m = spec.supportedMethods
+        return "generateContent" in m &&
+            "createCachedContent" !in m &&
+            "batchGenerateContent" !in m &&
+            spec.inputLimit >= 1_000_000
+    }
+
     fun rebindQuotaDao(dao: AiQuotaDao) { quotaDao = dao }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -319,7 +327,7 @@ class UnifiedAiRouter(
 
         if (apiKeys.isNotEmpty() && (dec?.isCoding == true || (dec?.complexity == "COMPLEX" && dec.isCoding)) && !jsonOutput && encodedMedia.isEmpty() && pinnedKeyIndex == null && pinnedModelId.isNullOrBlank()) {
             val agentSpec = apiKeys.firstNotNullOfOrNull { k ->
-                discovery.discoverAllModels(k).firstOrNull { "antigravity" in it.id.lowercase() || "agent" in it.id.lowercase() }
+                discovery.discoverAllModels(k).filter { isInteractionsAgent(it) }.maxByOrNull { it.id }
             }
             if (agentSpec != null) {
                 onProgress?.invoke("Agent Interactions (${agentSpec.id})...")
@@ -372,7 +380,7 @@ class UnifiedAiRouter(
                         if (!pinnedModelId.isNullOrBlank() && spec.id != pinnedModelId) return@mapNotNull null
                         if (!pinnedModelApiVersion.isNullOrBlank() && spec.apiVersion != pinnedModelApiVersion) return@mapNotNull null
                         val lowId = spec.id.lowercase()
-                        if ("antigravity" in lowId || "agent" in lowId || "deep-research" in lowId) return@mapNotNull null
+                        if (isInteractionsAgent(spec)) return@mapNotNull null
                         if ((encodedMedia.isNotEmpty() || estInputTokens > 8_000) && "gemma" in lowId) return@mapNotNull null
                         if (preferHighRpd && "31b" in lowId) return@mapNotNull null
                         val stateKey = "$kh|${spec.id}"
