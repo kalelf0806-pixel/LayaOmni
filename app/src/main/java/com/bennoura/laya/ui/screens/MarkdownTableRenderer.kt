@@ -449,7 +449,7 @@ private fun parseMarkdownCells(line: String): List<String> =
     line.trim().removePrefix("|").removeSuffix("|").split('|').map(String::trim)
 
 private fun parseMermaidNodes(source: String): List<String> {
-    val nodePattern = Regex("""([A-Za-z0-9_]+)\s*(?:\[([^]]+)]|\(([^)]+)\)|\{([^}]+)})?""")
+    val nodePattern = Regex("""([A-Za-z0-9_]+)\s*(?:\[([^]]+)]|\(([^)]+)\)|\{([^}]+)\})?""")
     val nodes = linkedMapOf<String, String>()
     source.lines().filterNot {
         it.trim().startsWith("flowchart") || it.trim().startsWith("graph") ||
