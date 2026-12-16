@@ -1167,7 +1167,7 @@ class UnifiedAiRouter(
                 put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", promptText) }) }) }) })
                 put("generationConfig", buildJsonObject {
                     put("responseMimeType", "application/json")
-                    put("maxOutputTokens", 2048)
+                    put("maxOutputTokens", candidate.outputLimit)
                     thinkingConfigElement(candidate)?.let { put("thinkingConfig", it) }
                 })
             }.toString()
@@ -1268,7 +1268,7 @@ class UnifiedAiRouter(
                 put("contents", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", userText) }) }) }) })
                 put("generationConfig", buildJsonObject {
                     put("responseMimeType", "application/json")
-                    put("maxOutputTokens", 2048)
+                    put("maxOutputTokens", textSpec.outputLimit)
                     thinkingConfigElement(textSpec)?.let { put("thinkingConfig", it) }
                 })
             }.toString()

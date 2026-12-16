@@ -149,7 +149,7 @@ class AppContainer(context: Context) {
     private val lazyLocalDec = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LocalGemmaDecision(localGemma, db.skillDao(), storageGuard) }
     val localDecision: LocalGemmaDecision get() = lazyLocalDec.value
     val aiRouter = UnifiedAiRouter(httpClient, vault, db.aiQuotaDao(), discovery, { localGemma }, logger, { localDecision }, storageGuard)
-    val cognitiveMemory = CognitiveMemoryVault(storageGuard)
+    val cognitiveMemory = CognitiveMemoryVault(storageGuard, logger)
     val liveDuplex = LiveDuplexClient(liveHttpClient, discovery, vault, storageGuard, logger, cognitiveMemory, db.skillDao(), { skillRegistry }, { skillContext })
     // ÉTAPE 6 — corps Plug-and-Play : le cerveau ne parle qu'aux contrats.
     val robotBody: RobotBody = AndroidRobotBody(voiceEngine, wavRecorder, storageGuard, hardwareProfiler)
@@ -220,6 +220,7 @@ class AppContainer(context: Context) {
         // faire crasher l'application — chaque étape est isolée.
         appScope.launch {
             runCatching { storageGuard.cleanOrphanedTempFiles() }
+            runCatching { cognitiveMemory.verifyCharterIntegrity() }
             // Auto-restauration (lecture seule) : base médicale et clés.
             runCatching { backupRestore.restoreIfNeeded() }
             runCatching { SkillCatalogSeeder.seedIfEmpty(db.skillDao(), storageGuard) }
