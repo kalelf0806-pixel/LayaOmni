@@ -100,7 +100,7 @@ class ValhallaNavigationSkill(
                         latch.countDown()
                     }
                     latch.await(2200L, java.util.concurrent.TimeUnit.MILLISECONDS)
-                    if (fresh != null) return Triple(fresh!!.latitude, fresh!!.longitude, "GPS Temps Réel")
+                    if (fresh != null) return Triple(fresh.latitude, fresh.longitude, "GPS Temps Réel")
                 }
             }
             val fallback = providers.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
