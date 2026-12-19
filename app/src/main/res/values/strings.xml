@@ -81,47 +81,8 @@
     <string name="assistant_stop">Stopper</string>
 
     <!-- Science -->
-    <string name="science_title">Labo Science</string>
-    <string name="science_subtitle">Multi-fichiers • 6 bases • Isolé du CV</string>
-    <string name="science_exports">Exports : Download/LayaOmni/Science/</string>
-    <string name="science_query_label">Sujet scientifique (ou consigne sur fichiers)</string>
-    <string name="science_files">Fichiers locaux (%1$d) :</string>
-    <string name="science_clear">Vider</string>
-    <string name="science_select">Sélectionner (1..N)</string>
-    <string name="science_sources">Bases web (%1$d/6) :</string>
-    <string name="science_sources_none">Aucune (fichiers seuls)</string>
-    <string name="science_sources_all">Toutes (6)</string>
-    <string name="science_deliverables">Livrables (%1$d/7) :</string>
-    <string name="science_deliverables_one">1 seul</string>
-    <string name="science_deliverables_all">Tous (7)</string>
-    <string name="science_generate" tools:ignore="PluralsCandidate">Générer %1$d PDF (%2$d base(s) + %3$d fichier(s))</string>
-    <string name="science_reports">Rapports enregistrés (%1$d)</string>
-    <string name="science_open_pdf">Ouvrir PDF</string>
-    <string name="science_markdown">Markdown</string>
-    <string name="science_delete">Supprimer</string>
 
     <!-- Médical -->
-    <string name="medical_title">Akinator &amp; Encyclopédie Médicale</string>
-    <string name="medical_subtitle">Hors-ligne FTS5 + Synthèse IA &amp; Export PDF</string>
-    <string name="medical_mode_disease">Par Maladie</string>
-    <string name="medical_mode_akinator">Akinator Symptômes</string>
-    <string name="medical_query_disease_label">Nom de la maladie</string>
-    <string name="medical_query_symptoms_label">Symptômes initiaux</string>
-    <string name="medical_search">Chercher Maladie</string>
-    <string name="medical_start">Démarrer Akinator</string>
-    <string name="medical_reset">Réinitialiser</string>
-    <string name="medical_question">Question %1$d :</string>
-    <string name="medical_finished" tools:ignore="PluralsCandidate">Orientation terminée (%1$d question(s))</string>
-    <string name="medical_hypotheses">Hypothèses classées :</string>
-    <string name="medical_record">Fiche</string>
-    <string name="medical_explain">Expliquer IA</string>
-    <string name="medical_pdf">PDF</string>
-    <string name="medical_export_session">Exporter Session Akinator en PDF</string>
-    <string name="medical_explain_btn">Expliquer (IA)</string>
-    <string name="medical_export_pdf">Export PDF</string>
-    <string name="medical_yes">Oui</string>
-    <string name="medical_no">Non</string>
-    <string name="medical_unknown">Ne sais pas</string>
 
     <!-- Système / Réglages -->
     <string name="settings_appearance">Apparence (Thème)</string>
@@ -147,7 +108,6 @@
     <string name="settings_keys_title">Clés API &amp; Chemins (Chiffrés dans le coffre Keystore — jamais en clair)</string>
     <string name="settings_gemini_label">Clés API Gemini (1 par ligne ou séparées par virgule)</string>
     <string name="settings_gemma_label">Chemin Gemma 4 (.litertlm)</string>
-    <string name="settings_meddb_label">Chemin medical_fts.db</string>
     <string name="settings_save_all">Tout Sauver (coffre chiffré)</string>
     <string name="settings_purge_ram">Purger RAM</string>
     <string name="settings_logs_title">Logs de Débogage (laya_debug.log)</string>
