@@ -84,10 +84,28 @@ class ValhallaNavigationSkill(
     private fun resolveCurrentGps(cfg: CartoConfig): Triple<Double, Double, String> {
         runCatching {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return@runCatching
-            val best = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
-                .mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
+            val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+            val recent = providers.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
+                .filter { System.currentTimeMillis() - it.time < 300_000L }
                 .maxByOrNull { it.time }
-            if (best != null) return Triple(best.latitude, best.longitude, "GPS Android")
+            if (recent != null) return Triple(recent.latitude, recent.longitude, "GPS Android")
+
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                val latch = java.util.concurrent.CountDownLatch(1)
+                var fresh: android.location.Location? = null
+                val activeProv = providers.firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+                if (activeProv != null) {
+                    lm.getCurrentLocation(activeProv, null, context.mainExecutor) { loc ->
+                        fresh = loc
+                        latch.countDown()
+                    }
+                    latch.await(2200L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    if (fresh != null) return Triple(fresh!!.latitude, fresh!!.longitude, "GPS Temps Réel")
+                }
+            }
+            val fallback = providers.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
+                .maxByOrNull { it.time }
+            if (fallback != null) return Triple(fallback.latitude, fallback.longitude, "Dernier Fix GPS")
         }
         return Triple(cfg.defaultLat, cfg.defaultLon, "Repère Beaugrenelle / Paris")
     }
