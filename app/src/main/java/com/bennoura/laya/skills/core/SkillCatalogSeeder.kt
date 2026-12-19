@@ -45,6 +45,7 @@ object SkillCatalogSeeder {
     }
 
     private suspend fun seedCatalog(dao: SkillDao) {
+        runCatching { dao.deleteDynamicSkill("here_navigation") }
         dao.insertIgnore(listOf(
             s("polyglot_coder", "Codeur Polyglotte & Hardware GitHub", "Développement & Code", "Navigue dans les dépôts GitHub (EduPOSIX, learn-c, Rust, Python...), cherche les composants via Serial Number, teste et prépare la compilation cible.", native = true),
             s("elephant_goldfish", "Google Elephant-Goldfish (EGM)", "Méta-Skills & IA", "Éléphant rédige la spec complète, 3 Goldfish sans mémoire l'auditent à froid sans flatterie avant de durcir et valider.", native = true),

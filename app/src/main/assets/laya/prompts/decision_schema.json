@@ -1,6 +1,6 @@
 {
   "version": 4,
-  "confidenceThreshold": 0.62,
+  "confidenceThreshold": 0.55,
   "saveMemoryThreshold": 0.78,
   "webThreshold": 0.65,
   "filesThreshold": 0.65,
