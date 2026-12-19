@@ -62,7 +62,8 @@ class CognitiveKnowledgeBridge(
             lastLoadError = "Accès au dossier des connaissances impossible : ${failure.message ?: failure::class.simpleName}."
             return false
         }
-        if (referenceDatabase == null) openCognitionReference(File(root, COGNITION_REFERENCE_FILE))
+        val parentRoot = root.parentFile ?: root
+        if (referenceDatabase == null) openCognitionReference(DatabaseAutoDiscovery.findByRole(parentRoot, "CERVEAU_COGNITIF", "laya_cognitive_v3.db"))
         val parentRoot = root.parentFile ?: root
         if (lexicon == null) openLexicon(DatabaseAutoDiscovery.findByRole(parentRoot, "LEXIQUE_FR", LEXICON_FILE))
         if (rome == null) openRome(DatabaseAutoDiscovery.findByRole(parentRoot, "ANNUAIRE_ROME", ROME_FILE))
@@ -95,7 +96,8 @@ class CognitiveKnowledgeBridge(
         val expressions = SafeFts5Query.candidates(query.take(MAX_QUERY_LENGTH), MAX_QUERY_TERMS)
         if (expressions.isEmpty()) return emptyList()
         val root = runCatching(directory).getOrNull() ?: return emptyList()
-        if (referenceDatabase == null) openCognitionReference(File(root, COGNITION_REFERENCE_FILE))
+        val parentRoot = root.parentFile ?: root
+        if (referenceDatabase == null) openCognitionReference(DatabaseAutoDiscovery.findByRole(parentRoot, "CERVEAU_COGNITIF", "laya_cognitive_v3.db"))
         val port = referenceDatabase ?: return emptyList()
         val boundedLimit = limit.coerceIn(1, MAX_REFERENCE_RESULTS)
         fun execute(expression: String): List<CognitionReferenceHit> = port.query(

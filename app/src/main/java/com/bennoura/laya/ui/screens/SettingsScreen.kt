@@ -314,7 +314,7 @@ fun SettingsScreen(vm: LayaViewModel) {
             )
             OutlinedTextField(gemmaPath, { gemmaPath = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_gemma_label)) })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.saveConfig(geminiKeys, gemmaPath, "", tavilyApiKey) }) { Text(stringResource(R.string.settings_save_all)) }
+                Button(onClick = { vm.saveConfig(geminiKeys, gemmaPath, tavilyApiKey) }) { Text(stringResource(R.string.settings_save_all)) }
                 OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text("Purger RAM", maxLines = 1, softWrap = false) }
             }
             if (discoveredInfo.isNotBlank() || locals.isNotEmpty()) {

@@ -1424,21 +1424,13 @@ $transcript"""
     fun saveConfig(
         geminiKeysRaw: String,
         gemmaPath: String,
-        medDb: String,
-        tavilyApiKey: String = c.vault.getTavilyApiKey(),
-        cogDb: String = c.vault.getCognitiveDbPath(),
-        romeDb: String = c.vault.getRomeDbPath(),
-        lexDb: String = c.vault.getLexiconDbPath()
+        tavilyApiKey: String = c.vault.getTavilyApiKey()
     ) {
         c.vault.setGeminiKeysRaw(geminiKeysRaw)
         c.vault.setTavilyApiKey(tavilyApiKey)
         c.vault.setLocalModelPath(gemmaPath)
-        c.vault.setMedicalDbPath(medDb)
-        c.vault.setCognitiveDbPath(cogDb)
-        c.vault.setRomeDbPath(romeDb)
-        c.vault.setLexiconDbPath(lexDb)
         c.vault.persistNonSecretSettings()
-        _statusMessage.value = "Configuration & chemins des bases sauvegardés."
+        _statusMessage.value = "Configuration sauvegardée dans le coffre chiffré."
     }
     fun refreshZeroTokenMultiKeyTest() { viewModelScope.launch { _busy.value = true; refreshQuotaDashboard(forceDiscover = true); _busy.value = false } }
     fun selectLocalModel(path: String) { c.vault.setLocalModelPath(path); _statusMessage.value = "Modèle local : ${File(path).name}" }
