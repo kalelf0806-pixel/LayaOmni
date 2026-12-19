@@ -1485,7 +1485,7 @@ $transcript"""
                     text.take(1200),
                     onComplete = { done.complete(Unit) },
                     onUnavailable = {
-                        c.robotBody.speech.speak(text)
+                        c.voiceEngine.speakFrench(text)
                         done.complete(Unit)
                     }
                 )
