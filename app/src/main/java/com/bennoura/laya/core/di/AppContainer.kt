@@ -206,7 +206,7 @@ class AppContainer(context: Context) {
         AgentChainNativeSkill({ skillRegistry }, pdfRenderer),
         zipArchiveSkill,
         AgriFarmNativeSkill(agriChrono),
-        ValhallaNavigationSkill(appContext),
+        ValhallaNavigationSkill(appContext, storageGuard),
         RomeGuidanceNativeSkill(cognitiveKnowledge),
         CognitionReferenceNativeSkill(cognitiveKnowledge)
     )
