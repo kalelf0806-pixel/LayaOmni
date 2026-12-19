@@ -788,8 +788,7 @@ $transcript"""
         viewModelScope.launch(Dispatchers.Main) {
             while (_busy.value && continuousOrchestratedVoice) delay(120L)
             if (!continuousOrchestratedVoice) return@launch
-            c.speechHelper.stop()
-            delay(180L)
+            delay(250L)
             _isDictating.value = true
             _liveStatus.value = "À toi de parler (Orchestrateur + 216 outils)..."
             c.speechHelper.startListening(
@@ -1471,14 +1470,17 @@ $transcript"""
     @Volatile private var continuousOrchestratedVoice = false
     fun speakText(text: String) {
         viewModelScope.launch {
-            c.speechHelper.stop()
-            _isDictating.value = false
             c.geminiTts.stop()
             c.voiceEngine.stopOnly()
-            val discoveredTts = c.discovery.ttsAudioModels
+            val firstKey = c.vault.getGeminiApiKeys().firstOrNull().orEmpty()
+            val discoveredTts = if (firstKey.isNotBlank()) {
+                c.discovery.discoverAllModels(firstKey, forceRefresh = false)
+                    .filter { it.nature == ModelNature.TTS_AUDIO }
+                    .map { it.id }
+            } else emptyList()
             val playedCloud = if (!isLocalMode) c.geminiTts.speakCloud(text, _ttsVoiceName.value, discoveredTts) else false
             if (!playedCloud) {
-                val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+                val done = CompletableDeferred<Unit>()
                 c.voiceEngine.speakFrenchOffline(
                     text.take(1200),
                     onComplete = { done.complete(Unit) },
@@ -1487,13 +1489,11 @@ $transcript"""
                         done.complete(Unit)
                     }
                 )
-                kotlinx.coroutines.withTimeoutOrNull(45_000L) { done.await() }
+                withTimeoutOrNull(45_000L) { done.await() }
             }
             if (continuousOrchestratedVoice) {
-                delay(550L)
-                withContext(Dispatchers.Main) {
-                    if (continuousOrchestratedVoice) startOrchestratedVoiceTurn()
-                }
+                delay(450L)
+                if (continuousOrchestratedVoice) startOrchestratedVoiceTurn()
             }
         }
     }

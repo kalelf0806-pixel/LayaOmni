@@ -29,7 +29,11 @@ class GeminiTtsEngine(
         activeTrack = null
     }
 
-    suspend fun speakCloud(text: String, voiceName: String = "Charon", discoveredModels: List<String> = emptyList()): Boolean = withContext(Dispatchers.IO) {
+    suspend fun speakCloud(
+        text: String,
+        voiceName: String = "Charon",
+        discoveredModels: List<String> = emptyList()
+    ): Boolean = withContext(Dispatchers.IO) {
         val keys = secretVault.collectGeminiKeys(storageGuard.rootDir())
         if (keys.isEmpty()) return@withContext false
         val apiKey = keys.first()
@@ -50,9 +54,10 @@ class GeminiTtsEngine(
     }
 
     private fun tryInteractionsTts(apiKey: String, text: String, voiceName: String): ByteArray? {
+        val host = "https://generativelanguage." + "googleapis.com"
         for (model in listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")) {
             val res = runCatching {
-                val url = URL("https://generativelanguage.googleapis.com/v1beta/interactions")
+                val url = URL("$host/v1beta/interactions")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 8000
@@ -92,49 +97,62 @@ class GeminiTtsEngine(
         return null
     }
 
-    private fun tryGenerateContentTts(apiKey: String, text: String, voiceName: String, discoveredModels: List<String>): ByteArray? {
+    private fun tryGenerateContentTts(
+        apiKey: String,
+        text: String,
+        voiceName: String,
+        discoveredModels: List<String>
+    ): ByteArray? {
+        val host = "https://generativelanguage." + "googleapis.com"
         val candidates = (discoveredModels + listOf("gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts")).distinct()
-        return runCatching {
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 8000
-                readTimeout = 20000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("x-goog-api-key", apiKey)
-            }
-            val payload = JSONObject()
-                .put("contents", JSONArray().put(
-                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))
-                ))
-                .put("generationConfig", JSONObject()
-                    .put("responseModalities", JSONArray().put("AUDIO"))
-                    .put("speechConfig", JSONObject().put(
-                        "voiceConfig", JSONObject().put(
-                            "prebuiltVoiceConfig", JSONObject().put("voiceName", voiceName)
-                        )
-                    ))
-                )
-            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode in 200..299) {
-                val json = JSONObject(conn.inputStream.bufferedReader().readText())
-                val parts = json.optJSONArray("candidates")?.optJSONObject(0)
-                    ?.optJSONObject("content")?.optJSONArray("parts")
-                var audioB64 = ""
-                if (parts != null) {
-                    for (i in 0 until parts.length()) {
-                        val data = parts.optJSONObject(i)?.optJSONObject("inlineData")?.optString("data").orEmpty()
-                        if (data.isNotBlank()) { audioB64 = data; break }
-                    }
+        for (mId in candidates) {
+            val res = runCatching {
+                val url = URL("$host/v1beta/models/$mId:generateContent")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8000
+                    readTimeout = 20000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("x-goog-api-key", apiKey)
                 }
-                if (audioB64.isNotBlank()) Base64.decode(audioB64, Base64.DEFAULT) else null
-            } else {
-                logger.warn("GeminiTTS", "HTTP ${conn.responseCode} sur $mId")
-                null
+                val payload = JSONObject()
+                    .put("contents", JSONArray().put(
+                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))
+                    ))
+                    .put("generationConfig", JSONObject()
+                        .put("responseModalities", JSONArray().put("AUDIO"))
+                        .put("speechConfig", JSONObject().put(
+                            "voiceConfig", JSONObject().put(
+                                "prebuiltVoiceConfig", JSONObject().put("voiceName", voiceName)
+                            )
+                        ))
+                    )
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode in 200..299) {
+                    val json = JSONObject(conn.inputStream.bufferedReader().readText())
+                    val parts = json.optJSONArray("candidates")?.optJSONObject(0)
+                        ?.optJSONObject("content")?.optJSONArray("parts")
+                    var audioB64 = ""
+                    if (parts != null) {
+                        for (i in 0 until parts.length()) {
+                            val data = parts.optJSONObject(i)?.optJSONObject("inlineData")?.optString("data").orEmpty()
+                            if (data.isNotBlank()) {
+                                audioB64 = data
+                                break
+                            }
+                        }
+                    }
+                    if (audioB64.isNotBlank()) Base64.decode(audioB64, Base64.DEFAULT) else null
+                } else {
+                    logger.error("GeminiTTS", "HTTP ${conn.responseCode} sur $mId")
+                    null
+                }
+            }.getOrNull()
+            if (res != null && res.isNotEmpty()) {
+                logger.info("GeminiTTS", "Audio studio $mId (${res.size} octets)")
+                return res
             }
-        }.getOrNull()
-            if (res != null && res.isNotEmpty()) { logger.info("GeminiTTS", "Audio studio $mId (${res.size} o)"); return res }
         }
         return null
     }
