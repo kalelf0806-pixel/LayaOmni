@@ -7,12 +7,13 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -54,7 +55,7 @@ class MainActivity : ComponentActivity() {
         pendingIncomingIntent.value = intent
     }
 
-    @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingIncomingIntent.value = intent
@@ -86,15 +87,17 @@ class MainActivity : ComponentActivity() {
             }
 
             MaterialTheme(colorScheme = colors, shapes = LayaShapes) {
-                var tab by remember { mutableIntStateOf(0) }
+                var showSettings by remember { mutableStateOf(false) }
                 val msg by vm.statusMessage.collectAsState()
                 val busy by vm.busy.collectAsState()
                 val snackbarHostState = remember { SnackbarHostState() }
 
+                BackHandler(enabled = showSettings) { showSettings = false }
+
                 LaunchedEffect(incoming) {
                     val uri = extractSharedUri(incoming)
                     if (uri != null) {
-                        tab = 0
+                        showSettings = false
                         vm.handleIncomingZipUri(uri)
                         pendingIncomingIntent.value = null
                     }
@@ -104,40 +107,37 @@ class MainActivity : ComponentActivity() {
 
                 Scaffold(
                     topBar = {
-                        if (tab != 0) {
+                        if (showSettings) {
                             TopAppBar(
-                                title = { Text(stringResource(R.string.app_name)) },
+                                title = { Text("Configuration & Système") },
+                                navigationIcon = {
+                                    IconButton(onClick = { showSettings = false }) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour à Laya")
+                                    }
+                                },
                                 actions = {
-                                    Button(
-                                        onClick = { vm.emergencyStopAll() },
-                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                        modifier = Modifier.padding(end = 8.dp)
-                                    ) {
-                                        Icon(Icons.Default.Stop, null, Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(if (busy) stringResource(R.string.main_stop_active) else stringResource(R.string.main_stop))
+                                    if (busy) {
+                                        Button(
+                                            onClick = { vm.emergencyStopAll() },
+                                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier.padding(end = 8.dp)
+                                        ) {
+                                            Icon(Icons.Default.Stop, null, Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(stringResource(R.string.main_stop_active))
+                                        }
                                     }
                                 }
                             )
                         }
                     },
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    bottomBar = {
-                        NavigationBar {
-                            // Extraction du module Emploi / Carrière (2026-12-09) :
-                            // l'onglet Emploi est supprimé (application séparée).
-                            NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.AutoMirrored.Filled.Chat, null) }, label = { Text(stringResource(R.string.main_tab_laya)) })
-                            NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.Science, null) }, label = { Text(stringResource(R.string.main_tab_science)) })
-                            NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.MedicalServices, null) }, label = { Text(stringResource(R.string.main_tab_medical)) })
-                            NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Default.Settings, null) }, label = { Text(stringResource(R.string.main_tab_system)) })
-                        }
-                    }
+                    snackbarHost = { SnackbarHost(snackbarHostState) }
                 ) { padding ->
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .then(if (tab == 0) Modifier.statusBarsPadding() else Modifier)
+                            .then(if (!showSettings) Modifier.statusBarsPadding() else Modifier)
                             .padding(padding)
                             .consumeWindowInsets(padding)
                             .imePadding()
@@ -157,13 +157,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            when (tab) {
-                                0 -> AssistantScreen(vm, onOpenSettings = { tab = 3 })
-                                1 -> ScienceScreen(vm)
-                                2 -> MedicalScreen(vm)
-                                3 -> SettingsScreen(vm)
-                            }
+                            if (showSettings) SettingsScreen(vm)
+                            else AssistantScreen(vm, onOpenSettings = { showSettings = true })
                         }
+cat << 'EOF' >> ~/LayaOmni/app/src/main/java/com/bennoura/laya/ui/MainActivity.kt
                     }
                 }
             }

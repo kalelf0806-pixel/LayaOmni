@@ -34,7 +34,10 @@ data class LayaSettings(
     val groqBaseUrl: String = "",
     val openRouterBaseUrl: String = "",
     val gemmaModelPath: String = "",
+    val cognitiveDbPath: String = "",
     val medicalDbPath: String = "",
+    val romeDbPath: String = "",
+    val lexiconDbPath: String = "",
     val pinnedSkillIds: Set<String> = emptySet(),
     val orchestratorModelId: String = "",
     val ttsVoiceName: String = "",
@@ -136,7 +139,10 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
             groqBaseUrl = str("groqBaseUrl", base.groqBaseUrl),
             openRouterBaseUrl = str("openRouterBaseUrl", base.openRouterBaseUrl),
             gemmaModelPath = str("gemmaModelPath", base.gemmaModelPath),
+            cognitiveDbPath = str("cognitiveDbPath", base.cognitiveDbPath),
             medicalDbPath = str("medicalDbPath", base.medicalDbPath),
+            romeDbPath = str("romeDbPath", base.romeDbPath),
+            lexiconDbPath = str("lexiconDbPath", base.lexiconDbPath),
             pinnedSkillIds = strList("pinnedSkillIds").toSet().ifEmpty { base.pinnedSkillIds },
             orchestratorModelId = str("orchestratorModelId", base.orchestratorModelId),
             ttsVoiceName = str("ttsVoiceName", base.ttsVoiceName),
@@ -176,7 +182,10 @@ class LayaSettingsStore(context: Context, private val storageGuard: StorageGuard
         put("groqBaseUrl", s.groqBaseUrl)
         put("openRouterBaseUrl", s.openRouterBaseUrl)
         put("gemmaModelPath", s.gemmaModelPath)
+        put("cognitiveDbPath", s.cognitiveDbPath)
         put("medicalDbPath", s.medicalDbPath)
+        put("romeDbPath", s.romeDbPath)
+        put("lexiconDbPath", s.lexiconDbPath)
         put("pinnedSkillIds", JSONArray(s.pinnedSkillIds.toList()))
         put("orchestratorModelId", s.orchestratorModelId)
         put("ttsVoiceName", s.ttsVoiceName)

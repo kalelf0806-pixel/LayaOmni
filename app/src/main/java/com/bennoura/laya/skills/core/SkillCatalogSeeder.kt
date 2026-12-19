@@ -65,7 +65,7 @@ object SkillCatalogSeeder {
             s("memory_consolidate", "Mémoire — Compaction", "Méta-Skills & IA", "Compacte la mémoire quand le contexte approche de sa limite : archive les traces anciennes et résume l'essentiel.", native = true, offline = true),
             s("zip_extractor", "Dézippeur & Archiveur Natif (0-Token)", "Android & Système", "Décompresse tout .zip partagé/sélectionné dans Unzipped/, compresse des dossiers et injecte les docs dans l'IA.", native = true, offline = true),
             s("agri_farm", "Moteur Agricole & Saisonnier Dynamique", "Vie Quotidienne", "Calculs astronomiques hors-ligne + fiches culturales apprises via Web/IA et stockées en mémoire éditable.", native = true, offline = true),
-            s("here_navigation", "Navigation Hybride HERE WeGo", "Vie Quotidienne", "Lance HERE WeGo hors-ligne (marche/robot ou voiture) vers GPS, parcelle en mémoire ou adresse.", native = true, offline = true),
+            s("valhalla_navigation", "Navigation Souveraine Valhalla Multi-Options", "Vie Quotidienne", "Calcule simultanément plusieurs itinéraires alternatifs (rapide, court, moindre dénivelé, marche/robot, vélo, voiture, tout-terrain) via Valhalla / OSRM / OSM hors-ligne.", native = true, offline = true),
         ))
         if (dao.count() >= 200) return
         val catalog = listOf(
@@ -303,14 +303,14 @@ object SkillCatalogSeeder {
         if (!storageGuard.isStorageReady) return
         val staging = SkillStagingStore(storageGuard)
         val approved = runCatching { dao.getAllSnapshot() }.getOrDefault(emptyList())
-            .filter { (it.isNative || it.isDynamic) && isSkillApprovedForExecution(it, staging) }
+            .filter { (!it.isDynamic || isSkillApprovedForExecution(it, staging)) }
             .sortedWith(compareByDescending<SkillEntity> { it.isDynamic }.thenByDescending { it.isNative }.thenBy { it.domain }.thenBy { it.name })
         val md = buildString {
             append("# Annuaire Vivant des Outils LayaOmni (${approved.size} actifs)\n\n")
             approved.groupBy { it.domain.ifBlank { "Général" } }.forEach { (dom, list) ->
                 append("## $dom\n")
                 list.forEach { sk ->
-                    val kind = when { sk.isNative -> "NATIF"; sk.id in BUILTIN_DYNAMIC_IDS -> "CONNECTEUR"; else -> "DYNAMIQUE" }
+                    val kind = when { sk.isNative -> "NATIF"; sk.id in BUILTIN_DYNAMIC_IDS -> "CONNECTEUR"; sk.isDynamic -> "DYNAMIQUE"; else -> "CATALOGUE" }
                     val ex = if (sk.defaultArg.isNotBlank()) " — Ex: `${sk.defaultArg}`" else ""
                     append("- **`${sk.id}`** — **${sk.name}** [$kind] : ${sk.description}$ex\n")
                 }

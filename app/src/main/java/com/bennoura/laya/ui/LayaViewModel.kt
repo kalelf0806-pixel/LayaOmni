@@ -162,7 +162,9 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     private val _memoryEnabled = MutableStateFlow(true)
     val memoryEnabled: StateFlow<Boolean> = _memoryEnabled.asStateFlow()
     private val _memoryTraces = MutableStateFlow<List<MemoryTrace>>(emptyList())
-    val memoryTraces: StateFlow<List<MemoryTrace>> = _memoryTraces.asStateFlow()
+    val memoryTraces: StateFlow<List<MemoryTrace>> = _memoryTraces
+    private val _memoryTotalCount = MutableStateFlow(0)
+    val memoryTotalCount: StateFlow<Int> = _memoryTotalCount.asStateFlow()
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
     private val _isRecordingVoice = MutableStateFlow(false)
@@ -442,7 +444,7 @@ class LayaViewModel(private val c: AppContainer, private val appContext: Context
     }
 
     fun toggleMemoryEnabled() { c.vault.setMemoryEnabled(true); _memoryEnabled.value = true; _statusMessage.value = "Mémoire cognitive toujours active." }
-    fun refreshMemoryTraces() { viewModelScope.launch { _memoryTraces.value = c.cognitiveMemory.listAll(40) } }
+    fun refreshMemoryTraces() { viewModelScope.launch { _memoryTraces.value = c.cognitiveMemory.listAll(50); _memoryTotalCount.value = c.cognitiveMemory.count() } }
 
     fun addManualMemoryTrace(domaine: String, entites: String, statut: String, contenu: String) {
         if (contenu.isBlank()) return
@@ -1419,13 +1421,24 @@ $transcript"""
     /** Lecture d'une bulle précise (logo haut-parleur en fin de réponse). */
     fun speakText(text: String) { viewModelScope.launch { c.robotBody.speech.speak(text) } }
     fun deleteScienceReport(report: ScienceReportEntity) { viewModelScope.launch(Dispatchers.IO) { File(report.markdownPath).delete(); report.pdfPath?.let { File(it).delete() }; c.db.scienceReportDao().deleteById(report.id) } }
-    fun saveConfig(geminiKeysRaw: String, gemmaPath: String, medDb: String, tavilyApiKey: String = c.vault.getTavilyApiKey()) {
+    fun saveConfig(
+        geminiKeysRaw: String,
+        gemmaPath: String,
+        medDb: String,
+        tavilyApiKey: String = c.vault.getTavilyApiKey(),
+        cogDb: String = c.vault.getCognitiveDbPath(),
+        romeDb: String = c.vault.getRomeDbPath(),
+        lexDb: String = c.vault.getLexiconDbPath()
+    ) {
         c.vault.setGeminiKeysRaw(geminiKeysRaw)
         c.vault.setTavilyApiKey(tavilyApiKey)
-        if (gemmaPath.isNotBlank()) c.vault.setLocalModelPath(gemmaPath)
-        if (medDb.isNotBlank()) c.vault.setMedicalDbPath(medDb)
+        c.vault.setLocalModelPath(gemmaPath)
+        c.vault.setMedicalDbPath(medDb)
+        c.vault.setCognitiveDbPath(cogDb)
+        c.vault.setRomeDbPath(romeDb)
+        c.vault.setLexiconDbPath(lexDb)
         c.vault.persistNonSecretSettings()
-        _statusMessage.value = "Config sauvegardée."
+        _statusMessage.value = "Configuration & chemins des bases sauvegardés."
     }
     fun refreshZeroTokenMultiKeyTest() { viewModelScope.launch { _busy.value = true; refreshQuotaDashboard(forceDiscover = true); _busy.value = false } }
     fun selectLocalModel(path: String) { c.vault.setLocalModelPath(path); _statusMessage.value = "Modèle local : ${File(path).name}" }

@@ -217,10 +217,25 @@ fun AssistantScreen(vm: LayaViewModel, onOpenSettings: () -> Unit = {}) {
                     Button(onClick = { vm.newConversation(); scope.launch { drawerState.close() } }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.Add, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("+ Nouvelle discussion")
+                        Text("Nouvelle discussion")
                     }
                     OutlinedButton(onClick = { showToolsModal = true; scope.launch { drawerState.close() } }, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.assistant_tools, allSkills.size))
+                    }
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().height(34.dp)) {
+                        SegmentedButton(
+                            selected = execMode == ExecutionMode.CLOUD_AUTO,
+                            onClick = { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) },
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        ) { Text(stringResource(R.string.cockpit_mode_cloud), fontSize = 11.sp) }
+                        SegmentedButton(
+                            selected = execMode == ExecutionMode.LOCAL_ONLY,
+                            onClick = { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) },
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        ) { Text(stringResource(R.string.cockpit_mode_local), fontSize = 11.sp) }
+                    }
+                    OutlinedButton(onClick = { vm.refreshMemoryTraces(); showMemory = true; scope.launch { drawerState.close() } }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Mémoire & Charte")
                     }
                     OutlinedButton(onClick = { scope.launch { drawerState.close() }; onOpenSettings() }, modifier = Modifier.fillMaxWidth()) {
                         Text("Configuration & Cles")
@@ -248,27 +263,7 @@ fun AssistantScreen(vm: LayaViewModel, onOpenSettings: () -> Unit = {}) {
             }
         }
     ) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier.fillMaxWidth().height(34.dp)
-        ) {
-            SegmentedButton(
-                selected = execMode == ExecutionMode.CLOUD_AUTO,
-                onClick = { vm.toggleExecutionMode(ExecutionMode.CLOUD_AUTO) },
-                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-            ) {
-                Text(stringResource(R.string.cockpit_mode_cloud), fontSize = 11.sp)
-            }
-            SegmentedButton(
-                selected = execMode == ExecutionMode.LOCAL_ONLY,
-                onClick = { vm.toggleExecutionMode(ExecutionMode.LOCAL_ONLY) },
-                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-            ) {
-                Text(stringResource(R.string.cockpit_mode_local), fontSize = 11.sp)
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        TelemetryBar(vm, onMenuClick = { scope.launch { drawerState.open() } }, traceCount = memTraces.size, onTracesClick = { vm.refreshMemoryTraces(); showMemory = true })
+    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 2.dp)) {
 
         capitalizationCandidates.forEach { candidate ->
             Spacer(Modifier.height(6.dp))

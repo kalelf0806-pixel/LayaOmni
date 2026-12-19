@@ -146,7 +146,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     private val keyImportMap: List<Pair<String, String>> = listOf(
         "groq.txt" to "groq_key",
         "openrouter.txt" to "openrouter_key",
-        "here.txt" to "here_api_key",
         "Tavily.txt" to "tavily_api_key",
     )
 
@@ -246,7 +245,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
         "GEMINI_KEYS" to "gemini_api_keys",
         "GITHUB_PAT" to "github_pat",
         "TOGETHER_KEY" to "together_key",
-        "HERE_API_KEY" to "here_api_key",
         "GROQ_KEY" to "groq_key",
         "OPENROUTER_KEY" to "openrouter_key",
         "TAVILY_API_KEY" to "tavily_api_key",
@@ -494,9 +492,6 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun getOpenRouterKey(): String = getSecret("openrouter_key").orEmpty()
     fun setOpenRouterKey(v: String) { putSecret("openrouter_key", v); persistNonSecretSettings() }
 
-    fun getHereKey(): String = getSecret("here_api_key").orEmpty()
-    fun setHereKey(v: String) { putSecret("here_api_key", v); persistNonSecretSettings() }
-
     fun getTogetherKey(): String = getSecret("together_key").orEmpty()
     fun setTogetherKey(v: String) { putSecret("together_key", v); persistNonSecretSettings() }
     fun getTavilyApiKey(): String = getSecret("tavily_api_key").orEmpty()
@@ -573,9 +568,21 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     fun setLocalModelPath(path: String) {
         settingsStore.update { it.copy(gemmaModelPath = path.trim()) }
     }
+    fun getCognitiveDbPath(): String = settings().cognitiveDbPath
+    fun setCognitiveDbPath(path: String) {
+        settingsStore.update { it.copy(cognitiveDbPath = path.trim()) }
+    }
     fun getMedicalDbPath(): String = settings().medicalDbPath
     fun setMedicalDbPath(path: String) {
         settingsStore.update { it.copy(medicalDbPath = path.trim()) }
+    }
+    fun getRomeDbPath(): String = settings().romeDbPath
+    fun setRomeDbPath(path: String) {
+        settingsStore.update { it.copy(romeDbPath = path.trim()) }
+    }
+    fun getLexiconDbPath(): String = settings().lexiconDbPath
+    fun setLexiconDbPath(path: String) {
+        settingsStore.update { it.copy(lexiconDbPath = path.trim()) }
     }
 
     fun chatDir(): File = storageGuard.chatDir

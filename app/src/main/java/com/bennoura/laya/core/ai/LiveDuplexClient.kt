@@ -6,6 +6,9 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.util.Base64
 import com.bennoura.laya.core.db.CognitiveMemoryVault
 import com.bennoura.laya.core.db.SkillDao
@@ -23,6 +26,7 @@ import okhttp3.*
 import okio.ByteString
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class LiveDuplexClient(
     private val http: OkHttpClient,
@@ -48,6 +52,7 @@ class LiveDuplexClient(
     val sessionOpen = AtomicBoolean(false)
     private val starting = AtomicBoolean(false)
     private val setupCompleteReceived = AtomicBoolean(false)
+    private val speakerActiveUntilMs = AtomicLong(0L)
 
     @SuppressLint("MissingPermission")
     suspend fun start(
@@ -326,6 +331,9 @@ class LiveDuplexClient(
                 val b64 = inline?.get("data")?.jsonPrimitive?.contentOrNull.orEmpty()
                 if (mime.startsWith("audio/pcm") && b64.isNotBlank()) {
                     val pcm = Base64.decode(b64, Base64.DEFAULT)
+                    val durMs = ((pcm.size / 2L) * 1000L) / 24000L
+                    val baseNow = maxOf(System.currentTimeMillis(), speakerActiveUntilMs.get())
+                    speakerActiveUntilMs.set(baseNow + durMs + 450L)
                     track?.write(pcm, 0, pcm.size)
                 }
             }
@@ -360,12 +368,16 @@ class LiveDuplexClient(
                 logger?.error("LiveDuplex", "AudioRecord indisponible avec VOICE_RECOGNITION et VOICE_COMMUNICATION")
                 return@launch
             }
+            val aec = runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
+            val ns = runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
+            val agc = runCatching { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(rec.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
             val buf = ByteArray(inBuf)
             runCatching { rec.startRecording() }
             try {
                 while (sessionOpen.get() && isActive) {
                     val n = rec.read(buf, 0, buf.size)
                     if (n > 0) {
+                        if (System.currentTimeMillis() < speakerActiveUntilMs.get()) continue
                         val b64 = Base64.encodeToString(buf.copyOf(n), Base64.NO_WRAP)
                         val chunk = buildJsonObject {
                             put("realtimeInput", buildJsonObject {
@@ -379,6 +391,7 @@ class LiveDuplexClient(
                     }
                 }
             } finally {
+                runCatching { aec?.release() }; runCatching { ns?.release() }; runCatching { agc?.release() }
                 runCatching { rec.stop(); rec.release() }
             }
         }
