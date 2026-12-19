@@ -55,7 +55,7 @@ class AgriFarmNativeSkill(
                 notes = kv["notes"] ?: existing?.notes.orEmpty()
             )
             engine.saveCropToVault(ficha, "AgriFarm Manuel")
-            return@withContext SkillResult.Markdown("Mémoire Agricole mise à jour", "✅ **${ficha.cropName}** enregistrée dans `laya_memory_fts.db`.", "AgriChrono Vault")
+            return@withContext SkillResult.Markdown("Mémoire Agricole mise à jour", "✅ **${ficha.cropName}** enregistrée dans `laya_cognitive_v3.db`.", "AgriChrono Vault")
         }
 
         val gpsMatch = Regex("""(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)""").find(raw)

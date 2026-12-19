@@ -125,7 +125,7 @@ Réponds STRICTEMENT en JSON valide :
             val learned = learnAndStoreCrop(queryCrop, astro)
             if (learned.isSuccess) {
                 val c = learned.getOrThrow(); crops = listOf(c)
-                learnedNote = "\n✨ **Appris dynamiquement (Web + IA) et mémorisé dans `laya_memory_fts.db`** : `${c.cropName}`\n"
+                learnedNote = "\n✨ **Appris dynamiquement (Web + IA) et mémorisé dans `laya_cognitive_v3.db`** : `${c.cropName}`\n"
             } else {
                 learnedNote = "\n⚠️ Culture « $queryCrop » absente de la mémoire (${learned.exceptionOrNull()?.message}).\n"
             }
@@ -137,7 +137,7 @@ Réponds STRICTEMENT en JSON valide :
         sb.append("- **Saison** : **${astro.season}** • **Jour** : **${hoursInt}h${"%02d".format(minsInt)}** • **Cap** : ${astro.nextEventName} (J-${astro.daysToNextEvent})\n")
         if (learnedNote.isNotBlank()) sb.append(learnedNote)
         sb.append("\n")
-        if (crops.isEmpty()) return sb.append("Aucune plante enregistrée dans `laya_memory_fts.db`. Demande une plante (ex: `tomate`, `basilic`) ou envoie sa photo pour l'identifier.").toString()
+        if (crops.isEmpty()) return sb.append("Aucune plante enregistrée dans `laya_cognitive_v3.db`. Demande une plante (ex: `tomate`, `basilic`) ou envoie sa photo pour l'identifier.").toString()
         val mStr = month.toString()
         fun hasMonth(csv: String) = csv.split(",").map { it.trim() }.contains(mStr)
         if (queryCrop.isBlank()) {
