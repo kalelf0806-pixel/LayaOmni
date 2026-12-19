@@ -160,7 +160,6 @@ class MainActivity : ComponentActivity() {
                             if (showSettings) SettingsScreen(vm)
                             else AssistantScreen(vm, onOpenSettings = { showSettings = true })
                         }
-cat << 'EOF' >> ~/LayaOmni/app/src/main/java/com/bennoura/laya/ui/MainActivity.kt
                     }
                 }
             }
