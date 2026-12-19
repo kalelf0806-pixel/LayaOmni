@@ -31,7 +31,7 @@ class GeminiTtsEngine(
         val keys = secretVault.getGeminiKeys()
         if (keys.isEmpty()) return@withContext false
         val clean = text
-            .replace(Regex("```[\\s\(\S\)]*?```"), " Bloc de code affiché à l'écran. ")
+            .replace(Regex("```[\s\(\S\)]*?```"), " Bloc de code affiché à l'écran. ")
             .replace(Regex("[#*`_>|\\[\\]]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
@@ -50,7 +50,7 @@ class GeminiTtsEngine(
     private fun tryInteractionsTts(apiKey: String, text: String, voiceName: String): ByteArray? {
         for (model in listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")) {
             val res = runCatching {
-                val url = URL("https://googleapis.com")
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/interactions")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 8000
@@ -92,7 +92,7 @@ class GeminiTtsEngine(
 
     private fun tryGenerateContentTts(apiKey: String, text: String, voiceName: String): ByteArray? {
         return runCatching {
-            val url = URL("https://googleapis.com")
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 8000
