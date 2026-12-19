@@ -63,6 +63,7 @@ class AppContainer(context: Context) {
     val eventStream = CognitiveEventStream(storageGuard)
     val vault = SecretVault(appContext, storageGuard)
     val backupRestore = BackupRestore(storageGuard, vault)
+    val geminiTts = GeminiTtsEngine(secretVault, storageGuard, logger)
     val voiceEngine = VoiceBriefingEngine(appContext)
     val speechHelper = SpeechListenHelper(appContext)
     val wavRecorder = WavAudioRecorder(appContext)
