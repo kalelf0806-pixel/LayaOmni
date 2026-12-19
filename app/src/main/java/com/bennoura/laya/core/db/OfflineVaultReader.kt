@@ -192,7 +192,7 @@ class OfflineVaultReader {
     suspend fun searchDatabase(dbPath: String, userQuery: String, limit: Int = 4): Result<String> {
         val recs = searchDiseasesByName(dbPath, userQuery, limit).getOrElse { return Result.failure(it) }
         if (recs.isEmpty()) return Result.success("Aucun résultat dans ${File(dbPath).name}.")
-        return Result.success(recs.joinToString("\\n\\n---\\n\\n") { it.toDetailedMarkdown() })
+        return Result.success(recs.joinToString("\n\n---\n\n") { it.toDetailedMarkdown() })
     }
 
     private fun findFtsTable(database: ReadOnlySqliteHandle): String? {

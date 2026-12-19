@@ -137,7 +137,6 @@ class MainActivity : ComponentActivity() {
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .then(if (!showSettings) Modifier.statusBarsPadding() else Modifier)
                             .padding(padding)
                             .consumeWindowInsets(padding)
                             .imePadding()

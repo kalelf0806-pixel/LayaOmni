@@ -87,10 +87,6 @@ fun SettingsScreen(vm: LayaViewModel) {
     var tavilyApiKey by remember { mutableStateOf(v.getTavilyApiKey()) }
     var githubPat by remember { mutableStateOf(v.getGithubPat()) }
     var gemmaPath by remember { mutableStateOf(v.getLocalModelPath()) }
-    var cogDb by remember { mutableStateOf(v.getCognitiveDbPath()) }
-    var medDb by remember { mutableStateOf(v.getMedicalDbPath()) }
-    var romeDb by remember { mutableStateOf(v.getRomeDbPath()) }
-    var lexDb by remember { mutableStateOf(v.getLexiconDbPath()) }
     var editCfg by remember(savedCfg) { mutableStateOf(savedCfg) }
     var showQuotaDetails by remember { mutableStateOf(false) }
 
@@ -318,7 +314,7 @@ fun SettingsScreen(vm: LayaViewModel) {
             )
             OutlinedTextField(gemmaPath, { gemmaPath = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_gemma_label)) })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.saveConfig(geminiKeys, gemmaPath, medDb, tavilyApiKey, cogDb, romeDb, lexDb) }) { Text(stringResource(R.string.settings_save_all)) }
+                Button(onClick = { vm.saveConfig(geminiKeys, gemmaPath, "", tavilyApiKey) }) { Text(stringResource(R.string.settings_save_all)) }
                 OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text(stringResource(R.string.settings_purge_ram), maxLines = 1, softWrap = false) }
             }
             if (discoveredInfo.isNotBlank() || locals.isNotEmpty()) {

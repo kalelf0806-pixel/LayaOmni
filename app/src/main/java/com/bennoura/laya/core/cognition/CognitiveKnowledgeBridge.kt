@@ -7,6 +7,7 @@ import com.bennoura.laya.cognition.SqliteReadOnlyDatabase
 import com.bennoura.laya.cognition.SqliteReadOnlyQueryPort
 import com.bennoura.laya.cognition.SafeFts5Query
 import com.bennoura.laya.cognition.SqliteRomeRepository
+import com.bennoura.laya.core.db.DatabaseAutoDiscovery
 import com.bennoura.laya.core.storage.StorageGuard
 import java.io.File
 
@@ -62,8 +63,9 @@ class CognitiveKnowledgeBridge(
             return false
         }
         if (referenceDatabase == null) openCognitionReference(File(root, COGNITION_REFERENCE_FILE))
-        if (lexicon == null) openLexicon(File(root, LEXICON_FILE))
-        if (rome == null) openRome(File(root, ROME_FILE))
+        val parentRoot = root.parentFile ?: root
+        if (lexicon == null) openLexicon(DatabaseAutoDiscovery.findByRole(parentRoot, "LEXIQUE_FR", LEXICON_FILE))
+        if (rome == null) openRome(DatabaseAutoDiscovery.findByRole(parentRoot, "ANNUAIRE_ROME", ROME_FILE))
         if (lexicon != null && rome != null && prefilter == null) {
             runCatching {
                 val lexical = requireNotNull(lexicon)

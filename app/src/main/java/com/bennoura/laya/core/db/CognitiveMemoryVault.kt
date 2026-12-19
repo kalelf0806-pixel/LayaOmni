@@ -54,6 +54,7 @@ class CognitiveMemoryVault(
             "INSERT OR IGNORE INTO event_sequence_head(id, last_seq) VALUES (1, 0);",
             "CREATE TABLE IF NOT EXISTS event_store(global_seq INTEGER PRIMARY KEY, event_id TEXT NOT NULL, stream_id TEXT NOT NULL, occurred_at TEXT NOT NULL, fingerprint TEXT NOT NULL);",
             "CREATE TABLE IF NOT EXISTS cognitive_nodes(node_rowid INTEGER PRIMARY KEY AUTOINCREMENT, node_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, updated_at_ms INTEGER NOT NULL DEFAULT 0, memory_system TEXT NOT NULL DEFAULT 'SEMANTIC', epistemic_status TEXT NOT NULL DEFAULT 'OBSERVATION', domaine TEXT NOT NULL, entites TEXT NOT NULL, mots_cles TEXT NOT NULL, liens_assoc TEXT NOT NULL, statut TEXT NOT NULL, valence INTEGER NOT NULL, source_ref TEXT NOT NULL, source_uri TEXT NOT NULL DEFAULT '', source_location TEXT NOT NULL DEFAULT '', contenu TEXT NOT NULL, fingerprint TEXT NOT NULL, embedding_model TEXT NOT NULL DEFAULT '', embedding_blob BLOB);",
+            "CREATE INDEX IF NOT EXISTS idx_nodes_statut_epi ON cognitive_nodes(statut, epistemic_status);",
             "CREATE TABLE IF NOT EXISTS cognitive_edges(edge_id TEXT PRIMARY KEY, from_id TEXT NOT NULL, to_id TEXT NOT NULL, predicate TEXT NOT NULL, weight REAL NOT NULL DEFAULT 1.0, valid_from TEXT NOT NULL DEFAULT '', valid_until TEXT NOT NULL DEFAULT '', recorded_at TEXT NOT NULL);",
             "CREATE VIRTUAL TABLE IF NOT EXISTS cognitive_fts USING fts5(node_id UNINDEXED, domaine, entites, mots_cles, liens_assoc, contenu, tokenize='unicode61 remove_diacritics 2');"
         ).forEach { sql -> c.prepare(sql).use { it.step() } }
@@ -222,7 +223,7 @@ class CognitiveMemoryVault(
 
                 if (qVec != null && qVec.isNotEmpty()) {
                     val vecHits = mutableListOf<Pair<MemoryTrace, Double>>()
-                    c.prepare("SELECT $colsSql, n.embedding_blob FROM cognitive_nodes n WHERE n.statut = 'ACTIF' AND n.embedding_blob IS NOT NULL AND length(n.embedding_blob) > 0").use { s ->
+                    c.prepare("SELECT $colsSql, n.embedding_blob FROM cognitive_nodes n WHERE n.statut = 'ACTIF' AND n.embedding_blob IS NOT NULL AND length(n.embedding_blob) > 0 ORDER BY CASE n.epistemic_status WHEN 'NORMATIF_FONDATEUR' THEN 0 WHEN 'METHOD_COGNITIVE' THEN 1 ELSE 2 END, n.node_rowid DESC LIMIT 2500").use { s ->
                         while (s.step()) {
                             val sim = cosine(qVec, fromBlob(s.getBlob(14)))
                             if (sim > 0.35) vecHits += readNodeRow(s) to sim
