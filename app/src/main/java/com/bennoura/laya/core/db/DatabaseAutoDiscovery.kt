@@ -39,7 +39,7 @@ object DatabaseAutoDiscovery {
     private fun classifyRole(lowerName: String, tables: List<String>): String {
         val tset = tables.map { it.lowercase() }.toSet()
         return when {
-            "cognitive_nodes" in tset || "laya_cognitive" in lowerName -> "CERVEAU_COGNITIF"
+            "cognitive_nodes" in tset || "laya_cognitive" in lowerName || "cognition_ref" in lowerName -> "CERVEAU_COGNITIF"
             "medical_fts" in tset || "medical" in lowerName -> "ENCYCLOPEDIE_MEDICALE"
             "metiers" in tset && "competences" in tset || "rom" in lowerName -> "ANNUAIRE_ROME"
             "lexique" in tset && "concepts" in tset || "lexicon" in lowerName -> "LEXIQUE_FR"
