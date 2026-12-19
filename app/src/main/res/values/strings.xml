@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">LayaOmni</string>
 
     <!-- Cockpit partagé -->
     <string name="cockpit_telemetry_ram">RAM libre</string>
@@ -169,11 +168,6 @@
     <string name="settings_details">Détails</string>
 
     <!-- Activité principale -->
-    <string name="main_tab_laya">Laya</string>
-    <string name="main_tab_science">Science</string>
-    <string name="main_tab_medical">Médical</string>
-    <string name="main_tab_system">Système</string>
-    <string name="main_stop">STOP</string>
     <string name="main_stop_active">STOP !</string>
     <string name="main_files_banner">Accès fichiers requis (Gemma 4 + Download/LayaOmni/)</string>
     <string name="main_files_enable">Activer</string>
