@@ -773,8 +773,40 @@ $transcript"""
 
     fun toggleVoiceDictation(onResultText: (String) -> Unit) {
         if (_isDictating.value) { c.speechHelper.stop(); _isDictating.value = false; return }
-        c.voiceEngine.stopOnly(); _isDictating.value = true
-        c.speechHelper.startListening(onResult = { _isDictating.value = false; onResultText(it) }, onError = { _isDictating.value = false; _statusMessage.value = it })
+        c.geminiTts.stop(); c.voiceEngine.stopOnly(); _isDictating.value = true
+        c.speechHelper.startListening(
+            onResult = { text ->
+                _isDictating.value = false
+                if (text.isNotBlank()) sendChatMessage(text, autoSpeakReply = true)
+            },
+            onError = { _isDictating.value = false; _statusMessage.value = it }
+        )
+    }
+
+    private fun startOrchestratedVoiceTurn() {
+        if (!continuousOrchestratedVoice || _busy.value || _isDictating.value) return
+        _isDictating.value = true
+        _liveStatus.value = "Écoute vocale active (Orchestrateur + 216 outils) — Parle !"
+        c.speechHelper.startListening(
+            onResult = { text ->
+                _isDictating.value = false
+                if (continuousOrchestratedVoice && text.isNotBlank()) {
+                    _liveStatus.value = "Réflexion Laya..."
+                    sendChatMessage(text, autoSpeakReply = true)
+                }
+            },
+            onError = { err ->
+                _isDictating.value = false
+                if (continuousOrchestratedVoice) {
+                    if (err.contains("Aucune parole", ignoreCase = true) || err.contains("timeout", ignoreCase = true)) {
+                        viewModelScope.launch { delay(300L); startOrchestratedVoiceTurn() }
+                    } else {
+                        _liveStatus.value = "Vocal : $err"
+                        viewModelScope.launch { delay(900L); startOrchestratedVoiceTurn() }
+                    }
+                }
+            }
+        )
     }
 
     /** Boucle mains libres strictement locale : STT on-device → Gemma local → TTS hors-ligne. */
@@ -961,7 +993,7 @@ $transcript"""
                     _progressText.value = "Suite (${curSkill.name})..."
                     val res = c.aiRouter.generate(skillEffectivePrompt, "Tu agis en tant que skill '${curSkill.name}' (${curSkill.description}). Date : ${LocalDate.now()}.", if (forceLocal) AiMode.OFFLINE_LOCAL else AiMode.FAST_ECONOMY, allowLocalFallback = forceLocal || c.vault.getGeminiApiKeys().isEmpty(), history = history, media = media, keepLocalConversation = true, useGoogleSearch = !forceLocal && _webSearchEnabled.value)
                     _progressText.value = null; atts.forEach { it.file?.delete() }; _pendingAttachments.value = emptyList()
-                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, pipelineSteps = turnSteps())).takeLast(40) }; if (autoSpeakReply && !_isLocalHandsFreeVoice.value) c.robotBody.speech.speak(r.text) }
+                    res.onSuccess { r -> _chat.update { (it + ChatEntry(false, curSkill.name, r.text, r.modelUsed, pipelineSteps = turnSteps())).takeLast(40) }; if (autoSpeakReply && !_isLocalHandsFreeVoice.value) speakText(r.text) }
                         .onFailure { e -> _chat.update { (it + ChatEntry(false, "Erreur (${curSkill.name})", e.message ?: "Échec IA", pipelineSteps = turnSteps())).takeLast(40) } }
                 } else {
                     _progressText.value = "Exécution : ${curSkill.name}..."
@@ -1124,7 +1156,7 @@ $transcript"""
                                 _progressText.value = null
                                 val finalMsg = ChatEntry(false, "Laya", r.text, r.modelUsed, audioPath = r.generatedAudioPath, webContext = r.webContextUsed, pipelineSteps = turnSteps())
                                 _chat.update { cur -> if (streamAdded) (cur.dropLast(1) + finalMsg).takeLast(40) else (cur + finalMsg).takeLast(40) }
-                                if (autoSpeakReply && !_isLocalHandsFreeVoice.value) c.robotBody.speech.speak(r.text)
+                                if (autoSpeakReply && !_isLocalHandsFreeVoice.value) speakText(r.text)
                             }
                         }.onFailure { e -> c.eventStream.failStep(actionStep, e.message ?: "Échec IA"); refreshCognitiveFlows(); _progressText.value = null; _chat.update { (it + ChatEntry(false, "Erreur", e.message ?: "Échec IA", pipelineSteps = turnSteps())).takeLast(40) } }
                     }
@@ -1265,6 +1297,11 @@ $transcript"""
 
     fun startLive() {
         if (_isLive.value) return
+        continuousOrchestratedVoice = true
+        _isLive.value = true
+        _liveStatus.value = "Conversation vocale orchestrée active — Parle !"
+        startOrchestratedVoiceTurn()
+        return
         liveAssistantBubbleOpen = false
         liveUserBubbleOpen = false
         viewModelScope.launch {
@@ -1322,6 +1359,11 @@ $transcript"""
     }
 
     fun stopLive() {
+        continuousOrchestratedVoice = false
+        c.geminiTts.stop()
+        c.voiceEngine.stopOnly()
+        c.speechHelper.stop()
+        _isDictating.value = false
         c.liveDuplex.stop()
         liveAssistantBubbleOpen = false
         liveUserBubbleOpen = false
@@ -1419,7 +1461,19 @@ $transcript"""
     fun runMultiScienceResearch(query: String, deliverables: List<String>, sources: List<String>, debateEnabled: Boolean = false) { if (_busy.value) return; activeTaskJob = viewModelScope.launch { _busy.value = true; try { c.scienceEngine.runMultiResearch(query, deliverables, sources, _scienceLocalFiles.value, debateEnabled) { _progressText.value = it } } finally { _progressText.value = null; _busy.value = false } } }
     fun runScienceResearch(query: String, deliverableType: String) = runMultiScienceResearch(query, listOf(deliverableType), SciencePipelineEngine.ALL_SOURCES)
     /** Lecture d'une bulle précise (logo haut-parleur en fin de réponse). */
-    fun speakText(text: String) { viewModelScope.launch { c.robotBody.speech.speak(text) } }
+    @Volatile private var continuousOrchestratedVoice = false
+    fun speakText(text: String) {
+        viewModelScope.launch {
+            c.geminiTts.stop()
+            c.voiceEngine.stopOnly()
+            val playedCloud = if (!isLocalMode) c.geminiTts.speakCloud(text, _ttsVoiceName.value) else false
+            if (!playedCloud) c.robotBody.speech.speak(text)
+            if (continuousOrchestratedVoice) {
+                delay(350L)
+                if (continuousOrchestratedVoice) startOrchestratedVoiceTurn()
+            }
+        }
+    }
     fun deleteScienceReport(report: ScienceReportEntity) { viewModelScope.launch(Dispatchers.IO) { File(report.markdownPath).delete(); report.pdfPath?.let { File(it).delete() }; c.db.scienceReportDao().deleteById(report.id) } }
     fun saveConfig(
         geminiKeysRaw: String,

@@ -417,11 +417,13 @@ fun AssistantScreen(vm: LayaViewModel, onOpenSettings: () -> Unit = {}) {
                             val parts = remember(item.body) { splitMessageParts(item.body) }
                             parts.forEach { part ->
                                 when (part) {
-                                    is MsgPart.Plain -> MarkdownMessageContent(
-                                        markdown = part.text,
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                        textStyle = MaterialTheme.typography.bodyMedium
-                                    )
+                                    is MsgPart.Plain -> SelectionContainer {
+                                        MarkdownMessageContent(
+                                            markdown = part.text,
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                            textStyle = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
                                     is MsgPart.Code -> {
                                         if (part.lang.equals("mermaid", ignoreCase = true)) {
                                             MarkdownMermaidDiagram(part.code)
