@@ -109,7 +109,6 @@
     <string name="settings_gemini_label">Clés API Gemini (1 par ligne ou séparées par virgule)</string>
     <string name="settings_gemma_label">Chemin Gemma 4 (.litertlm)</string>
     <string name="settings_save_all">Tout Sauver (coffre chiffré)</string>
-    <string name="settings_purge_ram">Purger RAM</string>
     <string name="settings_logs_title">Logs de Débogage (laya_debug.log)</string>
     <string name="settings_logs_refresh">Actualiser</string>
     <string name="settings_local_model_use">Utiliser %1$s (%2$d Mo)</string>
