@@ -14,7 +14,7 @@ object DatabaseAutoDiscovery {
         if (!rootDir.exists()) return emptyList()
         val found = mutableListOf<DiscoveredDb>()
         rootDir.walkTopDown()
-            .onEnter { dir -> dir.name !in setOf("backups", "images_savoirs", "images_cognitives", "Temp", "Unzipped") }
+            .onEnter { dir -> dir.name !in setOf("backups", ".images_savoirs", ".images_cognitives", "Temp", "Unzipped") }
             .filter { it.isFile && it.extension.equals("db", ignoreCase = true) && it.length() > 0L }
             .forEach { f ->
                 val tables = readTables(f)
