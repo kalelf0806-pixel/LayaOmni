@@ -14,7 +14,7 @@
         "TTS_AUDIO": "User asks to read aloud or generate a spoken audio or voice file.",
         "CREATE_TOOL": "User wants to create, learn, or acquire a new reusable tool, workflow, or capability.",
         "MODIFY_TOOL": "User wants to edit, improve, fix, or customize an existing tool or skill.",
-        "CLARIFY_NEEDED": "Ambiguous or underspecified request where a missing detail must be clarified before acting.",
+        "CLARIFY_NEEDED": "ONLY when the request has NO concrete target, topic, city, file, or disease (e.g. 'aide-moi'). NEVER choose CLARIFY_NEEDED when a specific topic or query is given.",
         "USE_SKILL": "Request invokes ANY available specialized tool or skill (e.g. elephant_goldfish spec/audit, polyglot_coder hardware/code, agent_chain multi-step, weather, local files, memory save/update/consolidate, calculator, web scrape, network diag, navigation, zip archive, agriculture, science, medical, sensors/cameras, or any custom dynamic tool)."
       }
     },

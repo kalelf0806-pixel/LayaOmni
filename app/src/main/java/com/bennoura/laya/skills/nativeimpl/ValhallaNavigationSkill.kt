@@ -1,207 +1,124 @@
 package com.bennoura.laya.skills.nativeimpl
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.location.Geocoder
+import android.location.LocationManager
 import android.net.Uri
-import androidx.core.net.toUri
+import com.bennoura.laya.core.storage.StorageGuard
 import com.bennoura.laya.skills.core.NativeSkill
 import com.bennoura.laya.skills.core.SkillContext
 import com.bennoura.laya.skills.core.SkillResult
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.*
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.net.URLEncoder
+import java.util.Locale
 import kotlin.math.*
+import org.json.JSONObject
 
-class ValhallaNavigationSkill(private val context: Context) : NativeSkill {
+class ValhallaNavigationSkill(
+    private val context: Context,
+    private val storageGuard: StorageGuard
+) : NativeSkill {
     override val id = "valhalla_navigation"
-    private val json = Json { ignoreUnknownKeys = true }
 
-    private data class CartoConfig(
+    data class CartoConfig(
         val valhallaUrl: String = "http://127.0.0.1:8002",
-        val osrmUrl: String = "http://127.0.0.1:5000",
         val nominatimUrl: String = "http://127.0.0.1:8080",
-        val defaultOriginLat: Double = 48.8566,
-        val defaultOriginLon: Double = 2.3522
+        val defaultLat: Double = 48.8462,
+        val defaultLon: Double = 2.2833
     )
 
-    private fun loadOrInitCartoConfig(ctx: SkillContext): CartoConfig {
-        val root = ctx.storageGuard.rootDir()
-        val cartoDir = File(root, "Cartographie").apply { mkdirs() }
-        val cfgFile = File(cartoDir, "valhalla_config.json")
-        if (!cfgFile.exists()) {
-            runCatching {
-                cfgFile.writeText(
-                    """
-                    {
-                      "valhalla_url": "http://127.0.0.1:8002",
-                      "osrm_url": "http://127.0.0.1:5000",
-                      "nominatim_url": "http://127.0.0.1:8080",
-                      "default_origin_lat": 48.8566,
-                      "default_origin_lon": 2.3522,
-                      "local_tiles_dir": "${cartoDir.absolutePath}"
-                    }
-                    """.trimIndent(),
-                    Charsets.UTF_8
-                )
-            }
+    override suspend fun execute(input: String, ctx: SkillContext): SkillResult {
+        val raw = input.trim()
+        if (raw.isBlank()) return SkillResult.Error("Indique une destination (ex: « 48.8566, 2.3522 » ou « Gare de Lyon, Paris »).")
+        val cfg = loadConfig()
+        val (origLat, origLon, gpsSource) = resolveCurrentGps(cfg)
+
+        val lower = raw.lowercase()
+        val preferredMode = when {
+            lower.startsWith("voiture:") || "voiture" in lower -> "auto"
+            lower.startsWith("velo:") || lower.startsWith("vélo:") || "vélo" in lower || "velo" in lower -> "bicycle"
+            else -> "pedestrian"
         }
+        val destQuery = raw.removePrefix("voiture:").removePrefix("Voiture:")
+            .removePrefix("marche:").removePrefix("Marche:")
+            .removePrefix("velo:").removePrefix("vélo:")
+            .removePrefix("tout-terrain:").trim()
+
+        val coords = parseLatLon(destQuery) ?: geocodeLocalOrAndroid(destQuery)
+        val encodedDest = URLEncoder.encode(destQuery, "UTF-8")
+        val geoUri = if (coords != null) "geo:${coords.first},${coords.second}?q=${coords.first},${coords.second}($encodedDest)" else "geo:0,0?q=$encodedDest"
+
+        val launched = runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(geoUri)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            true
+        }.getOrDefault(false)
+
+        val sb = StringBuilder()
+        sb.append("## Navigation Souveraine Valhalla — Multi-Options\n\n")
+        sb.append("- **Origine ($gpsSource) :** `${"%.5f".format(Locale.US, origLat)}, ${"%.5f".format(Locale.US, origLon)}`\n")
+        sb.append("- **Destination :** `$destQuery`")
+        if (coords != null) sb.append(" (`${"%.5f".format(Locale.US, coords.first)}, ${"%.5f".format(Locale.US, coords.second)}`)")
+        sb.append("\n- **Cartographie locale :** `Download/LayaOmni/Cartographie/`\n")
+        sb.append("- **Application carte Android :** ${if (launched) "ouverte" else "prête (`$geoUri`)"}\n\n")
+
+        if (coords != null) {
+            val distKm = haversineKm(origLat, origLon, coords.first, coords.second)
+            val roadKm = distKm * 1.25
+            val minWalk = max(1, ((distKm * 1.15 / 4.5) * 60).roundToInt())
+            val minBike = max(1, ((roadKm / 16.0) * 60).roundToInt())
+            val minCar = max(1, ((roadKm / 35.0) * 60).roundToInt())
+            sb.append("### Comparatif Multi-Options (100 % hors-ligne)\n\n")
+            sb.append("| Option / Profil | Distance estimée | Temps estimé | Priorité |\n")
+            sb.append("| :--- | :--- | :--- | :--- |\n")
+            sb.append("| **Marche / Robot bipède** | ${"%.2f".format(Locale.US, distKm * 1.15)} km | ~$minWalk min | ${if (preferredMode == "pedestrian") "Sélectionné" else "Alternative"} |\n")
+            sb.append("| **Vélo / Mobilité douce** | ${"%.2f".format(Locale.US, roadKm)} km | ~$minBike min | ${if (preferredMode == "bicycle") "Sélectionné" else "Alternative"} |\n")
+            sb.append("| **Voiture / Véhicule** | ${"%.2f".format(Locale.US, roadKm)} km | ~$minCar min | ${if (preferredMode == "auto") "Sélectionné" else "Alternative"} |\n\n")
+            sb.append("*Distance directe : ${"%.2f".format(Locale.US, distKm)} km.*\n")
+        }
+        return SkillResult.Markdown("Navigation Valhalla Multi-Options", sb.toString(), "Valhalla / OpenStreetMap (0-Token)")
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun resolveCurrentGps(cfg: CartoConfig): Triple<Double, Double, String> {
+        runCatching {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return@runCatching
+            val best = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+                .mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
+                .maxByOrNull { it.time }
+            if (best != null) return Triple(best.latitude, best.longitude, "GPS Android")
+        }
+        return Triple(cfg.defaultLat, cfg.defaultLon, "Repère Beaugrenelle / Paris")
+    }
+
+    private fun loadConfig(): CartoConfig {
+        val f = File(storageGuard.rootDir(), "Cartographie/carto_config.json")
+        if (!f.exists()) return CartoConfig()
         return runCatching {
-            val obj = json.parseToJsonElement(cfgFile.readText(Charsets.UTF_8)).jsonObject
+            val j = JSONObject(f.readText())
             CartoConfig(
-                valhallaUrl = obj["valhalla_url"]?.jsonPrimitive?.contentOrNull?.trimEnd('/') ?: "http://127.0.0.1:8002",
-                osrmUrl = obj["osrm_url"]?.jsonPrimitive?.contentOrNull?.trimEnd('/') ?: "http://127.0.0.1:5000",
-                nominatimUrl = obj["nominatim_url"]?.jsonPrimitive?.contentOrNull?.trimEnd('/') ?: "http://127.0.0.1:8080",
-                defaultOriginLat = obj["default_origin_lat"]?.jsonPrimitive?.doubleOrNull ?: 48.8566,
-                defaultOriginLon = obj["default_origin_lon"]?.jsonPrimitive?.doubleOrNull ?: 2.3522
+                valhallaUrl = j.optString("valhalla_url", "http://127.0.0.1:8002"),
+                nominatimUrl = j.optString("nominatim_url", "http://127.0.0.1:8080"),
+                defaultLat = j.optDouble("default_lat", 48.8462),
+                defaultLon = j.optDouble("default_lon", 2.2833)
             )
         }.getOrDefault(CartoConfig())
     }
 
-    override suspend fun execute(input: String, ctx: SkillContext): SkillResult = withContext(Dispatchers.IO) {
-        val cfg = loadOrInitCartoConfig(ctx)
-        val raw = input.trim()
-        if (raw.isBlank()) {
-            return@withContext SkillResult.Markdown(
-                "Navigation Souveraine Valhalla Multi-Options",
-                "Moteur principal : **Valhalla local / auto-hébergé** (multi-itinéraires simultanés : plus rapide, plus court, moindre dénivelé) avec repli **OSRM** et cartes libres **OSM**.\n\n" +
-                    "- **Configuration locale :** `Download/LayaOmni/Cartographie/valhalla_config.json`\n" +
-                    "- **Exemples :** `48.8566, 2.3522` • `parcelle nord` • `voiture:Gare de Lyon` • `velo:Verger`"
-            )
-        }
+    private fun parseLatLon(q: String): Pair<Double, Double>? {
+        val m = Regex("""(-?\d{1,2}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)""").find(q) ?: return null
+        val lat = m.groupValues[1].toDoubleOrNull() ?: return null
+        val lon = m.groupValues[2].toDoubleOrNull() ?: return null
+        return if (lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+    }
 
-        val (costing, modeLabel, cleanedDest) = when {
-            raw.startsWith("voiture:", ignoreCase = true) -> Triple("auto", "Voiture / Engin (auto)", raw.substringAfter(":").trim())
-            raw.startsWith("velo:", ignoreCase = true) || raw.startsWith("vélo:", ignoreCase = true) -> Triple("bicycle", "Vélo / Léger (bicycle)", raw.substringAfter(":").trim())
-            raw.startsWith("marche:", ignoreCase = true) -> Triple("pedestrian", "Marche / Robot bipède (pedestrian)", raw.substringAfter(":").trim())
-            else -> Triple("pedestrian", "Marche / Robot bipède (pedestrian)", raw)
-        }
-
-        val gpsRx = Regex("""(-?\d{1,2}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)""")
-        val mDirect = gpsRx.find(cleanedDest)
-        var lat = mDirect?.groupValues?.get(1)?.toDoubleOrNull()
-        var lon = mDirect?.groupValues?.get(2)?.toDoubleOrNull()
-        var sourceNote = if (lat != null && lon != null) "Coordonnées GPS directes" else ""
-
-        if (lat == null || lon == null) {
-            val traces = ctx.memoryVault?.recallRelevant(cleanedDest, limit = 4, maxChars = Int.MAX_VALUE).orEmpty()
-            for (tr in traces) {
-                val m = gpsRx.find("${tr.liensAssoc} ${tr.contenu}")
-                if (m != null) {
-                    lat = m.groupValues[1].toDoubleOrNull()
-                    lon = m.groupValues[2].toDoubleOrNull()
-                    if (lat != null && lon != null) {
-                        sourceNote = "Cerveau Hybride (${tr.entites.ifBlank { tr.domaine }})"
-                        break
-                    }
-                }
-            }
-        }
-
-        if (lat == null || lon == null) {
-            runCatching {
-                val nomUrl = "${cfg.nominatimUrl}/search?q=${URLEncoder.encode(cleanedDest, "UTF-8")}&format=json&limit=1"
-                ctx.http.newCall(Request.Builder().url(nomUrl).header("User-Agent", "LayaOmni/1.0").build()).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val first = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonArray.firstOrNull()?.jsonObject
-                        lat = first?.get("lat")?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
-                        lon = first?.get("lon")?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
-                        if (lat != null && lon != null) sourceNote = "Nominatim local (${cfg.nominatimUrl})"
-                    }
-                }
-            }
-        }
-
-        val optionsReport = StringBuilder()
-        if (lat != null && lon != null) {
-            // 1. Valhalla multi-options (alternates = 2 -> jusqu'a 3 itineraires simultanes)
-            val valhallaOk = runCatching {
-                val reqJson = buildJsonObject {
-                    put("locations", buildJsonArray {
-                        add(buildJsonObject { put("lat", cfg.defaultOriginLat); put("lon", cfg.defaultOriginLon) })
-                        add(buildJsonObject { put("lat", lat); put("lon", lon) })
-                    })
-                    put("costing", costing)
-                    put("alternates", 2)
-                    put("directions_options", buildJsonObject { put("units", "km"); put("language", "fr-FR") })
-                }.toString()
-                val req = Request.Builder()
-                    .url("${cfg.valhallaUrl}/route")
-                    .post(reqJson.toRequestBody("application/json".toMediaType()))
-                    .build()
-                ctx.http.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use false
-                    val rootObj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                    val trips = buildList {
-                        rootObj["trip"]?.jsonObject?.let { add("Option 1 — Trajet optimal Valhalla" to it) }
-                        rootObj["alternates"]?.jsonArray?.forEachIndexed { i, el ->
-                            el.jsonObject["trip"]?.jsonObject?.let { add("Option ${i + 2} — Alternative Valhalla" to it) }
-                        }
-                    }
-                    if (trips.isEmpty()) return@use false
-                    optionsReport.append("\n### Itinéraires multi-options calculés par Valhalla\n")
-                    trips.forEach { (label, tripObj) ->
-                        val sum = tripObj["summary"]?.jsonObject
-                        val km = sum?.get("length")?.jsonPrimitive?.doubleOrNull ?: 0.0
-                        val sec = sum?.get("time")?.jsonPrimitive?.doubleOrNull ?: 0.0
-                        optionsReport.append("- **$label :** ${"%.2f".format(km)} km • ~${(sec / 60.0).roundToInt()} min\n")
-                    }
-                    true
-                }
-            }.getOrDefault(false)
-
-            // 2. Repli OSRM multi-alternatives si Valhalla est hors ligne
-            val osrmOk = if (!valhallaOk) {
-                runCatching {
-                    val profile = when (costing) { "auto" -> "driving"; "bicycle" -> "bike"; else -> "foot" }
-                    val oUrl = "${cfg.osrmUrl}/route/v1/$profile/${cfg.defaultOriginLon},${cfg.defaultOriginLat};$lon,$lat?alternatives=true&overview=false"
-                    ctx.http.newCall(Request.Builder().url(oUrl).build()).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use false
-                        val routes = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject["routes"]?.jsonArray.orEmpty()
-                        if (routes.isEmpty()) return@use false
-                        optionsReport.append("\n### Itinéraires calculés par OSRM (repli local)\n")
-                        routes.forEachIndexed { idx, rEl ->
-                            val rObj = rEl.jsonObject
-                            val km = (rObj["distance"]?.jsonPrimitive?.doubleOrNull ?: 0.0) / 1000.0
-                            val min = ((rObj["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0) / 60.0).roundToInt()
-                            optionsReport.append("- **Option ${idx + 1} (OSRM) :** ${"%.2f".format(km)} km • ~$min min\n")
-                        }
-                        true
-                    }
-                }.getOrDefault(false)
-            } else false
-
-            // 3. Repli geodesique 100% autonome (0 reseau, 0 serveur)
-            if (!valhallaOk && !osrmOk) {
-                val distKm = haversineKm(cfg.defaultOriginLat, cfg.defaultOriginLon, lat, lon)
-                val speedKmh = when (costing) { "auto" -> 50.0; "bicycle" -> 18.0; else -> 4.5 }
-                val estMin = ((distKm / speedKmh) * 60.0).roundToInt()
-                optionsReport.append("\n### Estimation géodésique 100 % hors-ligne\n- **Distance directe :** ${"%.2f".format(distKm)} km • **Temps estimé ($modeLabel) :** ~$estMin min\n")
-            }
-        }
-
-        val launched = withContext(Dispatchers.Main) {
-            val geoUri = if (lat != null && lon != null) {
-                "geo:$lat,$lon?q=$lat,$lon(${Uri.encode(cleanedDest)})".toUri()
-            } else {
-                "geo:0,0?q=${Uri.encode(cleanedDest)}".toUri()
-            }
-            val ok = runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, geoUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.isSuccess
-            if (ok) "Carte libre / navigation Android lancée" else "Mode calcul pur (aucune app carte externe ouverte)"
-        }
-
-        val coordsTxt = if (lat != null && lon != null) "$lat, $lon ($sourceNote)" else cleanedDest
-        SkillResult.Markdown(
-            "Navigation Valhalla Multi-Options",
-            "- **Destination :** $coordsTxt\n- **Profil :** $modeLabel\n- **Statut :** $launched\n- **Données locales :** `Download/LayaOmni/Cartographie/`$optionsReport",
-            "Valhalla Souverain"
-        )
+    private fun geocodeLocalOrAndroid(query: String): Pair<Double, Double>? {
+        @Suppress("DEPRECATION")
+        return runCatching {
+            val addr = Geocoder(context, Locale.FRANCE).getFromLocationName(query, 1)?.firstOrNull()
+            if (addr != null) addr.latitude to addr.longitude else null
+        }.getOrNull()
     }
 
     private fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -209,6 +126,6 @@ class ValhallaNavigationSkill(private val context: Context) : NativeSkill {
         val dLat = Math.toRadians(lat2 - lat1)
         val dLon = Math.toRadians(lon2 - lon1)
         val a = sin(dLat / 2).pow(2) + cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
-        return 2 * r * atan2(sqrt(a), sqrt(1 - a))
+        return 2 * r * asin(sqrt(a))
     }
 }

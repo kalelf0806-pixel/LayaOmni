@@ -85,46 +85,6 @@
     <!-- Médical -->
 
     <!-- Système / Réglages -->
-    <string name="settings_appearance">Apparence (Thème)</string>
-    <string name="settings_theme_system">Système</string>
-    <string name="settings_theme_light">Clair</string>
-    <string name="settings_theme_dark">Sombre</string>
-    <string name="settings_files_access">Autoriser accès Download/LayaOmni/ &amp; Gemma 4</string>
-    <string name="settings_hardware_title">Hyperparamètres &amp; Matériel (Local)</string>
-    <string name="settings_recommended">Config Recommandée</string>
-    <string name="settings_quotas_title">Serveurs Google, Quotas &amp; Orchestrateur (Dynamique)</string>
-    <string name="settings_discovery">Découverte 0-Token</string>
-    <string name="settings_probe_live">Sonde Live</string>
-    <string name="settings_orchestrator_disable">Désactiver Orchestrateur</string>
-    <string name="settings_orchestrator_disabled">Orchestrateur : Désactivé (Routage direct — 0 appel extra)</string>
-    <string name="settings_orchestrator_active">Orchestrateur actif : %1$s</string>
-    <string name="settings_orchestrator_hint">Modèles filtrés (RPM &gt; 0 et actifs) triés par RPM max → TPM max → RPD max :</string>
-    <string name="settings_orchestrator_empty">Lance la sonde Live pour filtrer les modèles et choisir ton orchestrateur.</string>
-    <string name="settings_tts_title">Voix Google TTS : %1$s</string>
-    <string name="settings_tts_listen">Écouter</string>
-    <string name="settings_probe_matrix">Matrice Multi-Clés Live :</string>
-    <string name="settings_probe_copy">Copier</string>
-    <string name="settings_probe_hide">Masquer</string>
-    <string name="settings_keys_title">Clés API &amp; Chemins (Chiffrés dans le coffre Keystore — jamais en clair)</string>
-    <string name="settings_gemini_label">Clés API Gemini (1 par ligne ou séparées par virgule)</string>
-    <string name="settings_gemma_label">Chemin Gemma 4 (.litertlm)</string>
-    <string name="settings_save_all">Tout Sauver (coffre chiffré)</string>
-    <string name="settings_logs_title">Logs de Débogage (laya_debug.log)</string>
-    <string name="settings_logs_refresh">Actualiser</string>
-    <string name="settings_local_model_use">Utiliser %1$s (%2$d Mo)</string>
-    <string name="settings_context_tokens" tools:ignore="PluralsCandidate">Contexte max (Base 2) : %1$d tokens</string>
-    <string name="settings_prompt_chars" tools:ignore="PluralsCandidate">Entrée max (Base 2) : %1$d car.</string>
-    <string name="settings_save_hyperparams">Enregistrer Hyperparamètres</string>
-    <string name="settings_npu_download">Télécharger QNN (%1$s)</string>
-    <string name="settings_github_pat_label">PAT GitHub (noria-npu-bins)</string>
-    <string name="settings_staging_title">Staging — approbation requise</string>
-    <string name="settings_discovery_title">Découverte Serveurs &amp; Matrice Multi-Clés</string>
-    <string name="settings_loading_servers">Chargement des serveurs…</string>
-    <string name="settings_reset_in">Reset dans %1$dh %2$02dm (%3$s) • PT %4$s</string>
-    <string name="settings_key_models" tools:ignore="PluralsCandidate">Clé #%1$d • %2$d/%3$d modèles</string>
-    <string name="settings_key_rpd">Flash/Pro: %1$d/%2$d RPD</string>
-    <string name="settings_live_audio">API Live (Illimités) : %1$s</string>
-    <string name="settings_details">Détails</string>
 
     <!-- Activité principale -->
     <string name="main_stop_active">STOP !</string>

@@ -15,6 +15,7 @@ import com.bennoura.laya.core.pdf.NativePdfRenderer
 import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.*
 import com.bennoura.laya.core.voice.SpeechListenHelper
+import com.bennoura.laya.core.voice.GeminiTtsEngine
 import com.bennoura.laya.core.voice.VoiceBriefingEngine
 import com.bennoura.laya.core.voice.WavAudioRecorder
 import com.bennoura.laya.skills.agri.AgriChronoEngine
