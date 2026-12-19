@@ -45,14 +45,11 @@ class ScienceResearchNativeSkill(private val science: SciencePipelineEngine) : N
 class MedicalFtsNativeSkill(private val akinator: MedicalAkinatorEngine) : NativeSkill {
     override val id = "medical_fts_lookup"
     override suspend fun execute(input: String, ctx: SkillContext): SkillResult {
-        if (input.isBlank()) return SkillResult.Error("Indique une pathologie ou des symptômes.")
-        val recs = akinator.searchByDiseaseName(input, 3).getOrElse { return SkillResult.Error(it.message ?: "Erreur base médicale") }
-        if (recs.isEmpty()) return SkillResult.Markdown("Base Médicale", "Aucune pathologie trouvée pour '$input'.")
-        val top = recs.first()
-        return akinator.explainRecordWithAi(top, input).fold(
-            { SkillResult.Markdown("Fiche Médicale : ${top.nom}", it) },
-            { SkillResult.Markdown("Fiche brute (${top.nom})", top.toDetailedMarkdown()) }
-        )
+        if (input.isBlank()) return SkillResult.Error("Indique une pathologie, plante, substance ou des symptômes.")
+        val recs = akinator.searchByDiseaseName(input, 4).getOrElse { return SkillResult.Error(it.message ?: "Erreur base médicale") }
+        if (recs.isEmpty()) return SkillResult.Markdown("Base Médicale (medical_fts.db)", "Aucune fiche trouvée pour « $input » dans medical_fts.db.")
+        val rawMd = recs.joinToString("\n\n---\n\n") { it.toDetailedMarkdown() }
+        return SkillResult.Markdown("Fiches Brutes medical_fts.db (${recs.size} résultat(s))", rawMd, "SQLite FTS5 + BM25 (0-Token, brut)")
     }
 }
 

@@ -263,7 +263,7 @@ fun AssistantScreen(vm: LayaViewModel, onOpenSettings: () -> Unit = {}) {
             }
         }
     ) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 2.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 0.dp)) {
 
         capitalizationCandidates.forEach { candidate ->
             Spacer(Modifier.height(6.dp))
@@ -307,7 +307,8 @@ fun AssistantScreen(vm: LayaViewModel, onOpenSettings: () -> Unit = {}) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 0.dp, bottom = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 itemsIndexed(chat) { index, item ->

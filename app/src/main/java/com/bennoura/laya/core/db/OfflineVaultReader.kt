@@ -47,7 +47,7 @@ data class MedicalRecord(
                 append('\n')
             }
         }
-        val extra = fields.entries.filter { it.key !in used && it.value.isNotBlank() }.take(12)
+        val extra = fields.entries.filter { it.key !in used && it.value.isNotBlank() }
         if (extra.isNotEmpty()) {
             append("## Informations complémentaires\n")
             extra.forEach { (k, v) -> append("- **$k** : $v\n") }
@@ -79,11 +79,18 @@ class OfflineVaultReader {
         return extra.joinToString(" ")
     }
 
-    private fun toFtsTerm(tok: String): String = when {
-        tok == "cancer" -> "(cancer* OR carcinome* OR tumeur* OR neoplasme*)"
-        "oe" in tok -> "($tok* OR ${tok.replace("oe", "œ")}*)"
-        "œ" in tok -> "($tok* OR ${tok.replace("œ", "oe")}*)"
-        else -> "$tok*"
+    private fun toFtsTerm(tok: String): String {
+        val variants = linkedSetOf(tok)
+        if (tok == "cancer") variants += listOf("carcinome", "tumeur", "neoplasme", "néoplasme")
+        if ("oe" in tok) variants += tok.replace("oe", "œ")
+        if ("œ" in tok) variants += tok.replace("œ", "oe")
+        val noAccent = java.text.Normalizer.normalize(tok, java.text.Normalizer.Form.NFD).replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        variants += noAccent
+        if ("e" in noAccent) {
+            variants += noAccent.replaceFirst("e", "é")
+            variants += noAccent.replaceFirst("e", "è")
+        }
+        return if (variants.size == 1) "$tok*" else "(${variants.joinToString(" OR ") { "$it*" }})"
     }
 
     fun tokenizeFts(raw: String, minLen: Int = 3, maxTokens: Int = 8): List<String> =

@@ -317,13 +317,9 @@ fun SettingsScreen(vm: LayaViewModel) {
                 visualTransformation = PasswordVisualTransformation()
             )
             OutlinedTextField(gemmaPath, { gemmaPath = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_gemma_label)) })
-            OutlinedTextField(cogDb, { cogDb = it }, Modifier.fillMaxWidth(), label = { Text("Base Cerveau Hybride (laya_cognitive_v3.db)") })
-            OutlinedTextField(medDb, { medDb = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_meddb_label)) })
-            OutlinedTextField(romeDb, { romeDb = it }, Modifier.fillMaxWidth(), label = { Text("Base ROME (annuaire_rom.db)") })
-            OutlinedTextField(lexDb, { lexDb = it }, Modifier.fillMaxWidth(), label = { Text("Base Lexique FR (lexicon_fr.db)") })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { vm.saveConfig(geminiKeys, gemmaPath, medDb, tavilyApiKey, cogDb, romeDb, lexDb) }) { Text(stringResource(R.string.settings_save_all)) }
-                OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text(stringResource(R.string.settings_purge_ram)) }
+                OutlinedButton(onClick = { vm.purgeRamAndTemp() }) { Text(stringResource(R.string.settings_purge_ram), maxLines = 1, softWrap = false) }
             }
             if (discoveredInfo.isNotBlank() || locals.isNotEmpty()) {
                 Column(Modifier.padding(top = 6.dp)) {

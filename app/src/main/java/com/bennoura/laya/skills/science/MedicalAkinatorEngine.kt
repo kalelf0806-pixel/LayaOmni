@@ -3,6 +3,7 @@ package com.bennoura.laya.skills.science
 import com.bennoura.laya.core.ai.AiMode
 import com.bennoura.laya.core.ai.UnifiedAiRouter
 import com.bennoura.laya.core.db.MedicalRecord
+import com.bennoura.laya.core.db.DatabaseAutoDiscovery
 import com.bennoura.laya.core.db.OfflineVaultReader
 import com.bennoura.laya.core.pdf.NativePdfRenderer
 import com.bennoura.laya.core.pdf.PdfBlock
@@ -79,10 +80,9 @@ class MedicalAkinatorEngine(
 
     // Zéro chemin en dur : la base médicale vit dans Memoire/ (le
     // chemin configuré dans les réglages reste prioritaire).
-    fun resolveDbPath(): String = listOf(
-        vault.getMedicalDbPath(),
-        File(storageGuard.memoireDir, "medical_fts.db").absolutePath
-    ).firstOrNull { File(it).exists() } ?: File(storageGuard.memoireDir, "medical_fts.db").absolutePath
+    fun resolveDbPath(): String = DatabaseAutoDiscovery.findByRole(
+        storageGuard.rootDir(), "ENCYCLOPEDIE_MEDICALE", "medical_fts.db"
+    ).absolutePath
 
     suspend fun searchByDiseaseName(query: String, limit: Int = 10): Result<List<MedicalRecord>> =
         reader.searchDiseasesByName(resolveDbPath(), query, limit)

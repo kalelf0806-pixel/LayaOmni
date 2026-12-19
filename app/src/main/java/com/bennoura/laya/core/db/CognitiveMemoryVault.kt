@@ -82,7 +82,7 @@ class CognitiveMemoryVault(
                         count++
                     }
                 }
-                val masterFile = File(storageGuard.rootDir(), "01_Architecture (GitHub, Termux, Téléphone, Dropbox)/LAYA_ARCHITECTURE_MAITRE_UNIFIEE_v1.0.md")
+                val masterFile = File(storageGuard.rootDir(), "Architecture/LAYA_ARCHITECTURE_MAITRE_UNIFIEE_v1.0.md")
                 if (masterFile.exists() && expectedSha.isNotBlank()) {
                     val fileSha = sha256(masterFile.readText(Charsets.UTF_8))
                     if (fileSha != expectedSha) {

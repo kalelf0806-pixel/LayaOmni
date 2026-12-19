@@ -130,7 +130,7 @@ class LiveDuplexClient(
             track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
@@ -333,7 +333,7 @@ class LiveDuplexClient(
                     val pcm = Base64.decode(b64, Base64.DEFAULT)
                     val durMs = ((pcm.size / 2L) * 1000L) / 24000L
                     val baseNow = maxOf(System.currentTimeMillis(), speakerActiveUntilMs.get())
-                    speakerActiveUntilMs.set(baseNow + durMs + 450L)
+                    speakerActiveUntilMs.set(baseNow + durMs + 650L)
                     track?.write(pcm, 0, pcm.size)
                 }
             }
@@ -351,8 +351,8 @@ class LiveDuplexClient(
         audioJob = sessionScope?.launch {
             val inBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(2048)
             val rec = listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION
             ).firstNotNullOfOrNull { source ->
                 val candidate = runCatching {
                     AudioRecord(source, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, inBuf)
