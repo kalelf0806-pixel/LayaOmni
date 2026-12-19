@@ -225,7 +225,7 @@ class SecretVault(context: Context, private val storageGuard: StorageGuard) {
     }
 
     /** Collecte les clés Gemini depuis un fichier `Gemini[.txt]` ou un dossier `Gemini/`. */
-    private fun collectGeminiKeys(dir: File): List<String> {
+    fun collectGeminiKeys(dir: File): List<String> {
         val keys = mutableListOf<String>()
         fun addLines(lines: List<String>) {
             keys += lines.flatMap { it.split(Regex("[,;\\s]+")) }.map { it.trim() }.filter { it.isNotBlank() }

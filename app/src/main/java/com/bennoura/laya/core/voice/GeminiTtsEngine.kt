@@ -30,8 +30,9 @@ class GeminiTtsEngine(
     }
 
     suspend fun speakCloud(text: String, voiceName: String = "Charon"): Boolean = withContext(Dispatchers.IO) {
-        val apiKey = secretVault.collectGeminiKeys(storageGuard.rootDir()).orEmpty()
-        if (apiKey.isBlank()) return@withContext false
+        val keys = secretVault.collectGeminiKeys(storageGuard.rootDir())
+        if (keys.isEmpty()) return@withContext false
+        val apiKey = keys.first()
         val clean = text
             .replace(Regex("```.*?```", RegexOption.DOT_MATCHES_ALL), " Bloc de code affiché à l'écran. ")
             .replace(Regex("[#*`_>|\\[\\]]"), " ")
