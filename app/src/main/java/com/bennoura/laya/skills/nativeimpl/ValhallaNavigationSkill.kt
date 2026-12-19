@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.location.Geocoder
 import android.location.LocationManager
-import android.net.Uri
+import androidx.core.net.toUri
 import com.bennoura.laya.core.storage.StorageGuard
 import com.bennoura.laya.skills.core.NativeSkill
 import com.bennoura.laya.skills.core.SkillContext
@@ -51,7 +51,7 @@ class ValhallaNavigationSkill(
         val geoUri = if (coords != null) "geo:${coords.first},${coords.second}?q=${coords.first},${coords.second}($encodedDest)" else "geo:0,0?q=$encodedDest"
 
         val launched = runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(geoUri)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            context.startActivity(Intent(Intent.ACTION_VIEW, geoUri.toUri()).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
             true
         }.getOrDefault(false)
 
