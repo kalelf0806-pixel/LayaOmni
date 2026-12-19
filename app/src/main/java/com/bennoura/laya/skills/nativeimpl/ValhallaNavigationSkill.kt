@@ -30,7 +30,7 @@ class ValhallaNavigationSkill(private val context: Context) : NativeSkill {
     )
 
     private fun loadOrInitCartoConfig(ctx: SkillContext): CartoConfig {
-        val root = ctx.storageGuard.rootDir() ?: File("/storage/emulated/0/Download/LayaOmni")
+        val root = ctx.storageGuard.rootDir()
         val cartoDir = File(root, "Cartographie").apply { mkdirs() }
         val cfgFile = File(cartoDir, "valhalla_config.json")
         if (!cfgFile.exists()) {
