@@ -6,6 +6,7 @@ import android.media.AudioTrack
 import android.util.Base64
 import com.bennoura.laya.core.security.SecretVault
 import com.bennoura.laya.core.storage.LayaLogger
+import com.bennoura.laya.core.storage.StorageGuard
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,7 @@ import org.json.JSONObject
 
 class GeminiTtsEngine(
     private val secretVault: SecretVault,
+    private val storageGuard: StorageGuard,
     private val logger: LayaLogger
 ) {
     @Volatile private var activeTrack: AudioTrack? = null
@@ -28,7 +30,7 @@ class GeminiTtsEngine(
     }
 
     suspend fun speakCloud(text: String, voiceName: String = "Charon"): Boolean = withContext(Dispatchers.IO) {
-        val apiKey = secretVault.collectGeminiKeys().orEmpty()
+        val apiKey = secretVault.collectGeminiKeys(storageGuard.rootDir()).orEmpty()
         if (apiKey.isBlank()) return@withContext false
         val clean = text
             .replace(Regex("```.*?```", RegexOption.DOT_MATCHES_ALL), " Bloc de code affiché à l'écran. ")

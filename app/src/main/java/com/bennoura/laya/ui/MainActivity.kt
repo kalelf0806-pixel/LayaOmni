@@ -1,5 +1,7 @@
 package com.bennoura.laya.ui
 
+import com.bennoura.laya.ui.screens.SettingsScreen
+
 import android.content.Intent
 import android.net.Uri
 import androidx.core.net.toUri
