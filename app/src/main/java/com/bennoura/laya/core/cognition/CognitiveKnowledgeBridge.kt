@@ -64,7 +64,6 @@ class CognitiveKnowledgeBridge(
         }
         val parentRoot = root.parentFile ?: root
         if (referenceDatabase == null) openCognitionReference(DatabaseAutoDiscovery.findByRole(parentRoot, "CERVEAU_COGNITIF", "laya_cognitive_v3.db"))
-        val parentRoot = root.parentFile ?: root
         if (lexicon == null) openLexicon(DatabaseAutoDiscovery.findByRole(parentRoot, "LEXIQUE_FR", LEXICON_FILE))
         if (rome == null) openRome(DatabaseAutoDiscovery.findByRole(parentRoot, "ANNUAIRE_ROME", ROME_FILE))
         if (lexicon != null && rome != null && prefilter == null) {
