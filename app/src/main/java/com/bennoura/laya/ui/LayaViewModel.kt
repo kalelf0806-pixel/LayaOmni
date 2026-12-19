@@ -784,29 +784,36 @@ $transcript"""
     }
 
     private fun startOrchestratedVoiceTurn() {
-        if (!continuousOrchestratedVoice || _busy.value || _isDictating.value) return
-        _isDictating.value = true
-        _liveStatus.value = "Écoute vocale active (Orchestrateur + 216 outils) — Parle !"
-        c.speechHelper.startListening(
-            onResult = { text ->
-                _isDictating.value = false
-                if (continuousOrchestratedVoice && text.isNotBlank()) {
-                    _liveStatus.value = "Réflexion Laya..."
-                    sendChatMessage(text, autoSpeakReply = true)
-                }
-            },
-            onError = { err ->
-                _isDictating.value = false
-                if (continuousOrchestratedVoice) {
-                    if (err.contains("Aucune parole", ignoreCase = true) || err.contains("timeout", ignoreCase = true)) {
-                        viewModelScope.launch { delay(300L); startOrchestratedVoiceTurn() }
-                    } else {
-                        _liveStatus.value = "Vocal : $err"
-                        viewModelScope.launch { delay(900L); startOrchestratedVoiceTurn() }
+        if (!continuousOrchestratedVoice) return
+        viewModelScope.launch(Dispatchers.Main) {
+            while (_busy.value && continuousOrchestratedVoice) delay(120L)
+            if (!continuousOrchestratedVoice) return@launch
+            c.speechHelper.stop()
+            delay(180L)
+            _isDictating.value = true
+            _liveStatus.value = "À toi de parler (Orchestrateur + 216 outils)..."
+            c.speechHelper.startListening(
+                onResult = { text ->
+                    _isDictating.value = false
+                    if (continuousOrchestratedVoice && text.isNotBlank()) {
+                        _liveStatus.value = "Réflexion Laya..."
+                        sendChatMessage(text, autoSpeakReply = true)
+                    } else if (continuousOrchestratedVoice) {
+                        startOrchestratedVoiceTurn()
+                    }
+                },
+                onError = { err ->
+                    _isDictating.value = false
+                    if (continuousOrchestratedVoice) {
+                        _liveStatus.value = "Écoute relancée ($err)..."
+                        viewModelScope.launch(Dispatchers.Main) {
+                            delay(500L)
+                            if (continuousOrchestratedVoice) startOrchestratedVoiceTurn()
+                        }
                     }
                 }
-            }
-        )
+            )
+        }
     }
 
     /** Boucle mains libres strictement locale : STT on-device → Gemma local → TTS hors-ligne. */
@@ -1464,13 +1471,29 @@ $transcript"""
     @Volatile private var continuousOrchestratedVoice = false
     fun speakText(text: String) {
         viewModelScope.launch {
+            c.speechHelper.stop()
+            _isDictating.value = false
             c.geminiTts.stop()
             c.voiceEngine.stopOnly()
-            val playedCloud = if (!isLocalMode) c.geminiTts.speakCloud(text, _ttsVoiceName.value) else false
-            if (!playedCloud) c.robotBody.speech.speak(text)
+            val discoveredTts = c.discovery.ttsAudioModels
+            val playedCloud = if (!isLocalMode) c.geminiTts.speakCloud(text, _ttsVoiceName.value, discoveredTts) else false
+            if (!playedCloud) {
+                val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+                c.voiceEngine.speakFrenchOffline(
+                    text.take(1200),
+                    onComplete = { done.complete(Unit) },
+                    onUnavailable = {
+                        c.robotBody.speech.speak(text)
+                        done.complete(Unit)
+                    }
+                )
+                kotlinx.coroutines.withTimeoutOrNull(45_000L) { done.await() }
+            }
             if (continuousOrchestratedVoice) {
-                delay(350L)
-                if (continuousOrchestratedVoice) startOrchestratedVoiceTurn()
+                delay(550L)
+                withContext(Dispatchers.Main) {
+                    if (continuousOrchestratedVoice) startOrchestratedVoiceTurn()
+                }
             }
         }
     }

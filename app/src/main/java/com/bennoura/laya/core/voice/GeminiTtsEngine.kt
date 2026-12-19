@@ -29,7 +29,7 @@ class GeminiTtsEngine(
         activeTrack = null
     }
 
-    suspend fun speakCloud(text: String, voiceName: String = "Charon"): Boolean = withContext(Dispatchers.IO) {
+    suspend fun speakCloud(text: String, voiceName: String = "Charon", discoveredModels: List<String> = emptyList()): Boolean = withContext(Dispatchers.IO) {
         val keys = secretVault.collectGeminiKeys(storageGuard.rootDir())
         if (keys.isEmpty()) return@withContext false
         val apiKey = keys.first()
@@ -42,7 +42,7 @@ class GeminiTtsEngine(
         if (clean.isBlank()) return@withContext false
 
         val pcmBytes = tryInteractionsTts(apiKey, clean, voiceName)
-            ?: tryGenerateContentTts(apiKey, clean, voiceName)
+            ?: tryGenerateContentTts(apiKey, clean, voiceName, discoveredModels)
             ?: return@withContext false
 
         playPcm24k(pcmBytes)
@@ -92,7 +92,8 @@ class GeminiTtsEngine(
         return null
     }
 
-    private fun tryGenerateContentTts(apiKey: String, text: String, voiceName: String): ByteArray? {
+    private fun tryGenerateContentTts(apiKey: String, text: String, voiceName: String, discoveredModels: List<String>): ByteArray? {
+        val candidates = (discoveredModels + listOf("gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts")).distinct()
         return runCatching {
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent")
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -128,8 +129,14 @@ class GeminiTtsEngine(
                     }
                 }
                 if (audioB64.isNotBlank()) Base64.decode(audioB64, Base64.DEFAULT) else null
-            } else null
+            } else {
+                logger.warn("GeminiTTS", "HTTP ${conn.responseCode} sur $mId")
+                null
+            }
         }.getOrNull()
+            if (res != null && res.isNotEmpty()) { logger.info("GeminiTTS", "Audio studio $mId (${res.size} o)"); return res }
+        }
+        return null
     }
 
     private fun playPcm24k(raw: ByteArray) {
