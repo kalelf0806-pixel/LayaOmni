@@ -30,7 +30,7 @@ class ValhallaNavigationSkill(private val context: Context) : NativeSkill {
     )
 
     private fun loadOrInitCartoConfig(ctx: SkillContext): CartoConfig {
-        val root = ctx.storageGuard?.rootDir() ?: File("/storage/emulated/0/Download/LayaOmni")
+        val root = ctx.storageGuard.rootDir() ?: File("/storage/emulated/0/Download/LayaOmni")
         val cartoDir = File(root, "Cartographie").apply { mkdirs() }
         val cfgFile = File(cartoDir, "valhalla_config.json")
         if (!cfgFile.exists()) {
@@ -123,7 +123,7 @@ class ValhallaNavigationSkill(private val context: Context) : NativeSkill {
                 val reqJson = buildJsonObject {
                     put("locations", buildJsonArray {
                         add(buildJsonObject { put("lat", cfg.defaultOriginLat); put("lon", cfg.defaultOriginLon) })
-                        add(buildJsonObject { put("lat", lat!!); put("lon", lon!!) })
+                        add(buildJsonObject { put("lat", lat); put("lon", lon) })
                     })
                     put("costing", costing)
                     put("alternates", 2)
@@ -177,7 +177,7 @@ class ValhallaNavigationSkill(private val context: Context) : NativeSkill {
 
             // 3. Repli geodesique 100% autonome (0 reseau, 0 serveur)
             if (!valhallaOk && !osrmOk) {
-                val distKm = haversineKm(cfg.defaultOriginLat, cfg.defaultOriginLon, lat!!, lon!!)
+                val distKm = haversineKm(cfg.defaultOriginLat, cfg.defaultOriginLon, lat, lon)
                 val speedKmh = when (costing) { "auto" -> 50.0; "bicycle" -> 18.0; else -> 4.5 }
                 val estMin = ((distKm / speedKmh) * 60.0).roundToInt()
                 optionsReport.append("\n### Estimation géodésique 100 % hors-ligne\n- **Distance directe :** ${"%.2f".format(distKm)} km • **Temps estimé ($modeLabel) :** ~$estMin min\n")
